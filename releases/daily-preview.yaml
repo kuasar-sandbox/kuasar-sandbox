@@ -1,14 +1,14 @@
 version: release-v0.2.0
 delivery: node-infra-v2
 previous_version: release-v0.1.13
-preview_version: preview.20261128.2
-previous_preview_version: preview.20261128
+preview_version: preview.20261129
+previous_preview_version: preview.20261128.2
 components:
-  accelerator: v0.2.0-preview.20261128
+  accelerator: v0.2.0-preview.20261129
   connector: v0.2.0-preview.20261128
-  sandboxer: v0.2.0-preview.20261127.1
-  orchestrator: v0.2.0-preview.20261128.2
-  runtime: runtime-v0.2.0-preview.20261128.1
+  sandboxer: v0.2.0-preview.20261129
+  orchestrator: v0.2.0-preview.20261129
+  runtime: runtime-v0.2.0-preview.20261129
   vmlinux: vmlinux-v0.1.7-preview.20261124
 component_next_versions:
   accelerator: v0.2.0
@@ -19,23 +19,23 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.0-preview.20261128.2
+    # Kuasar Sandbox release-v0.2.0-preview.20261129
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.2.0-preview.20261128`.
+    Previous aggregate selection: `release-v0.2.0-preview.20261128.2`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261128.2/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.2.0-preview.20261128` |
+    | `accelerator` | `v0.2.0-preview.20261129` |
     | `connector` | `v0.2.0-preview.20261128` |
-    | `sandboxer` | `v0.2.0-preview.20261127.1` |
-    | `orchestrator` | `v0.2.0-preview.20261128.2` |
-    | `runtime` | `runtime-v0.2.0-preview.20261128.1` |
+    | `sandboxer` | `v0.2.0-preview.20261129` |
+    | `orchestrator` | `v0.2.0-preview.20261129` |
+    | `runtime` | `runtime-v0.2.0-preview.20261129` |
     | `vmlinux` | `vmlinux-v0.1.7-preview.20261124` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,7 +44,13 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.2.0-preview.20261128`.
+    Selected version: `v0.2.0-preview.20261128` → `v0.2.0-preview.20261129`.
+
+    - Clarify storage workflows and validate cache configuration ([#245](https://github.com/kuasar-sandbox/accelerator/pull/245), [commit 2947f960346b](https://github.com/kuasar-sandbox/accelerator/commit/2947f960346bc2b16885c7633d2d1efadf8026a6)).
+    - feat: add Secret plugin authoring helpers and example ([#253](https://github.com/kuasar-sandbox/accelerator/pull/253), [commit d01f479f4012](https://github.com/kuasar-sandbox/accelerator/commit/d01f479f40120da2a7823d4e718afa68c940d918)).
+    - ci: avoid race instrumentation for serial archive fixtures ([#254](https://github.com/kuasar-sandbox/accelerator/pull/254), [commit f4c63c6de666](https://github.com/kuasar-sandbox/accelerator/commit/f4c63c6de666ca81bac71bd39cd2663671fce401)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/55f9278bcc7a882a4ed0b031cd2be2908f726c17...f4c63c6de666ca81bac71bd39cd2663671fce401)
 
     ### connector
 
@@ -52,29 +58,35 @@ notes:
 
     ### sandboxer
 
-    Selected version unchanged: `v0.2.0-preview.20261127.1`.
+    Selected version: `v0.2.0-preview.20261127.1` → `v0.2.0-preview.20261129`.
+
+    - test: verify Secret plugin artifact key access ([#496](https://github.com/kuasar-sandbox/sandboxer/pull/496), [commit 6eb5bee2ebdb](https://github.com/kuasar-sandbox/sandboxer/commit/6eb5bee2ebdbf66b4e64dc8fc7ea0f5f3817d6ca)).
+    - Improve generated sandbox configuration and runtime workflows ([#489](https://github.com/kuasar-sandbox/sandboxer/pull/489), [commit 74f50fe68ee3](https://github.com/kuasar-sandbox/sandboxer/commit/74f50fe68ee34fae4e0c7c20eab5924bd2f132ee)).
+    - ci: select explicitly marked shared-memory race cases ([#497](https://github.com/kuasar-sandbox/sandboxer/pull/497), [commit fe075819578e](https://github.com/kuasar-sandbox/sandboxer/commit/fe075819578ee70eee29a2afc176dd3f961a6113)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/33bdf223f6d88a836d866fc000af33277ed11247...fe075819578ee70eee29a2afc176dd3f961a6113)
 
     ### orchestrator
 
-    Selected version: `v0.2.0-preview.20261127.1` → `v0.2.0-preview.20261128.2`.
+    Selected version: `v0.2.0-preview.20261128.2` → `v0.2.0-preview.20261129`.
 
-    - Improve user workflows and preserve repeated SDK Build assertions ([#586](https://github.com/kuasar-sandbox/orchestrator/pull/586), [commit db702c9c17d0](https://github.com/kuasar-sandbox/orchestrator/commit/db702c9c17d0cc8a2733bab4f87a23577e337ef6)).
-    - fix(cluster): recheck eligibility and observe Runtime rejection ([#592](https://github.com/kuasar-sandbox/orchestrator/pull/592), [commit 5cfcf4043e89](https://github.com/kuasar-sandbox/orchestrator/commit/5cfcf4043e89ea83e64c5f2f7290f8a6565c6e08)).
+    - feat: integrate Secret plugin credentials in orchestrator ([#591](https://github.com/kuasar-sandbox/orchestrator/pull/591), [commit 8c1bb4ead0fd](https://github.com/kuasar-sandbox/orchestrator/commit/8c1bb4ead0fd5c218d8e922b37bdfa54bec9af4a)).
+    - ci: run the complete Orchestrator source gate in fixed stages ([#593](https://github.com/kuasar-sandbox/orchestrator/pull/593), [commit cabc421098a7](https://github.com/kuasar-sandbox/orchestrator/commit/cabc421098a72b71b918eb046663664d2b502667)).
+    - test: run only explicitly marked race cases ([#594](https://github.com/kuasar-sandbox/orchestrator/pull/594), [commit e8fb4e366b71](https://github.com/kuasar-sandbox/orchestrator/commit/e8fb4e366b71f331495160fd236d65ddd83be624)).
+    - ci: reuse cluster helper binaries across database cases ([#595](https://github.com/kuasar-sandbox/orchestrator/pull/595), [commit 269d0a2cef8e](https://github.com/kuasar-sandbox/orchestrator/commit/269d0a2cef8ecf2f0e759cdd29585a334dc93824)).
+    - ci: build only selected Orchestrator E2E helpers ([#596](https://github.com/kuasar-sandbox/orchestrator/pull/596), [commit b9813c36b48f](https://github.com/kuasar-sandbox/orchestrator/commit/b9813c36b48f6766ce5d1e89f0dc52c640780b21)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/24abd95386fde39cc365d2f2987d963272bced17...5cfcf4043e89ea83e64c5f2f7290f8a6565c6e08)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/5cfcf4043e89ea83e64c5f2f7290f8a6565c6e08...b9813c36b48f6766ce5d1e89f0dc52c640780b21)
 
     ### runtime
 
-    Selected version: `runtime-v0.2.0-preview.20261127` → `runtime-v0.2.0-preview.20261128.1`.
+    Selected version: `runtime-v0.2.0-preview.20261128.1` → `runtime-v0.2.0-preview.20261129`.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - ci: remove unused release cleanup preparation ([#153](https://github.com/kuasar-sandbox/guest-runtime/pull/153), [commit e486139dce6f](https://github.com/kuasar-sandbox/guest-runtime/commit/e486139dce6fca57b2e097ee095a72c393916e08)).
-    - ci: remove unused preparation from preview cleanup ([#154](https://github.com/kuasar-sandbox/guest-runtime/pull/154), [commit d52021812f93](https://github.com/kuasar-sandbox/guest-runtime/commit/d52021812f93c3d41a5ebe67e793d009f436f6ee)).
-    - docs: rebuild guest runtime installation and recovery guidance ([#152](https://github.com/kuasar-sandbox/guest-runtime/pull/152), [commit 2b15be7270e2](https://github.com/kuasar-sandbox/guest-runtime/commit/2b15be7270e2c05b66c245f5d269a3ea26cd8284)).
-    - fix: keep systemd peer read errors from crashing the guest ([#155](https://github.com/kuasar-sandbox/guest-runtime/pull/155), [commit 1288ae492fe9](https://github.com/kuasar-sandbox/guest-runtime/commit/1288ae492fe90114a047172e000b5396aea3c298)).
+    - ci: select explicitly marked shared-memory race cases ([#156](https://github.com/kuasar-sandbox/guest-runtime/pull/156), [commit 50493373f72f](https://github.com/kuasar-sandbox/guest-runtime/commit/50493373f72fcebc5425e4972375b6e56eefb50e)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/ff524b73115101c9ada859faa15d8f04ace06d46...1288ae492fe90114a047172e000b5396aea3c298)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/1288ae492fe90114a047172e000b5396aea3c298...50493373f72fcebc5425e4972375b6e56eefb50e)
 
     ### vmlinux
 
@@ -86,7 +98,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261128.2/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261128.2/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
