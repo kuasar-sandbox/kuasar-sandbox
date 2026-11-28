@@ -71,6 +71,51 @@ class SourceChecksTests(unittest.TestCase):
         self.plan['source_scope'] = dict(schema=1, sources=copy.deepcopy(records),
                                         changes={owner: sorted(set(paths)) for owner, paths in changes.items()})
 
+    def test_current_full_platform_plan_keeps_its_resolved_source_owners(self):
+        self.plan['schema'] = 3
+        self.plan['changes'] = {'platform': ['test/e2e/lib/workspace.py']}
+        selected, records = SUBJECT.source_records(self.plan)
+        self.assertEqual(selected, {'platform'})
+        self.assertEqual(records, self.plan['test_revisions'])
+        self.assertEqual(source_results.groups_for(self.plan, True), ['owner-platform'])
+        self.assertTrue(all(directory == self.sources / 'platform'
+                            for _, _, directory in SUBJECT.checks_for(self.plan, self.sources)))
+
+    def test_current_full_platform_companion_keeps_changed_component_gate(self):
+        self.plan['schema'] = 3
+        select_plan(self.plan, ['platform', 'connector'])
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'platform', 'connector'})
+        self.assertEqual(source_results.groups_for(self.plan, True), ['owner-platform', 'owner-connector'])
+        checks = SUBJECT.checks_for(self.plan, self.sources, 'owner-connector')
+        self.assertEqual([row[0] for row in checks], ['connector-go-tests', 'connector-unit-race-vet'])
+
+    def test_full_component_materializes_runtime_reader_without_selecting_guest_gate(self):
+        for owner in ('accelerator', 'connector'):
+            with self.subTest(owner=owner):
+                self.plan['schema'] = 3
+                select_plan(self.plan, [owner])
+                self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
+                selected, records = SUBJECT.source_records(self.plan)
+                self.assertEqual(selected, {owner})
+                self.assertEqual(records['guest-runtime'], self.plan['test_revisions']['guest-runtime'])
+                self.assertEqual(set(records), {'platform', 'guest-runtime', owner})
+                self.assertNotIn('owner-guest-runtime', source_results.groups_for(self.plan, True))
+                reader = SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')[0][1][1]
+                self.assertEqual(reader, 'KUASAR_RUNTIME_READER=' + str(self.sources / 'guest-runtime/scripts/release-runtime-payloads.py'))
+
+    def test_current_resolved_cutover_retains_all_owner_source_gates(self):
+        self.plan['schema'] = 4
+        # The trusted resolver explicitly expands dependency cutovers to all
+        # owners before source scheduling. Never shrink that admitted set.
+        select_plan(self.plan, list(artifacts.OWNERS))
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+        self.assertEqual(source_results.groups_for(self.plan, True), list(SUBJECT.OWNER_GROUPS))
+
+    def test_historical_platform_and_aggregate_selection_remain_complete(self):
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+        self.plan.update(schema=4, mode='exact-assets')
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+
     def test_component_scope_retains_input_compatibility_without_unchanged_platform_fixtures(self):
         self.source_scope({'orchestrator': ['internal/router/route_test.go']})
         self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
@@ -654,7 +699,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in self.result()["checks"]],
                          ["platform-contracts", "platform-privileged-perf-contracts", "connector-go-tests",
                           "connector-unit-race-vet"])
-        self.assertEqual(set(self.result()["sources"]), {"connector", "platform"})
+        self.assertEqual(set(self.result()["sources"]), {"connector", "platform", "guest-runtime"})
 
     def test_real_privileged_perf_failure_is_required(self):
         with self.assertRaisesRegex(ValueError, "required source check failed: platform-privileged-perf-contracts"):
@@ -751,7 +796,7 @@ class SourceChecksTests(unittest.TestCase):
     def real_sources(self):
         select_plan(self.plan, ["connector"])
         upstreams = {}
-        for owner in ("connector", "platform"):
+        for owner in ("connector", "platform", "guest-runtime"):
             source = self.root / ("upstream-" + owner)
             source.mkdir()
             (source / "README").write_text("source fixture\n")
@@ -799,6 +844,9 @@ class SourceChecksTests(unittest.TestCase):
             elif command[0] == "make":
                 self.assertEqual(kwargs["env"]["GOWORK"], "off")
         self.assertEqual(self.result()["sources"]["connector"], self.plan["test_revisions"]["connector"])
+        # A materialized Runtime reader must not expand Connector's Go build.
+        workspace = self.sources / ".ci/go-workspaces/connector/go.work"
+        self.assertNotIn(str(self.sources / "guest-runtime"), workspace.read_text())
 
     def test_untracked_source_injection_fails_before_any_compiler(self):
         self.real_sources()

@@ -118,8 +118,20 @@ def source_records(plan):
         # Keep those sources available without selecting their source gates.
         owners = set(artifacts.OWNERS)
     else:
-        selected = set(artifacts.OWNERS if "platform" in plan["owners"] else plan["owners"])
-        owners = build.dependencies(selected | {"platform"})
+        # Current resolver plans already include component candidates,
+        # companions, changed release tags and complete dependency cutovers.
+        # Platform product/E2E coverage does not change every owner source.
+        selected = set(plan["owners"])
+        if "platform" in selected and (plan["mode"] != "source" or plan["schema"] < 3):
+            selected = set(artifacts.OWNERS)  # Historical/aggregate contract.
+        # Preserve the admitted source materialization used by platform
+        # readers and compatibility fixtures; only executable gates shrink.
+        materialized = set(artifacts.OWNERS) if "platform" in plan["owners"] else selected
+        owners = build.dependencies(materialized | {"platform"})
+        # Platform artifact contracts execute the exact Runtime archive
+        # reader even for a pure Connector/Accelerator change. This is a
+        # Python reader input, not a request for Guest Go/native source gates.
+        owners.add("guest-runtime")
     return selected, {owner: plan["test_revisions"][owner] for owner in sorted(owners)}
 
 

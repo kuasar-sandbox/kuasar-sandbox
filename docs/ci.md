@@ -99,6 +99,15 @@ or shared fixture changes retains the complete owner gate. Documentation-only
 companions do not select unrelated Go gates.
 Privileged performance contracts run only for affected performance test inputs.
 
+For current full source plans, the resolver-selected owners also define the
+component source gates. A platform-only change keeps platform contracts and its
+product/E2E selection without repeating unchanged component unit/race/vet,
+release tests or helper builds. Component candidates, companions and changed
+release tags retain their owner gates; an explicit dependency cutover retains
+all owners. Historical plans and aggregate validation keep their existing scope.
+The pinned Runtime archive reader remains a required platform input even for
+pure Connector or Accelerator changes; fetching it does not select Guest gates.
+
 Portable Go tests in the five component root modules may use `source` when the
 Linux/amd64 source environment actually selects them. Unsupported architecture
 suffixes or build constraints, ignored Go directories, nested modules and
