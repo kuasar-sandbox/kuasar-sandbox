@@ -30,7 +30,9 @@ def groups_for(plan, grouped=False):
     if not grouped:
         return ['all']
     owners = owner_groups_for(plan)
-    if 'owner-orchestrator' in owners and source_stages.contract(plan) is not None:
+    whole_orchestrator = any(row[0] == 'orchestrator-unit-race-vet'
+                            for row in checks.checks_for(plan, Path('/src')))
+    if whole_orchestrator and source_stages.contract(plan) is not None:
         return [stage for group in owners for stage in
                 (source_stages.groups_for(plan) if group == 'owner-orchestrator' else (group,))]
     return owners

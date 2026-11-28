@@ -91,8 +91,12 @@ suites run when the platform changes or its selected source differs from the
 validated framework. Otherwise, component changes retain the artifact-reader
 and release-source compatibility checks that consume the selected component
 inputs, without repeating unchanged platform fixtures.
-Changed component tests select their component source gates, including
-Go test coverage; documentation-only companions do not select unrelated Go gates.
+Changed component Go tests, shared fixtures and source-gate inputs select the
+complete component source gate. A change limited to standalone test scripts
+executes those scripts and their declared fixture drivers without repeating the
+whole owner unit/race/vet suite or unrelated native/helper builds. Adding Go tests
+or shared fixture changes retains the complete owner gate. Documentation-only
+companions do not select unrelated Go gates.
 Privileged performance contracts run only for affected performance test inputs.
 
 Portable Go tests in the five component root modules may use `source` when the
