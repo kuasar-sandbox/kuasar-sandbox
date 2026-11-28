@@ -36,8 +36,13 @@ class DownloadTests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as temporary:
                     output = Path(temporary) / 'asset'
                     output.write_bytes(b'previous destination')
+                    # These cases prove real retries and atomic file replacement,
+                    # not curl's exponential timer. Keep five actual attempts
+                    # with the minimum positive fixed retry delay in this fixture.
                     result = subprocess.run(
-                        ['bash', '-c', 'source "$1"; github_download_asset owner/repo 1 "$2"',
+                        ['bash', '-c', 'source "$1"; '
+                         'curl() { command curl "$@" --retry-delay 1; }; '
+                         'github_download_asset owner/repo 1 "$2"',
                          'download-test', str(ROOT / 'release/lib.sh'), str(output)],
                         env={**os.environ, 'GH_TOKEN': 'local-test-token',
                              'GITHUB_API_URL': 'http://127.0.0.1:' + str(server.server_port),
