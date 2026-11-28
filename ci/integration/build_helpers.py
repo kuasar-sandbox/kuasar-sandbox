@@ -17,13 +17,23 @@ import helper_inputs
 import go_release_consumer
 
 
-def build_owner(root, arch, output, environment, row, run=None):
+SELECTION_MARKER = '# kuasar-helper-selection: positional-v1'
+
+
+def build_owner(root, arch, output, environment, row, run=None, *, helper_names=None):
     """Execute one verified declaration using the same ABI in builds and source gates."""
     artifacts.require(helper_inputs.owner(root, row['source']) == row,
                       'helper owner changed before recipe')
     declared = helper_inputs.contract.declaration(row['declaration'])
     artifacts.require(output.is_dir() and not output.is_symlink() and not list(output.iterdir()),
                       'helper recipe requires a fresh output directory')
+    names = {item['name'] for item in declared['helpers']}
+    requested = names if helper_names is None else set(helper_names)
+    artifacts.require(requested <= names and (bool(requested) or not names),
+                      'unplanned owner helper selection')
+    selective = (helper_names is not None and declared['recipe'] is not None and
+                 SELECTION_MARKER in helper_inputs.contract.regular(root, declared['recipe']).read_text().splitlines())
+    expected = requested if selective else names
     if declared['recipe'] is not None:
         release_version = environment.get('KUASAR_GO_RELEASE_VERSION')
         if release_version and root.name in go_workspace.DEPENDENCIES:
@@ -38,6 +48,8 @@ def build_owner(root, arch, output, environment, row, run=None):
         elif (root / 'go.mod').is_file() and root.name != 'platform':
             environment = go_workspace.configure(root.parent, [root.name], environment, adapt_requirements=True)
         command = ['bash', str(root / declared['recipe']), arch, str(output)]
+        if selective:
+            command.extend(sorted(requested))
         with ExitStack() as resources:
             # v0.1.13, v0.1.14 and the first v0.2 Preview all selected this
             # exact recipe. It sets GOWORK itself before two Go SDK builds.
@@ -49,10 +61,10 @@ def build_owner(root, arch, output, environment, row, run=None):
                 subprocess.run(command, cwd=root, env=environment, check=True)
             else:
                 run(command, root, environment)
-    artifacts.require({p.name for p in output.iterdir()} == {r['name'] for r in declared['helpers']},
+    artifacts.require({p.name for p in output.iterdir()} == expected,
                       'unexpected or missing built helper')
-    return {r['name']: helper_inputs.contract.check_binary(output / r['name'], arch)
-            for r in declared['helpers']}
+    return {name: helper_inputs.contract.check_binary(output / name, arch)
+            for name in sorted(expected)}
 
 
 def build(sources, arch, output, helpers, environment, contract):
@@ -66,12 +78,14 @@ def build(sources, arch, output, helpers, environment, contract):
     output.mkdir(parents=True, exist_ok=False)
     selected = dict(environment, TARGET_ARCH=arch, KUASAR_WORKSPACE_ROOT=str(sources))
     for owner in sorted({inventory[name]['owner'] for name in helpers}):
-        declared = helper_inputs.contract.declaration(contract['owners'][owner]['declaration'])
         with tempfile.TemporaryDirectory(prefix='owner-helpers-') as directory:
             built = Path(directory) / 'bin'; built.mkdir()
-            build_owner(roots[owner], arch, built, selected, contract['owners'][owner])
-            # Full declaration, not producer metadata, defines all admissible outputs.
-            names = {item['name'] for item in declared['helpers']}
+            requested = {name for name in helpers if inventory[name]['owner'] == owner}
+            names = build_owner(roots[owner], arch, built, selected, contract['owners'][owner],
+                                helper_names=requested)
+            # The admitted recipe opts into selection. Historical recipes still
+            # build and validate their complete declared inventory.
+            names = set(names)
             helper_inputs.contract.receipt(built, arch, contract, names)
             for name in names & set(helpers):
                 shutil.copy2(built / name, output / name)

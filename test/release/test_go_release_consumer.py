@@ -63,6 +63,28 @@ class ReleaseConsumer(unittest.TestCase):
         self.assertEqual((env['GOWORK'], actual), ('off', 'published'))
         self.assertNotIn('replace', (self.module / 'go.mod').read_text())
 
+    def test_fixture_entry_prepares_and_builds_only_requested_sdk(self):
+        platform = self.root / 'platform'
+        fixture = platform / 'test/e2e/platform/helpers/xproxy'
+        fixture.mkdir(parents=True)
+        (fixture / 'main.go').write_text('package main\nfunc main() {}\n')
+        selection = self.root / 'selection.json'; selection.write_text('{}')
+        output = self.root / 'output'; output.mkdir()
+        # No xconductor source exists. Both module preparation and compilation
+        # must consume exactly the selected fixture closure.
+        def prepare(module, *args):
+            self.assertEqual({p.name for p in module.iterdir()}, {'xproxy'})
+            return {'KUASAR_BUILD_JOBS': '2'}
+        command = ['go_release_consumer.py', 'fixtures', '--version', 'release-v0.2.0',
+                   '--selection', str(selection), '--sources', str(self.sources),
+                   '--platform', str(platform), '--output', str(output), '--fixtures', 'xproxy']
+        with (patch.object(sys, 'argv', command), patch.object(consumer, 'prepare', side_effect=prepare),
+              patch.object(consumer.subprocess, 'run') as run):
+            consumer.main()
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(run.call_args.args[0], ['go', 'build', '-p', '2', '-trimpath',
+                                              '-o', str(output / 'node-infra-xproxy'), './xproxy'])
+
     def test_runtime_selection_maps_to_the_guest_module(self):
         runtime = self.sources / 'guest-runtime'
         runtime.mkdir()

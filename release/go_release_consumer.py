@@ -124,6 +124,8 @@ def main():
     parser.add_argument('--sources', type=Path, required=True)
     parser.add_argument('--platform', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--fixtures', nargs='+', choices=('xproxy', 'xconductor'),
+                        default=['xproxy', 'xconductor'])
     args = parser.parse_args()
     selection = json.loads(args.selection.read_text())
     with tempfile.TemporaryDirectory(prefix='aggregate-go-consumer-') as directory:
@@ -131,7 +133,7 @@ def main():
         if args.action == 'fixtures':
             if args.platform is None or args.output is None:
                 parser.error('fixtures requires --platform and --output')
-            for fixture in ('xproxy', 'xconductor'):
+            for fixture in args.fixtures:
                 shutil.copytree(args.platform / 'test/e2e/platform/helpers' / fixture, root / fixture)
         else:
             if '-preview.' in args.version:
@@ -139,7 +141,7 @@ def main():
             (root / 'consumer.go').write_text('package consumer\nimport _ "github.com/kuasar-sandbox/orchestrator/app/telemetry"\n')
         env = prepare(root, 'orchestrator', args.sources.resolve(), selection, args.version, os.environ)
         if args.action == 'fixtures':
-            for fixture in ('xproxy', 'xconductor'):
+            for fixture in args.fixtures:
                 subprocess.run(['go', 'build', '-p', env['KUASAR_BUILD_JOBS'], '-trimpath',
                                 '-o', str((args.output / ('node-infra-' + fixture)).resolve()), './' + fixture],
                                cwd=root, env=env, check=True)
