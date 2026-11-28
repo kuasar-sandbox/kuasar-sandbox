@@ -57,7 +57,8 @@ class CacheTests(unittest.TestCase):
         self.origin.body, self.origin.requests, self.origin.interrupt = self.body, [], False
         self.origin.gate = threading.Event()
         self.origin.gate.set()
-        self.origin_thread = threading.Thread(target=self.origin.serve_forever, daemon=True)
+        self.origin_thread = threading.Thread(
+            target=self.origin.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         self.origin_thread.start()
         self.url = f'http://127.0.0.1:{self.origin.server_port}/blob?sig=never-log-this'
         self.url_patch = mock.patch.object(d, 'secure_url', side_effect=lambda value: value)
@@ -66,7 +67,8 @@ class CacheTests(unittest.TestCase):
                                    url_validator=lambda url: None, delays=(.01, .01))
         self.socket = str(self.root/'cache.sock')
         self.server = cache.Server(self.socket, self.backend)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         self.thread.start()
         self.environment = mock.patch.dict(os.environ, {'KUASAR_ARTIFACT_CACHE_SOCKET': self.socket,
                                                         'GITHUB_REPOSITORY': 'example/project'})
