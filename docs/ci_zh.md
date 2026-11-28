@@ -199,6 +199,11 @@ FoundationDB `cluster-ctl` 携带固定运行附件：`bin/run-cluster-ctl`、`l
 
 源码 CI 对现有 PR merge ref 和受信任分支 ref 核验自动观察到的身份，然后通过 `source-inputs.tar` 固定并传递 Git 源码树。构建、helper 和必需源码检查恢复同一输入。非候选 owner 使用所选单元 Tag；候选及 companion 测试即使没有产品差异、所有产品字节复用已发布聚合也仍执行。产品相关输入和独立 kernel 差异投影不变。
 
+helper 配方可用独立行 `# kuasar-helper-selection: positional-v1` 声明支持按需构建。
+构建器在 `ARCH OUTPUT` 后传入已准入的 helper 名称，并要求输出恰好包含这些原生二进制。
+两参数入口仍为源码门禁和旧调用方构建完整声明。未带标记的配方继续先验证完整清单，
+再复制所选文件。源码身份、声明与配方散列、架构检查和制品回执仍为必需项。
+
 对于没有准入候选的 owner，所选 Tag 必须保留已验证基线中的每个用例 ID。缺少用例时明确失败，需要经评审的新 Tag 选择；源码 CI 不得静默缩减覆盖范围。
 
 聚合消费者按所选 aggregate Tag 下的 manifest 确定组件组合，以固定 GitHub asset ID 下载包并校验原生 size/digest。忽略历史正文机器块与 SHA256SUMS，不查询旧 Actions 的 plan、job 或 artifact。仅在本次操作实际需要源码时，才按对应组件 Tag 获取；runtime 与 vmlinux 分别解析，不回退 main 或 Latest。

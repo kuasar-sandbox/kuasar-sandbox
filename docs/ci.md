@@ -309,6 +309,14 @@ New aggregate manifests select only owner/unit tags. Cases, runtime libraries, h
 
 Source CI admits the existing PR merge refs and trusted branch refs against automatically observed identities, then transports the fixed Git trees in `source-inputs.tar`. Build, helper and required source-check jobs restore that artifact. Noncandidate owners use their selected unit tags. Candidate and companion tests run even when the related-input projection selects no products and every product byte comes from the published aggregate. The product projection and independent kernel projection are unchanged.
 
+Helper recipes may opt into selected builds with the exact line
+`# kuasar-helper-selection: positional-v1`. The builder then passes the admitted
+helper names after `ARCH OUTPUT` and requires exactly those native binaries.
+The two-argument entry still builds the complete declaration for source gates
+and older callers. Recipes without the marker retain complete-inventory
+validation before selected files are copied. Source identity, declaration and
+recipe hashes, architecture checks and artifact receipts remain mandatory.
+
 For an owner without an admitted candidate, the selected tag must retain every case ID in the validated baseline. Missing cases fail explicitly and require a reviewed new-tag selection; source CI must not silently reduce coverage.
 
 Aggregate consumers retrieve the manifest from the selected aggregate tag and obtain its exact package set by GitHub asset ID, size and digest. They do not read Release machine blocks, SHA256SUMS or historical Actions plans/jobs/artifacts. Old records are ignored. Required source inputs are fetched only by the corresponding unit tag, with runtime and vmlinux resolved independently; current main and component Latest never reinterpret an old aggregate.
