@@ -185,7 +185,7 @@ class DocsLaneTests(unittest.TestCase):
         self.assertIn("policy = row['base_sha']", selection)
         stages = jobs['results']['steps'][0]['run']
         good = dict(DOCS_LANE='docs', INTEGRATION_MODE='source', RESOLVE_RESULT='success', X86_RESULT='skipped',
-                    ARM_RESULT='skipped', SOURCE_RESULT='skipped', WORKBENCH_RESULT='skipped',
+                    ARM_RESULT='skipped', SOURCE_RESULT='skipped', CHECKSUMS_RESULT='skipped', WORKBENCH_RESULT='skipped',
                     WORKBENCH_RELEASE_RESULT='skipped', WORKBENCH_SELECTED='false')
         self.assertEqual(subprocess.run(['bash', '-c', stages], env={**os.environ, **good}).returncode, 0)
         for key in good:

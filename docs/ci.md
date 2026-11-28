@@ -70,7 +70,22 @@ or source-test change into a product E2E request.
 | `manifest` | The two maintained platform release manifests, optionally with documentation | Existing release-plan and published-input validation | Skipped |
 | `tooling` | The maintained CI/release syntax-only script and workflow allowlist | Parse changed blobs at both head and integration | Skipped |
 | `source` | Supported unit/script tests, their explicit fixtures, and documentation selection/assembly inputs | Real source tests in the private Workbench; actual documentation delivery checks when selected | Skipped |
+| `checksums` | A single Runtime, Sandboxer or Orchestrator candidate adding only managed Stable module checksums to `go.sum` | Published dependency identities, public checksums and readonly core Go compilation | Core Go compile only; native/prepare/E2E skipped |
 | `full` | Product code/configuration/dependencies, real E2E cases and runtime libraries, or any unqualified input | Existing product and source acceptance | Retained |
+
+`checksums` is limited to `guest-runtime`, `sandboxer` and `orchestrator`, with no
+companions or mixed changes. Both base-to-head and base-to-integration must change
+only `go.sum`, and head and integration must contain the same checksum blob.
+Existing checksum records and their order remain unchanged; additions may name
+only the exact managed Stable versions already declared in the unchanged
+`go.mod`. The verifier checks that those dependencies have complete published
+Stable releases, authenticates new hashes through the public Go module proxy
+and checksum database, then resolves the managed build list and compiles the
+candidate's core pure-Go commands with `GOWORK=off`, `-mod=readonly` and
+`CGO_ENABLED=0`. It leaves the candidate's module files unchanged. Other changes
+retain normal CI; a failed checksum qualification cannot repair the candidate or
+fall back to a workspace. Existing required checks and result collection remain
+in force, as does final release acceptance.
 
 Documentation includes root guidance, contribution/security instructions, workflow
 templates, and Markdown beside source, examples and build tools. Markdown under
@@ -179,11 +194,13 @@ light evidence matches this exact source set, trusted policy, run and attempt,
 and current PR/base/head/companion admission is rechecked. The source lane also
 requires its exact plan, commands, test revisions and current successful Actions
 producer evidence; its deliberate product skips cannot replace a failed source
-job. Missing, cancelled,
+job. The checksum lane additionally requires successful compilation evidence
+from the current run and attempt, bound to the same classification and published
+dependency identities. Missing, cancelled,
 failed, empty or stale evidence cannot pass. Evidence retains the manifest plans,
 published identities and pending prerequisites. Aggregate release `exact-assets`
 always retains its complete E2E and Workbench acceptance. Record actual
-`docs`/`manifest`/`tooling`/`source`/`full` Actions timings before claiming savings.
+`docs`/`manifest`/`tooling`/`source`/`checksums`/`full` Actions timings before claiming savings.
 Rollback restores full scheduling without relaxing admission or required checks.
 
 For a failed `source` run, use **Re-run all jobs** so classification and plan

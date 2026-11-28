@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile the Daily candidate with its exact upstreams before merging its PR."""
+"""Compile a release alignment candidate with its exact selected upstreams."""
 import hashlib
 import json
 from pathlib import Path
@@ -45,8 +45,9 @@ def check(inputs, sources):
     if set(deps) not in allowed:
         raise ValueError('selection differs from the consumer module closure')
     version = inputs['version']
-    if '-preview.' not in version:
-        raise ValueError('Daily candidate check requires a Preview version')
+    _, preview = policy.tag_version(consumer, version)
+    if not preview and any(policy.tag_version(unit, row['tag'])[1] for unit, row in deps.items()):
+        raise ValueError('Stable candidate check cannot select Preview dependencies')
     data = json.dumps([consumer, pr, head, base, version, deps], sort_keys=True, separators=(',', ':')).encode()
     if hashlib.sha256(data).hexdigest() != inputs['binding']:
         raise ValueError('selection digest changed')
@@ -67,10 +68,11 @@ def check(inputs, sources):
         else:
             tag_sources.fetch_unit(directory, unit, row['tag'], row['sha'])
     env = go_workspace.configure_bound_release(sources, owner, version, policy.owner_selection(deps))
-    subprocess.run(['go', 'build', '-o', str(sources / 'compiled'), PACKAGES[consumer]],
+    build = ['go', 'build'] + ([] if preview else ['-mod=readonly'])
+    subprocess.run([*build, '-o', str(sources / 'compiled'), PACKAGES[consumer]],
                    cwd=sources / owner, env=env, check=True)
     if consumer == 'runtime' and (sources / owner / 'cmd/sandbox-init/main.go').is_file():
-        subprocess.run(['go', 'build', '-o', str(sources / 'compiled-init'), './cmd/sandbox-init'],
+        subprocess.run([*build, '-o', str(sources / 'compiled-init'), './cmd/sandbox-init'],
                        cwd=sources / owner, env=env, check=True)
 
 

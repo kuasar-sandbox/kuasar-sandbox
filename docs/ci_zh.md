@@ -87,7 +87,10 @@ sandboxer 库变更同样会重建 `node-ctl`，因为其管理和发布路径�
 | `manifest` | platform 两份维护发布清单，可混入文档 | 既有发布计划与已发布输入验证 | 跳过 |
 | `tooling` | 既有 CI/发布工具与 workflow 语法白名单 | 精确 head 与 integration 上的改动 blob 解析 | 跳过 |
 | `source` | 已支持的单测/脚本测试、明确列出的测试夹具，以及文档选择/装配输入 | 私有 Workbench 内实际源码测试；按需实际文档交付检查 | 跳过 |
+| `checksums` | Runtime、Sandboxer 或 Orchestrator 单仓候选，仅向 `go.sum` 新增受管 Stable 模块校验和 | 已发布依赖身份、公开校验和与只读核心 Go 编译 | 仅编译核心 Go 命令；跳过 native/prepare/E2E |
 | `full` | 产品代码、配置、依赖、真实 E2E 用例及运行库，或任何不能准入的输入 | 既有产品与源码验收 | 保留 |
+
+`checksums` 仅适用于 `guest-runtime`、`sandboxer` 和 `orchestrator`，不接受 companion 或混合改动。base→head 和 base→integration 均只能修改 `go.sum`，且 head 与 integration 的校验和 blob 必须相同。已有校验和记录及其顺序保持不变；新增记录只能对应未修改的 `go.mod` 已声明的受管 Stable 精确版本。验证器先确认这些依赖已有完整的 Stable 发布，再通过公开 Go 模块代理和校验和数据库验证新增 hash，随后以 `GOWORK=off`、`-mod=readonly`、`CGO_ENABLED=0` 解析受管模块构建列表并编译候选的核心纯 Go 命令，保持候选模块文件不变。其他改动保留正常 CI；checksum 验证失败不能修补候选，也不能回退到 workspace。既有必需检查、结果汇总和最终发布验收继续保留。
 
 文档范围包括根目录指导、贡献/安全说明、workflow 模板，以及源码、示例和构建工具旁的 Markdown。`fixtures`、`testdata` 下的 Markdown 作为测试输入，仅说明性的 `README{,_zh}.md` 除外。orchestrator/runtime 固定 rootless-containers NOTICE 仍属于人类归属说明，任意 notice 路径和上游许可证载荷不属于文档。文档必须是普通 `100644` blob。未知仓库、不安全路径、symlink、截断树和空差异不能获得轻量资格，缺失精确身份则失败。
 
@@ -109,7 +112,7 @@ guide 输入声明、迁移元数据和明确列出的文档装配/打包/消费
 
 清单检查在精确 head 与 merge 上使用现有发布解析器读取两份维护清单，检查字段、unit tag、Stable/Preview 版本、前驱顺序、双文件一致性和维护线归属。复用现有 aggregate reader 验证声明的已发布前驱及已经发布的当前选择。历史 AMD64-only 前驱保留原 x86 验证范围，该比较引用不能作为双架构基线使用；已经发布的当前选择及新声明的 Workbench 发布仍要求完整架构和资产。已发布组件使用现有精确 tag/Release/双架构资产检查。已发布 Tag 作为成品复用，不审核正文中的源码或依赖 marker；新构建仍固定本次依赖，并进行最终组合验收。新组件 tag、等待发布的 tag 或 draft 明确记录为待满足发布前提，并保留发布源分支与所选依赖。复用尚未发布的依赖时，记录待执行的链接输入核验。后续发布 coordinator 仍负责冻结未来源码提交并满足这些前提。这是发布计划验证，不表示未来组合已经通过 E2E，也不会在此触发组件发布。
 
-原 finalizer 仅在成功轻量证据匹配当前精确源码集、可信政策、run 和 attempt，且重新核对当前 PR/base/head/companion 准入后，接受有意跳过的重任务。source 通道还必须提供匹配精确计划、命令、测试版本和本轮成功 Actions 生产任务的证据；有意跳过产品任务不能替代失败的源码测试。缺失、取消、失败、空或过期证据不能通过。证据保留清单计划、已发布身份与待满足前提。aggregate 的 `exact-assets` 始终保留完整 E2E 和 Workbench 验收。宣称收益前须记录真实 `docs`/`manifest`/`tooling`/`source`/`full` Actions 时间。回退恢复完整调度，不放宽准入或必需检查。
+原 finalizer 仅在成功轻量证据匹配当前精确源码集、可信政策、run 和 attempt，且重新核对当前 PR/base/head/companion 准入后，接受有意跳过的重任务。source 通道还必须提供匹配精确计划、命令、测试版本和本轮成功 Actions 生产任务的证据；有意跳过产品任务不能替代失败的源码测试。checksum 通道还必须提供当前 run 和 attempt 的成功编译证据，并绑定相同分类结果与已发布依赖身份。缺失、取消、失败、空或过期证据不能通过。证据保留清单计划、已发布身份与待满足前提。aggregate 的 `exact-assets` 始终保留完整 E2E 和 Workbench 验收。宣称收益前须记录真实 `docs`/`manifest`/`tooling`/`source`/`checksums`/`full` Actions 时间。回退恢复完整调度，不放宽准入或必需检查。
 
 `source` 运行失败后使用 **Re-run all jobs**，为新的 attempt 重新生成分类和计划证据；复用旧 attempt 的分类证据会被明确拒绝。
 
