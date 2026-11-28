@@ -351,7 +351,7 @@ class WorkflowTests(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / '.github/workflows/integration-tests.yml').read_text())['jobs']
         script = jobs['results']['steps'][0]['run']
         good = dict(DOCS_LANE='tooling', INTEGRATION_MODE='source', RESOLVE_RESULT='success',
-                    X86_RESULT='skipped', ARM_RESULT='skipped', SOURCE_RESULT='skipped',
+                    X86_RESULT='skipped', ARM_RESULT='skipped', SOURCE_RESULT='skipped', CHECKSUMS_RESULT='skipped',
                     WORKBENCH_SELECTED='false', WORKBENCH_RESULT='skipped', WORKBENCH_RELEASE_RESULT='skipped')
         self.assertEqual(subprocess.run(['bash', '-c', script], env={**os.environ, **good}).returncode, 0)
         for key in good:
