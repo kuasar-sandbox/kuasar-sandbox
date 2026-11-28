@@ -117,7 +117,9 @@ Tag 尚不完整,Daily 同样在任何清单或组件变更前延后,不在残�
 
 Daily 在冻结清单前通过消费仓的正常 PR 对齐声明，依据实际合并提交重算下游选版。Preview 的构建及 consumer 测试使用临时工作区，把选中的预览依赖映射到确切源码。Stable 构建使用 `GOWORK=off`，按公开正式版本解析并校验模块图。正式组件 tag 就绪后，聚合工作流还会在独立 Go 项目中编译 telemetry 消费样例并按版本安装 `node-ctl`。既有组件资产和可恢复的已验阶段按原有身份复用。
 
-Daily 控制器通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓的令牌限定在 sandboxer、orchestrator 和 guest-runtime，需要 Contents 和 Pull requests 两项读写权限。扩大 App 权限后，组织所有者还需在安装记录中批准。依赖已对齐时可凭读权限继续。发现偏差但缺少写权限时，Daily 报告受影响组件并暂停发布。
+首次 Stable 发布时，`make release` 按依赖顺序准备消费者。所选上游完成正式发布后，才下载其真实公开模块校验和；新 Runtime 还必须具有对应的根 Go 模块 Tag。消费者的 `go.mod` 已正确声明选定版本、但缺少 `go.sum` 记录时，控制器在 `automation/align-go-stable/<source-ref>/<unit-tag>` 分支创建只补校验和的 PR。精确依赖检查使用 `GOWORK=off` 和只读编译，正常必需 PR CI、评审和分支保护仍须通过。合入后，组件发布器接收实际 squash 提交的 SHA。此过程不修改 `go.mod`，不为未发布版本预造校验和。活动中的组件发布、已有 Tag 或 Release，以及实际保留的已验收发布阶段，继续使用原源码和依赖选择；没有发布状态或已验收保留阶段的历史失败，不阻止准备修正后的源码。
+
+Daily 通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓的令牌限定在 sandboxer、orchestrator 和 guest-runtime，需要 Contents 和 Pull requests 两项读写权限。扩大 App 权限后，组织所有者还需在安装记录中批准；Daily 自动提供此身份。本地 `make release` 可直接使用当前已认证的 `gh` 用户，并在启动任何组件前检查该用户对所有已知需要补校验和的消费仓具有写权限。Stable 专属分支、提交和 PR 必须属于该账号。已有 App 配置仍可通过 `GO_ALIGNMENT_TOKEN` 和 `GO_ALIGNMENT_BOT` 提供；其权限读取使用 writer token，不要求 installation token 不支持的用户 API。输入已对齐时无需对齐 writer。执行 `make release` 前，用已获仓库授权的账号登录 `gh` 即可走用户路径，不需要 App 私钥或新增服务。
 
 ## 3. 分支与版本线
 
@@ -296,9 +298,7 @@ gh workflow run release.yml \
   -f connector_version=v0.1.9
 ```
 
-orchestrator 接收 `accelerator_version`、`connector_version` 和 `sandboxer_version`;
-runtime 只接收与镜像实际载荷一致的 `accelerator_version` 和 `sandboxer_version`;
-vmlinux 不接收内部组件版本输入。runtime 与 vmlinux 使用各自工作流。
+当前 Runtime 自行生产 `sandbox-init`，只接收 `accelerator_version`；Sandboxer 接收 Accelerator、Connector 和 Runtime 版本，Orchestrator 在此基础上还接收 Sandboxer。历史 Runtime 源码通过可选的 `sandboxer_version` 获取 init，并采用对应的历史 Host 依赖顺序；控制器根据选定源码识别契约。vmlinux 不接收内部组件版本输入。runtime 与 vmlinux 使用各自工作流。
 预检获取允许的 `main` 或匹配版本线的 `release/vMAJOR.MINOR.x` 分支，要求 `source_sha` 属于其 first-parent 历史。Daily 默认仍选择分支 HEAD；手动指定历史提交时，产品、测试、helper 声明、配方与文档全部来自该提交，不从新版补齐缺失契约。预检保存准入时的分支 tip、所选 SHA/tree、分支、单元与版本，并单独记录可信框架及 workflow 修订。freeze 复用这份不可变准入输入，不再次抓取推进中的分支；双架构构建恢复同一份源码，最终 Tag 指向所选提交。从 main 准入的历史提交仍按主线处理 Latest，维护线语义不变。Preview 不是所有组件发布的强制前置条件；已发布组件按 tag 复用，由最终组合验收检查所选成品。PR merge-ref 与聚合 branch-HEAD 的严格准入不变。依赖参数必须对应已经完整发布的精确 Release；预检按所选 Tag 获取并固定校验后的源码输入。每种架构在独立的原生 job 中构建。
 Preview 还要求 `aggregate_sha` 所指平台提交中的
 `daily-preview.yaml/version + preview_version` 精确等于聚合版本,且
@@ -336,7 +336,7 @@ gh workflow run aggregate-release.yml \
   -f source_sha="$(gh api "repos/$PLATFORM_REPOSITORY/git/ref/heads/$SOURCE_REF" --jq .object.sha)"
 ```
 
-正式发布前先在目标分支提交 `release.yaml` 选定版本；`make release` 会先准备并持久化完整正文，再发布缺少的 Stable 组件并从该精确提交触发聚合。需要预先审阅时，先运行 `release/prepare_notes.py` 并编辑、提交正文。主线 Stable 成功后成为 Latest;维护分支 Stable 保留为可发现的正式版本,
+正式发布前先在目标分支提交 `release.yaml` 选定版本。清单 PR 可以选择尚未发布的正式组件 Tag；只读门禁将其记录为待发布前提，不宣称产品已通过验收。`make release` 按依赖顺序准备校验和 PR 并发布缺少的组件；全部所选组件完成后，再按最终源码 SHA 准备并持久化完整正文，从该精确提交触发聚合。需要预先审阅时，先运行 `release/prepare_notes.py` 并编辑、提交正文；同一选择已有的正文会保留。主线 Stable 成功后成为 Latest;维护分支 Stable 保留为可发现的正式版本,
 但不抢占主线 Latest。Stable 与 Preview 都必须由该 HEAD 当前清单直接选择;历史清单只
 用于解析已存在 Release 和 GC,不能通过手工 dispatch 回填成新的聚合发布。
 

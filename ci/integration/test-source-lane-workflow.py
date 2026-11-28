@@ -38,9 +38,11 @@ class StageGateTests(unittest.TestCase):
 
     def successful(self, lane, *, mode='source', native=False):
         result = dict(DOCS_LANE=lane, INTEGRATION_MODE=mode, RESOLVE_RESULT='success',
-                      X86_RESULT='skipped', ARM_RESULT='skipped', SOURCE_RESULT='skipped',
+                      X86_RESULT='skipped', ARM_RESULT='skipped', SOURCE_RESULT='skipped', CHECKSUMS_RESULT='skipped',
                       WORKBENCH_SELECTED='false', WORKBENCH_RESULT='skipped',
                       WORKBENCH_RELEASE_RESULT='skipped')
+        if lane == 'checksums':
+            result['CHECKSUMS_RESULT'] = 'success'
         if lane == 'source':
             result['SOURCE_RESULT'] = 'success'
         if lane == 'full':
@@ -52,7 +54,7 @@ class StageGateTests(unittest.TestCase):
         return result
 
     def test_each_qualification_path_accepts_only_its_complete_stage_set(self):
-        fixtures = [self.successful(lane) for lane in ('docs', 'manifest', 'tooling', 'source')]
+        fixtures = [self.successful(lane) for lane in ('docs', 'manifest', 'tooling', 'source', 'checksums')]
         fixtures.extend([self.successful('full'), self.successful('full', native=True),
                          self.successful('full', mode='exact-assets')])
         for good in fixtures:
@@ -81,7 +83,7 @@ class StageGateTests(unittest.TestCase):
         self.assertNotEqual(run_shell(self.script, {**good, 'WORKBENCH_SELECTED': 'true'}).returncode, 0)
 
     def test_light_and_source_paths_cannot_accept_exact_assets_or_unknown_modes(self):
-        for lane in ('docs', 'manifest', 'tooling', 'source'):
+        for lane in ('docs', 'manifest', 'tooling', 'source', 'checksums'):
             for mode in ('exact-assets', '', 'unknown'):
                 with self.subTest(lane=lane, mode=mode):
                     self.assertNotEqual(run_shell(self.script, {**self.successful(lane),
@@ -91,6 +93,25 @@ class StageGateTests(unittest.TestCase):
 
 
 class SchedulingTests(unittest.TestCase):
+    def test_checksum_lane_keeps_trusted_policy_and_attempt_bound_compilation(self):
+        job = JOBS['checksums']
+        self.assertEqual(job['needs'], 'resolve')
+        self.assertIn("inputs.mode == 'source'", job['if'])
+        self.assertIn("needs.resolve.outputs.lane == 'checksums'", job['if'])
+        checkout = step('checksums', 'Check out trusted checksum verifier')['with']
+        self.assertEqual(checkout['ref'], '${{ needs.resolve.outputs.policy_sha }}')
+        self.assertFalse(checkout['persist-credentials'])
+        compile_step = step('checksums', 'Verify public Stable checksums and compile without a workspace')
+        self.assertIn('policy/ci/integration/checksums_lane.py', compile_step['run'])
+        self.assertEqual(compile_step['env']['COMPANION_CANDIDATES'], '${{ needs.resolve.outputs.companions }}')
+        produced = step('checksums', 'Retain exact successful checksum evidence')['with']['name']
+        consumed = step('results', "Download this attempt's checksum evidence")['with']['name']
+        self.assertEqual(produced, consumed)
+        self.assertIn('${{ github.run_attempt }}', produced)
+        verifier = step('results', 'Bind checksum compilation to this exact candidate and published modules')
+        self.assertIn('--verify checksums/checksums-result.json', verifier['run'])
+        self.assertIn('docs-policy/ci/integration/checksums_lane.py', verifier['run'])
+
     def test_declared_stages_use_existing_isolated_matrix_and_final_collector(self):
         # Stage activation changes only trusted plan/groups, not execution
         # privileges, the image, per-job instance, or final success conditions.
@@ -187,7 +208,7 @@ class SchedulingTests(unittest.TestCase):
         for name in ('Package exact trusted executor objects', 'Resolve exact immutable plan', 'Upload resolved plan'):
             condition = step('resolve', name)['if']
             self.assertIn('!contains', condition)
-            self.assertIn('["docs", "manifest", "tooling"]', condition)
+            self.assertIn('["docs", "manifest", "tooling", "checksums"]', condition)
             self.assertNotIn('"source"', condition)
         paths = step('resolve', 'Upload resolved plan')['with']['path'].splitlines()
         self.assertIn('docs-result.json', paths)
@@ -203,14 +224,14 @@ class SchedulingTests(unittest.TestCase):
         for name in ('Check out the same trusted docs verifier',
                      'Bind docs success to this exact source set and attempt'):
             condition = step('results', name)['if']
-            self.assertIn('["docs", "manifest", "tooling", "source"]', condition)
+            self.assertIn('["docs", "manifest", "tooling", "source", "checksums"]', condition)
         policy = step('results', 'Check out the same trusted docs verifier')
         self.assertEqual(policy['with']['ref'], '${{ needs.resolve.outputs.policy_sha }}')
         self.assertFalse(policy['with']['persist-credentials'])
         admission = step('results', 'Recheck the current exact source candidate before acceptance')
         self.assertEqual(admission['if'], "inputs.mode == 'source'")
         self.assertIn('validate-source-set.sh', admission['run'])
-        self.assertEqual(JOBS['results']['needs'], ['resolve', 'x86_64', 'aarch64',
+        self.assertEqual(JOBS['results']['needs'], ['resolve', 'checksums', 'x86_64', 'aarch64',
                                                    'source-checks', 'workbench-native', 'workbench-release'])
 
     def test_resolve_binds_source_scope_without_requesting_native_products(self):

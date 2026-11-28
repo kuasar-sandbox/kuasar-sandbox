@@ -115,12 +115,40 @@ def stable_requirements(managed, dependencies):
     return {module: version for module, version in managed.items() if selected.get(module) == version}
 
 
-def writer(endpoint, method, payload):
+def writer_environment():
+    environment = dict(os.environ)
     token = os.environ.get('GO_ALIGNMENT_TOKEN')
-    if not token:
-        raise RuntimeError('missing component Go alignment writer token')
+    if token:
+        environment['GH_TOKEN'] = token
+    return environment
+
+
+def writer_read(endpoint):
+    proc = subprocess.run(['gh', 'api', endpoint], env=writer_environment(), text=True, capture_output=True)
+    if proc.returncode:
+        raise RuntimeError(f'cannot verify Go alignment writer access to {endpoint}: {proc.stderr.strip()}')
+    return json.loads(proc.stdout)
+
+
+def writer_identity(c, *, allow_user=False):
+    token, bot = os.environ.get('GO_ALIGNMENT_TOKEN'), os.environ.get('GO_ALIGNMENT_BOT', '')
+    if token and re.fullmatch(r'[A-Za-z0-9_-]+\[bot\]', bot):
+        # Installation tokens cannot use /user. Keep the explicitly configured
+        # App identity and query access with this writer's token, not c.api.
+        return bot
+    if token or bot or not allow_user:
+        raise c.Deferred('cannot align Go module inputs without the component writer identity; grant the CI App '
+                         'Pull requests: Read and write and supply GO_ALIGNMENT_TOKEN/GO_ALIGNMENT_BOT')
+    account = writer_read('user')
+    login = account.get('login', '')
+    if account.get('type') != 'User' or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', login):
+        raise c.Deferred('Stable Go preparation requires an authenticated gh user or an explicit CI App writer')
+    return login
+
+
+def writer(endpoint, method, payload):
     proc = subprocess.run(['gh', 'api', '--method', method, endpoint, '--input', '-'],
-                          env={**os.environ, 'GH_TOKEN': token}, input=json.dumps(payload),
+                          env=writer_environment(), input=json.dumps(payload),
                           text=True, capture_output=True)
     if proc.returncode:
         raise RuntimeError(f'{method} {endpoint}: {proc.stderr.strip()}')
@@ -199,14 +227,12 @@ def reviews_resolved(c, repo, number):
         cursor = ['-f', 'after=' + page['endCursor']]
 
 
-def ensure_pr(c, plan, base, files, version, dependencies, confirm):
+def ensure_pr(c, plan, base, files, version, dependencies, confirm, *, return_merged=False):
     repo, ref = plan.unit.repository, plan.source_ref
     endpoint = 'repos/' + repo
-    bot = os.environ.get('GO_ALIGNMENT_BOT', '')
-    if not os.environ.get('GO_ALIGNMENT_TOKEN') or not re.fullmatch(r'[A-Za-z0-9_-]+\[bot\]', bot):
-        raise c.Deferred(f'{repo}: cannot align go.mod without the component writer token; grant the CI App '
-                         'Pull requests: Read and write, approve the installation change and rerun Daily')
-    branch = 'automation/align-go/' + ref
+    bot = writer_identity(c, allow_user=return_merged)
+    branch = ('automation/align-go-stable/' + ref + '/' + version if return_merged
+              else 'automation/align-go/' + ref)
     if c.PLATFORM_REF != ref:
         branch += '/for-' + c.PLATFORM_REF.replace('/', '-')
     pulls = c.paginated(endpoint + '/pulls?' + urlencode({
@@ -247,7 +273,7 @@ def ensure_pr(c, plan, base, files, version, dependencies, confirm):
         created = writer(endpoint + '/pulls', 'POST', {
             'head': branch, 'base': ref, 'title': TITLE,
             'body': 'Align the internal Go dependencies with the maintained platform selection. '
-                    'The daily release controller rechecks the selected commits and normal PR checks before merging.'})
+                    'The release controller rechecks the selected commits and normal PR checks before merging.'})
         raise c.Pending(f'opened {created["html_url"]}')
     pr = c.api(endpoint + '/pulls/' + str(pr['number']))
     if (pr['user']['login'] != bot or pr['head']['sha'] != old or pr['base']['sha'] != base
@@ -268,6 +294,11 @@ def ensure_pr(c, plan, base, files, version, dependencies, confirm):
                     {'sha': old, 'merge_method': 'squash'})
     if result.get('merged') is not True:
         raise c.Pending(f'merge pending: {pr["html_url"]}')
+    if return_merged:
+        sha = result.get('sha')
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            raise c.Deferred(f'merged alignment has no exact source identity; rescan {pr["html_url"]}')
+        return sha
     raise c.Pending(f'merged {pr["html_url"]}; rescan actual component and downstream SHAs')
 
 
@@ -277,6 +308,90 @@ def confirm_inputs(c, plans):
             raise c.Pending(f'{plan.unit.name}: component changed during selection; rescan')
         if plan.action != 'publish' and c.tag_sha(plan.unit.repository, plan.selected) != plan.source_sha:
             raise c.Deferred(f'{plan.unit.name}: selected tag moved during planning')
+
+
+def preflight_stable(c, plans, unstarted):
+    """Check known checksum-PR credentials before publishing any upstreams."""
+    expected = policy.expected_versions({name: plan.selected for name, plan in plans.items()})
+    repositories = set()
+    for name in unstarted:
+        plan = plans[name]
+        if name == 'vmlinux':
+            continue
+        source = read_file(c, plan.unit.repository, plan.source_sha, 'go.mod')
+        managed = policy.managed_requires(source)
+        checksums = read_file(c, plan.unit.repository, plan.source_sha, 'go.sum', optional=True)
+        recorded = {line.rsplit(' ', 1)[0] for line in checksums.splitlines() if line.strip()}
+        if any(expected.get(module) == version and
+               any(f'{module} {version}{suffix}' not in recorded for suffix in ('', '/go.mod'))
+               for module, version in managed.items()):
+            repositories.add(plan.unit.repository)
+    if not repositories:
+        return
+    actor = writer_identity(c, allow_user=True)
+    explicit_app = bool(os.environ.get('GO_ALIGNMENT_TOKEN'))
+    for repository in sorted(repositories):
+        observed = writer_read('repos/' + repository)
+        permissions = observed.get('permissions')
+        # User repository access exposes push permission. Installation tokens
+        # may omit this field; their explicit writer grant remains the existing
+        # App contract, and /user is neither required nor supported for them.
+        if (observed.get('full_name') != repository or
+                (not explicit_app or permissions is not None) and
+                (not isinstance(permissions, dict) or permissions.get('push') is not True)):
+            raise c.Deferred(f'{actor} lacks confirmed Go alignment write access to {repository}')
+    print(f'==> checked Go alignment writer {actor} for {len(repositories)} consumer repositories')
+
+
+def prepare_stable(c, plan, plans, confirm_unstarted):
+    """Prepare one unpublished consumer after its actual Stable inputs exist.
+
+    Stable declarations were reviewed in the selection already. Only missing
+    checksums are added here; the caller retains the returned squash SHA before
+    starting this producer. No other consumer's provisional HEAD is frozen.
+    """
+    if plan.unit.name == 'vmlinux':
+        return plan.source_sha
+    if policy.tag_version(plan.unit.name, plan.selected)[1]:
+        raise ValueError('Stable preparation cannot select a Preview consumer')
+    expected = policy.expected_versions({name: other.selected for name, other in plans.items()})
+    source = read_file(c, plan.unit.repository, plan.source_sha, 'go.mod')
+    validate(plan.unit.name, source, expected)
+    managed = policy.managed_requires(source)
+    relevant = {name: other for name, other in plans.items()
+                if name in plan.unit.dependencies and not (plan.unit.name == 'runtime' and name == 'sandboxer')
+                and not (name == 'runtime' and policy.PREFIX + 'guest-runtime' not in managed)}
+    dependencies = {name: {'tag': other.selected, 'sha': other.source_sha}
+                    for name, other in relevant.items()}
+
+    def confirm():
+        confirm_unstarted()
+        if c.branch_sha(c.PLATFORM_REPOSITORY, c.PLATFORM_REF) != c.PLATFORM_SHA:
+            raise c.Deferred('platform moved before Stable Go preparation; rescan the committed selection')
+        for name, other in relevant.items():
+            if policy.tag_version(name, other.selected)[1]:
+                raise ValueError('Stable preparation cannot select Preview dependencies')
+            status = c.RepositoryState(other.unit).status(other.selected)
+            if not status.complete:
+                raise c.Pending(f'{plan.unit.name}: waiting for published {name} {other.selected}')
+            if status.tag_sha != other.source_sha:
+                raise c.Deferred(f'{name}: selected Stable dependency tag moved')
+
+    # Do not ask Go for a nonexistent public version or edit a consumer before
+    # every selected upstream is a complete release (including Runtime's alias).
+    confirm()
+    stable = stable_requirements(managed, dependencies)
+    old_sum = read_file(c, plan.unit.repository, plan.source_sha, 'go.sum', optional=True)
+    new_sum = update_sums(old_sum, stable)
+    if new_sum == old_sum:
+        return plan.source_sha
+    if plan.action != 'publish' or plan.source_ref is None:
+        raise c.Deferred(f'{plan.unit.name} {plan.selected} needs a new source version for its Go checksums')
+    if c.branch_sha(plan.unit.repository, plan.source_ref) != plan.source_sha:
+        raise c.Deferred(f'{plan.unit.name}: source moved before Stable Go preparation; rescan')
+    confirm()
+    return ensure_pr(c, plan, plan.source_sha, {'go.sum': new_sum}, plan.selected,
+                     dependencies, confirm, return_merged=True)
 
 
 def check_plans(c, plans, next_versions=None, *, date=None, before_alignment=None):
