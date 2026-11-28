@@ -94,7 +94,7 @@ sandboxer 库变更同样会重建 `node-ctl`，因为其管理和发布路径�
 
 文档范围包括根目录指导、贡献/安全说明、workflow 模板，以及源码、示例和构建工具旁的 Markdown。`fixtures`、`testdata` 下的 Markdown 作为测试输入，仅说明性的 `README{,_zh}.md` 除外。orchestrator/runtime 固定 rootless-containers NOTICE 仍属于人类归属说明，任意 notice 路径和上游许可证载荷不属于文档。文档必须是普通 `100644` blob。未知仓库、不安全路径、symlink、截断树和空差异不能获得轻量资格，缺失精确身份则失败。
 
-`source` 的独立 Python/Shell 测试入口和明确夹具范围由 `ci/integration/source_lane.py` 维护，包括顶层 `test/e2e/test_*.py` 契约测试，以及不会进入交付运行输入的 `test_*` 库测试。修改的脚本实际执行入口或发现到的 unittest；未登记的新测试不会仅凭语法通过，在册脚本缺失也不能伪装成删除。platform 变化或其所选源码不同于已验证框架时，执行完整 CI/发布夹具；否则组件改动只保留消费所选组件输入的制品读取器及发布源码兼容性检查，不重复未变化的平台夹具。组件测试修改选择该组件的源码 gate，并补齐 Go 测试覆盖。仅改文档的 companion 不会选择无关 Go gate。只有性能测试输入发生变化时才执行相应特权契约。
+`source` 的独立 Python/Shell 测试入口和明确夹具范围由 `ci/integration/source_lane.py` 维护，包括顶层 `test/e2e/test_*.py` 契约测试，以及不会进入交付运行输入的 `test_*` 库测试。修改的脚本实际执行入口或发现到的 unittest；未登记的新测试不会仅凭语法通过，在册脚本缺失也不能伪装成删除。platform 变化或其所选源码不同于已验证框架时，执行完整 CI/发布夹具；否则组件改动只保留消费所选组件输入的制品读取器及发布源码兼容性检查，不重复未变化的平台夹具。组件 Go 测试、共享 fixture 或源码门禁入口修改仍选择完整组件门禁。仅修改独立测试脚本时，执行这些脚本及其声明的 fixture 父套件，不重复整个 owner 的 unit/race/vet 或无关原生依赖、helper 构建；混入 Go 测试或共享 fixture 修改时恢复完整组件门禁。仅改文档的 companion 不会选择无关 Go gate。只有性能测试输入发生变化时才执行相应特权契约。
 
 五个组件根模块的普通 Go 单测，只有当前 Linux/amd64 源码环境能够实际选择时才走 `source`。不支持的架构后缀/构建约束、Go 忽略的目录、嵌套模块及执行真实产品验收的测试保留完整流程，例如 `workbench/test-release.py`。需要参数的源码测试 helper 通过既有上层 suite 创建并传入真实夹具。普通产品 `.go` 文件即使看起来只改注释，仍作为产品输入。
 
