@@ -348,7 +348,7 @@ def checks_for(plan, sources, group="all"):
             if owner == "connector":
                 # Its existing source entry covers selected race/BPF packages;
                 # both lanes also need the remaining product package tests.
-                checks.append(("connector-go-tests", ["env", "CGO_ENABLED=0", "go", "test", "-count=1", "./..."],
+                checks.append(("connector-go-tests", ["env", "CGO_ENABLED=0", "go", "test", "-vet=off", "-skip=^TestRace", "-count=1", "./..."],
                                sources / owner))
             checks.append((owner + "-unit-race-vet", ["bash", "scripts/ci-source-checks.sh"], sources / owner))
     if "accelerator" in selected:
@@ -359,17 +359,16 @@ def checks_for(plan, sources, group="all"):
                        ["env", "CGO_ENABLED=0", "go", "test", "-count=1", "-tags", "no_rocksdb", "./..."],
                        sources / "accelerator"))
     guest = "guest-runtime"
-    paths = (scope or plan).get("changes", {}).get(guest, ())
-    # PID 1 and the wire ABI had normal/race/vet coverage in the host repo.
-    # Keep it for their selected source and tests, including a full product PR.
-    # ./... stays valid for an older selected Guest or when a package is removed.
-    guest_pid1 = any(path.endswith(".go") and path.startswith(
-        ("cmd/sandbox-init/", "pkg/guestabi/", "internal/wireio/")) for path in paths)
     if guest in selected:
-        checks.append(("guest-runtime-source-tests", ["make", "test", "vet"], sources / guest))
-        if guest_pid1:
-            checks.append(("guest-runtime-race", ["env", "CGO_ENABLED=1", "go", "test", "-race",
-                                                   "-count=1", "./..."], sources / guest))
+        # Keep the owner Make recipes, separating marked cases from the ordinary
+        # build context. GOFLAGS forwards test flags only to commands that know
+        # them; the explicit vet target still covers the complete ordinary tree.
+        checks.append(("guest-runtime-source-tests", ["bash", "-euc",
+            'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet'], sources / guest))
+        # Old frozen revisions without marks keep their ordinary tests. They do
+        # not justify instrumenting every package merely because PID 1 changed.
+        checks.append(("guest-runtime-race-cases", ["python3", "-B",
+            "/inputs/release/ci/integration/race_cases.py", "--allow-empty"], sources / guest))
     if scope is None and selected & {"sandboxer", "platform"}:
         checks.append(("uffd-source-benchmark", ["bash", "test/perf/uffd-performance-gate.sh"], sources / "platform"))
     if scope is not None:
@@ -402,7 +401,8 @@ def execute(plan, sources, output, *, materialized=False, group="all"):
         # root; an extra random parent would exhaust existing Unix socket paths.
         env["TMPDIR"] = env.get("TMPDIR") or "/tmp"
         env.update(ORG=str(sources), TARGET_ARCH="x86_64", PYTHONDONTWRITEBYTECODE="1",
-                   REQUIRE_WORKING_SET_PRIVILEGED="1")
+                   REQUIRE_WORKING_SET_PRIVILEGED="1",
+                   KUASAR_RACE_CASE_RUNNER=str(Path(__file__).with_name("race_cases.py")))
         result["arch"] = "x86_64"
         result["workbench"] = {"image_id": env.get("KUASAR_WORKBENCH_IMAGE_ID"),
                                "framework_sha": env.get("KUASAR_WORKBENCH_FRAMEWORK_SHA")}
