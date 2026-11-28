@@ -223,6 +223,14 @@ vet/辅助测试五个独立阶段。race 阶段仅调用一次固定源码入�
 附加 race。旧源码继续使用 v1 解释其原有证据。测试选择辅助脚本属于源码检查
 输入，不选择产品构建；最终验收仍要求完整阶段集合及当前成功执行证据。
 
+共享选择器 `ci/integration/race_cases.py` 通过 `KUASAR_RACE_CASE_RUNNER`
+传给组件源码入口。维护中的 Connector 和 Sandboxer 入口仅对明确命名为
+`TestRace...` 的用例执行 race，普通测试排除该前缀。Guest Runtime 在原有
+Make test/vet 配方后使用同一选择器，普通与 race 过滤器互斥。没有用例标记的
+旧 Guest 源码保留普通测试，不触发全仓 race。已标记用例、已启动子用例或
+已选包出现失败、跳过或缺少最终结果时，race 门禁失败。真实 BPF/native
+功能检查保留所需构建上下文与权限；这些条件本身不要求 race。
+
 完整源码门禁在原生 x86 的独立 Workbench system 实例中运行, 包括混合 unit/race/vet 与真实特权检查所需的编译器. 受信宿主从固定准入 artifact 恢复 `plan.test_revisions` 对应源码, 实例接收 `/src` 私有副本, 不接收宿主 Docker socket、凭据或 ordinary 构建缓存. 每个精确测试 pin 的原 owner 脚本与 Make target 继续决定实际检查, 包括已发布的旧布局. 它们在实例内以 ordinary UID 执行, 保留不可读文件及拒绝提权的检查. 源码进程及子进程保留原 Hosted affinity 策略: 按已声明的 `KUASAR_BUILD_JOBS` 预算选择实际允许的 CPU, 同时受实例 CPU quota 限制. 私有 sudo 配置保留原脚本的显式升权, 仅既有 TAP/netns 性能 fixture 通过 `sudo make test-perf-tools` 执行. 该用户仅访问实例自己的 Docker socket, 不修改宿主账号或策略. 真实 `sudo`、systemd、BPF、mount namespace、UFFD 与私有 Docker 保留原参数和断言. 门禁开始前必须成功创建 TAP 与 network namespace. 结果保留 framework/test/image 身份、各命令、退出码及耗时, 失败证据经所属实例清理入口收集. 产品、独立 helper 与发布构建使用 ordinary UID 的 build 模式. 宿主 bootstrap 保留编排及产品执行前提, Workbench producer 继续直接在原生 Runner 构建.
 
 CI 启动已选 prepared case 时直接提供 root 权限和可信工具路径。跨 `sudo` 只传递显式准备的输入（包括私有状态目录）；执行不读取生成的 owner-runner registry。

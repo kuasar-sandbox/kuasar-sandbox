@@ -124,14 +124,15 @@ class SourceChecksTests(unittest.TestCase):
     def test_source_scope_covers_each_changed_go_owner_and_no_unrelated_gates(self):
         original = copy.deepcopy(self.plan)
         expected = {
-            'connector': [('connector-go-tests', ['env', 'CGO_ENABLED=0', 'go', 'test', '-count=1', './...']),
+            'connector': [('connector-go-tests', ['env', 'CGO_ENABLED=0', 'go', 'test', '-vet=off', '-skip=^TestRace', '-count=1', './...']),
                           ('connector-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'sandboxer': [('sandboxer-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'orchestrator': [('orchestrator-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'accelerator': [('accelerator-source-tests', ['make', 'test', 'vet']),
                             ('accelerator-no-rocksdb-tests',
                              ['env', 'CGO_ENABLED=0', 'go', 'test', '-count=1', '-tags', 'no_rocksdb', './...'])],
-            'guest-runtime': [('guest-runtime-source-tests', ['make', 'test', 'vet'])],
+            'guest-runtime': [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])],
         }
         for owner, commands in expected.items():
             with self.subTest(owner=owner):
@@ -179,7 +180,7 @@ class SourceChecksTests(unittest.TestCase):
                 self.assertIn(matching[0], SUBJECT.checks_for(self.plan, self.sources, group))
                 self.assertIn(matching[0], SUBJECT.checks_for(self.plan, self.sources, 'owner-' + owner))
 
-    def test_pid1_or_wire_changes_keep_guest_race_tests_in_full_and_source_lanes(self):
+    def test_guest_changes_keep_disjoint_case_filters_in_full_and_source_lanes(self):
         for path, source_only in (('cmd/sandbox-init/main.go', False),
                                   ('pkg/guestabi/proto/proto.go', False),
                                   ('internal/wireio/full_test.go', True)):
@@ -191,17 +192,17 @@ class SourceChecksTests(unittest.TestCase):
                 rows = SUBJECT.checks_for(self.plan, self.sources)
                 self.assertEqual([(name, command) for name, command, cwd in rows
                                   if cwd == self.sources / 'guest-runtime'],
-                                 [('guest-runtime-source-tests', ['make', 'test', 'vet']),
-                                  ('guest-runtime-race', ['env', 'CGO_ENABLED=1', 'go', 'test',
-                                                          '-race', '-count=1', './...'])])
-        # Ordinary Guest product changes still need the basic checks, but only
-        # PID 1/wire changes select the additional race pass.
+                                 [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
+        # Every selected Guest source uses the same filters. The selector does
+        # no Go work for old revisions without explicit case marks.
         self.plan.pop('source_scope')
         self.plan['changes'] = {'guest-runtime': ['docs/build.md', 'cmd/flatten-ctl/main.go']}
         self.assertEqual([(name, command) for name, command, cwd in
                           SUBJECT.checks_for(self.plan, self.sources)
                           if cwd == self.sources / 'guest-runtime'],
-                         [('guest-runtime-source-tests', ['make', 'test', 'vet'])])
+                         [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
         select_plan(self.plan, ['connector'])
         self.assertFalse(any(cwd == self.sources / 'guest-runtime'
                              for _, _, cwd in SUBJECT.checks_for(self.plan, self.sources)))
@@ -344,7 +345,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in result["checks"]],
                          ["platform-contracts", "platform-privileged-perf-contracts", "connector-go-tests",
                           "connector-unit-race-vet", "sandboxer-unit-race-vet", "orchestrator-unit-race-vet",
-                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests",
+                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests", "guest-runtime-race-cases",
                           "uffd-source-benchmark"])
         self.assertEqual(commands[0][0], ["make", "test-ci-tools", "test-release-tools"])
         self.assertEqual(commands[1][0], ["sudo", "-n", "-E", "make", "test-perf-tools"])
@@ -355,6 +356,7 @@ class SourceChecksTests(unittest.TestCase):
             self.assertEqual(env["ORG"], str(self.sources))
             self.assertEqual(env["TARGET_ARCH"], "x86_64")
             self.assertEqual(env["REQUIRE_WORKING_SET_PRIVILEGED"], "1")
+            self.assertEqual(env["KUASAR_RACE_CASE_RUNNER"], str(Path(SUBJECT.__file__).with_name("race_cases.py")))
         self.assertEqual(commands[-1][0], ["bash", "test/perf/uffd-performance-gate.sh"])
         self.assertEqual(result["test_revisions"], self.plan["test_revisions"])
         self.assertEqual(result["framework_sha"], self.plan["framework_sha"])
@@ -428,7 +430,7 @@ class SourceChecksTests(unittest.TestCase):
         for group in groups:
             self.assertEqual(SUBJECT.checks_for(self.plan, self.sources, group),
                              [row for row in rows if 'owner-' + row[2].name == group])
-        self.assertIn('guest-runtime-race', [row[0] for row in rows])
+        self.assertIn('guest-runtime-race-cases', [row[0] for row in rows])
         self.assertIn('source-documentation-package', [row[0] for row in
                       SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')])
         self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
