@@ -383,7 +383,9 @@ class FrozenReleaseGates(unittest.TestCase):
                 else:
                     (root/'Makefile').write_text('test-release:\n\t@true\n')
                     path=root/'release/helper-inputs.json'; row=json.loads(path.read_text())
-                    row['dependencies']=['guest-runtime']; path.write_text(json.dumps(row))
+                    # Runtime is now a required platform reader input. Use
+                    # an owner outside this Connector materialization instead.
+                    row['dependencies']=['orchestrator']; path.write_text(json.dumps(row))
                 git(root,'add','.');git(root,'commit','-qm','Missing required release input')
                 self.plan(['connector']);self.output=self.root/missing
                 status,result=self.run_gate()
