@@ -173,11 +173,15 @@ def apply(plan, contract):
         # historical inputs. New inputs cannot opt out of the contract.
         return plan
     config = read_config()
-    plan.update(schema=4, case_requirements=contract, grouping_policy=GROUPING_POLICY,
+    # New tasks retain a meaningful profile/suite topic. Cost-only numbered
+    # partitions duplicate preparation and have no separate validation purpose.
+    # Keep the old reader below only for already recorded plans and receipts.
+    plan.pop('grouping_policy', None)
+    plan.update(schema=4, case_requirements=contract,
                 runner_configuration={'sha256': artifacts.identity(config), 'value': config})
     for arch, lane in plan['lanes'].items():
         lane['selection'] = artifacts.plan_suite_selection(plan, arch, native_full=True)
-        lane['groups'] = allocate(arch, lane['selection'], contract, config, plan['grouping_policy'])
+        lane['groups'] = allocate(arch, lane['selection'], contract, config)
     return plan
 
 

@@ -285,7 +285,7 @@ ORCHESTRATOR_CASES = (
 )
 
 
-def partition_fixture():
+def partition_fixture(*, historical=True):
     plan = fixture()
     plan['case_files']['orchestrator'] = list(ORCHESTRATOR_CASES)
     contract = copy.deepcopy(plan['case_requirements'])
@@ -296,10 +296,28 @@ def partition_fixture():
                 'orchestrator.api.sh', 'orchestrator.proxy.sh', 'orchestrator.runtask.sh') else ['kvm'],
         }
     routing.apply(plan, contract)
+    if historical:
+        plan['grouping_policy'] = routing.GROUPING_POLICY
+        for arch, lane in plan['lanes'].items():
+            lane['groups'] = routing.allocate(arch, lane['selection'], contract,
+                                              plan['runner_configuration']['value'], routing.GROUPING_POLICY)
     return plan
 
 
 class CompleteCasePartitions(unittest.TestCase):
+    def test_new_plans_keep_one_group_per_validation_topic(self):
+        plan = partition_fixture(historical=False)
+        self.assertNotIn('grouping_policy', plan)
+        artifacts.check_plan(plan)
+        for arch, lane in plan['lanes'].items():
+            topics = [(group['profile'], group['suite']) for group in lane['groups'].values()]
+            self.assertEqual(len(topics), len(set(topics)))
+            self.assertTrue(all(name == group['profile'] + '--' + group['suite']
+                                for name, group in lane['groups'].items()))
+            selected = [case for group in lane['groups'].values() for case in group['cases']]
+            self.assertEqual(len(selected), len(set(selected)))
+            self.assertEqual(set(selected), set(lane['selection']['cases']))
+
     def test_complete_cases_keep_their_capable_profile_and_exact_once_coverage(self):
         plan = partition_fixture()
         artifacts.check_plan(plan)
