@@ -31,7 +31,7 @@ TEST_SCRIPT_EXECUTOR = "/inputs/release/ci/integration/run-source-checks.py"
 
 SOURCE_OWNERS = ("platform", "connector", "sandboxer", "accelerator", "guest-runtime", "orchestrator")
 OWNER_GROUPS = tuple("owner-" + owner for owner in SOURCE_OWNERS)
-SOURCE_GROUPS = ("all", "A", "B", *OWNER_GROUPS, *source_stages.GROUPS)
+SOURCE_GROUPS = ("all", "A", "B", *OWNER_GROUPS, *source_stages.ALL_GROUPS)
 
 # Run unittest modules in a fresh interpreter: the executor's trusted imports
 # must not replace the candidate modules the regression intends to exercise.
@@ -104,11 +104,13 @@ print('source standalone assertions executed: ' + str(len(executed)), flush=True
 
 def source_records(plan):
     if "source_scope" in plan:
-        # Documentation-only companions and guide metadata need packaging
-        # validation, not unrelated component unit/race suites.
+        # Only Go tests, shared fixtures and gate inputs require the whole
+        # component source gate. Standalone scripts execute through their
+        # dedicated changed-test entry, including declared fixture drivers.
+        # Documentation-only companions retain their packaging validation.
         selected = {owner for owner, paths in plan["source_scope"]["changes"].items()
                     if any(source_lane.go_test(plan["test_revisions"][owner]["repository"], path) or
-                           source_lane.test_script(plan["test_revisions"][owner]["repository"], path) or
+                           owner == "platform" and source_lane.test_script(plan["test_revisions"][owner]["repository"], path) or
                            source_lane.gate_input(plan["test_revisions"][owner]["repository"], path) or
                            source_lane.fixture(plan["test_revisions"][owner]["repository"], path)
                            for path in paths)}
@@ -116,8 +118,20 @@ def source_records(plan):
         # Keep those sources available without selecting their source gates.
         owners = set(artifacts.OWNERS)
     else:
-        selected = set(artifacts.OWNERS if "platform" in plan["owners"] else plan["owners"])
-        owners = build.dependencies(selected | {"platform"})
+        # Current resolver plans already include component candidates,
+        # companions, changed release tags and complete dependency cutovers.
+        # Platform product/E2E coverage does not change every owner source.
+        selected = set(plan["owners"])
+        if "platform" in selected and (plan["mode"] != "source" or plan["schema"] < 3):
+            selected = set(artifacts.OWNERS)  # Historical/aggregate contract.
+        # Preserve the admitted source materialization used by platform
+        # readers and compatibility fixtures; only executable gates shrink.
+        materialized = set(artifacts.OWNERS) if "platform" in plan["owners"] else selected
+        owners = build.dependencies(materialized | {"platform"})
+        # Platform artifact contracts execute the exact Runtime archive
+        # reader even for a pure Connector/Accelerator change. This is a
+        # Python reader input, not a request for Guest Go/native source gates.
+        owners.add("guest-runtime")
     return selected, {owner: plan["test_revisions"][owner] for owner in sorted(owners)}
 
 
@@ -317,6 +331,20 @@ def checks_for(plan, sources, group="all"):
     selected, _ = source_records(plan)
     scope = plan.get("source_scope")
     checks = [("platform-contracts", ["make", "test-ci-tools", "test-release-tools"], sources / "platform")]
+    # A component change does not change the framework's fixture implementations.
+    # Keep the two checks that consume the selected component inputs. An older
+    # platform pin or any platform change retains its complete historical gate.
+    platform_changed = "platform" in (scope["changes"] if scope is not None else selected)
+    platform_is_framework = plan["test_revisions"]["platform"]["sha"] == plan["framework_sha"]
+    if not platform_changed and platform_is_framework:
+        checks = [
+            ("platform-artifact-compatibility",
+             ["env", "KUASAR_RUNTIME_READER=" + str(sources / "guest-runtime/scripts/release-runtime-payloads.py"),
+              "python3", "-B", "ci/integration/test-artifacts.py"], sources / "platform"),
+            ("platform-release-compatibility",
+             ["python3", "-B", "ci/integration/release-source-set.py", "--sources", str(sources), "--auto"],
+             sources / "platform"),
+        ]
     if source_documentation.required(plan):
         checks.append(("source-documentation-package",
                        ["python3", "-B", "/inputs/release/ci/integration/check-source-documentation.py",
@@ -334,7 +362,7 @@ def checks_for(plan, sources, group="all"):
             if owner == "connector":
                 # Its existing source entry covers selected race/BPF packages;
                 # both lanes also need the remaining product package tests.
-                checks.append(("connector-go-tests", ["env", "CGO_ENABLED=0", "go", "test", "-count=1", "./..."],
+                checks.append(("connector-go-tests", ["env", "CGO_ENABLED=0", "go", "test", "-vet=off", "-skip=^TestRace", "-count=1", "./..."],
                                sources / owner))
             checks.append((owner + "-unit-race-vet", ["bash", "scripts/ci-source-checks.sh"], sources / owner))
     if "accelerator" in selected:
@@ -345,17 +373,16 @@ def checks_for(plan, sources, group="all"):
                        ["env", "CGO_ENABLED=0", "go", "test", "-count=1", "-tags", "no_rocksdb", "./..."],
                        sources / "accelerator"))
     guest = "guest-runtime"
-    paths = (scope or plan).get("changes", {}).get(guest, ())
-    # PID 1 and the wire ABI had normal/race/vet coverage in the host repo.
-    # Keep it for their selected source and tests, including a full product PR.
-    # ./... stays valid for an older selected Guest or when a package is removed.
-    guest_pid1 = any(path.endswith(".go") and path.startswith(
-        ("cmd/sandbox-init/", "pkg/guestabi/", "internal/wireio/")) for path in paths)
     if guest in selected:
-        checks.append(("guest-runtime-source-tests", ["make", "test", "vet"], sources / guest))
-        if guest_pid1:
-            checks.append(("guest-runtime-race", ["env", "CGO_ENABLED=1", "go", "test", "-race",
-                                                   "-count=1", "./..."], sources / guest))
+        # Keep the owner Make recipes, separating marked cases from the ordinary
+        # build context. GOFLAGS forwards test flags only to commands that know
+        # them; the explicit vet target still covers the complete ordinary tree.
+        checks.append(("guest-runtime-source-tests", ["bash", "-euc",
+            'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet'], sources / guest))
+        # Old frozen revisions without marks keep their ordinary tests. They do
+        # not justify instrumenting every package merely because PID 1 changed.
+        checks.append(("guest-runtime-race-cases", ["python3", "-B",
+            "/inputs/release/ci/integration/race_cases.py", "--allow-empty"], sources / guest))
     if scope is None and selected & {"sandboxer", "platform"}:
         checks.append(("uffd-source-benchmark", ["bash", "test/perf/uffd-performance-gate.sh"], sources / "platform"))
     if scope is not None:
@@ -368,7 +395,7 @@ def checks_for(plan, sources, group="all"):
     stage = source_stages.stage_for(group)
     if stage is not None:
         artifacts.require(source_stages.contract(plan) is not None, 'stage lacks an admitted owner declaration')
-        expanded = source_stages.expand(checks, sources)
+        expanded = source_stages.expand(checks, sources, plan)
         return [row for row in expanded if row[0] == 'orchestrator-source-stage:' + stage or
                 stage == 'vet-and-helpers' and row[2] == sources / 'orchestrator' and
                 not row[0].startswith('orchestrator-source-stage:')]
@@ -388,7 +415,8 @@ def execute(plan, sources, output, *, materialized=False, group="all"):
         # root; an extra random parent would exhaust existing Unix socket paths.
         env["TMPDIR"] = env.get("TMPDIR") or "/tmp"
         env.update(ORG=str(sources), TARGET_ARCH="x86_64", PYTHONDONTWRITEBYTECODE="1",
-                   REQUIRE_WORKING_SET_PRIVILEGED="1")
+                   REQUIRE_WORKING_SET_PRIVILEGED="1",
+                   KUASAR_RACE_CASE_RUNNER=str(Path(__file__).with_name("race_cases.py")))
         result["arch"] = "x86_64"
         result["workbench"] = {"image_id": env.get("KUASAR_WORKBENCH_IMAGE_ID"),
                                "framework_sha": env.get("KUASAR_WORKBENCH_FRAMEWORK_SHA")}
@@ -423,7 +451,7 @@ def execute(plan, sources, output, *, materialized=False, group="all"):
 if __name__ == "__main__":
     if sys.argv[1:2] == ['--source-stage']:
         parser = argparse.ArgumentParser(description='Execute one declared source stage inside Workbench')
-        parser.add_argument('--source-stage', choices=source_stages.STAGES, required=True)
+        parser.add_argument('--source-stage', choices=source_stages.ALL_STAGES, required=True)
         parser.add_argument('--plan', type=Path, required=True)
         parser.add_argument('--sources', type=Path, required=True)
         parser.add_argument('--output', type=Path, required=True)

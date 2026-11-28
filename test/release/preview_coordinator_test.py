@@ -929,7 +929,8 @@ components:
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
         source = coordinator.CONTROL_ROOT / "releases/release.yaml"
-        manifest = source.read_text().replace("version: release-v0.1.13", "version: release-v0.1.15", 1)
+        manifest = '\n'.join('version: release-v0.1.15' if line.startswith('version: ') else line
+                             for line in source.read_text().splitlines()) + '\n'
         sha = repository.commit_files("maintenance selection", {
             "releases/release.yaml": manifest,
             "releases/daily-preview.yaml": (coordinator.CONTROL_ROOT / "releases/daily-preview.yaml").read_text(),
@@ -1947,6 +1948,202 @@ class BranchOutcomeTest(unittest.TestCase):
                   self.assertRaisesRegex(RuntimeError, "aggregate failed")):
                 coordinator.run_branch()
             self.assertFalse(path.exists())
+
+class StableComponentPreparationTest(unittest.TestCase):
+    def setUp(self):
+        self.platform = '9' * 40
+        self.heads = {name: digit * 40 for name, digit in
+                      [('accelerator', '1'), ('connector', '2'), ('runtime', '3'), ('sandboxer', '4')]}
+        self.plans = {name: coordinator.Plan(coordinator.UNIT_BY_NAME[name],
+                      'runtime-v0.2.0' if name == 'runtime' else 'v0.2.0', 'main', sha,
+                      'v0.2.0', 'runtime-v0.2.0' if name == 'runtime' else 'v0.2.0', 'publish')
+                      for name, sha in self.heads.items()}
+        self.statuses = {name: coordinator.ReleaseStatus(None, None, False) for name in self.plans}
+        self.runs = {name: [] for name in self.plans}
+        self.merges = {'runtime': '5' * 40, 'sandboxer': '6' * 40}
+        self.events = []
+        def prepare(c, plan, plans, confirm):
+            confirm()
+            self.events.append(('prepare', plan.unit.name))
+            selected = self.merges.get(plan.unit.name, plan.source_sha)
+            self.heads[plan.unit.name] = selected
+            return selected
+        def dispatch(plan, plans, version, source):
+            self.events.append(('dispatch', plan.unit.name, plan.source_sha))
+            self.runs[plan.unit.name] = [{'display_title': coordinator.release_run_title(plan, plans), 'status': 'in_progress'}]
+            return False
+        patches = [
+            mock.patch.object(coordinator, 'PLATFORM_REF', 'main'),
+            mock.patch.object(coordinator, 'PLATFORM_SHA', self.platform),
+            mock.patch.object(coordinator, 'branch_sha', side_effect=lambda repo, ref:
+                              self.platform if repo == coordinator.PLATFORM_REPOSITORY else self.heads[repo.split('/')[-1].replace('guest-runtime', 'runtime')]),
+            mock.patch.object(coordinator, 'RepositoryState', side_effect=lambda unit:
+                              mock.Mock(status=lambda tag: self.statuses[unit.name])),
+            mock.patch.object(coordinator, 'release_runs', side_effect=lambda repo, workflow, tag:
+                              self.runs[repo.split('/')[-1].replace('guest-runtime', 'runtime')]),
+            mock.patch.object(coordinator, 'has_arm_archive', return_value=True),
+            mock.patch.object(coordinator, 'active_delete_run', return_value=None),
+            mock.patch.object(coordinator.go_dependency_alignment, 'prepare_stable', side_effect=prepare),
+            mock.patch.object(coordinator, 'ensure_unit', side_effect=dispatch),
+            mock.patch.object(coordinator, 'ensure_aggregate', side_effect=AssertionError('aggregate admitted too early')),
+        ]
+        for patcher in patches:
+            patcher.start(); self.addCleanup(patcher.stop)
+
+    def finish(self, *names):
+        for name in names:
+            self.statuses[name] = coordinator.ReleaseStatus({}, self.plans[name].source_sha, True)
+
+    def step(self):
+        return formal.converge_components(self.plans, 'release-v0.2.0', self.platform)
+
+    def test_dependency_order_uses_each_checksum_merge_before_producer_dispatch(self):
+        self.assertFalse(self.step())
+        self.assertFalse(any(row[1] == 'runtime' for row in self.events))
+        self.finish('accelerator', 'connector')
+        self.assertFalse(self.step())
+        self.assertIn(('dispatch', 'runtime', self.merges['runtime']), self.events)
+        self.assertFalse(any(row[1] == 'sandboxer' for row in self.events))
+        self.finish('runtime')
+        self.assertFalse(self.step())
+        self.assertIn(('dispatch', 'sandboxer', self.merges['sandboxer']), self.events)
+        self.finish('sandboxer')
+        self.assertTrue(self.step())
+        self.assertEqual([row for row in self.events if row == ('prepare', 'runtime')], [('prepare', 'runtime')])
+        self.assertTrue(all(plan.source_ref is None and plan.action == 'fixed' for plan in self.plans.values()))
+
+    def test_initiated_producer_keeps_source_when_consumer_branch_moves(self):
+        self.finish('accelerator', 'connector')
+        old = self.plans['runtime'].source_sha
+        self.runs['runtime'] = [{'display_title': coordinator.release_run_title(self.plans['runtime'], self.plans), 'status': 'in_progress'}]
+        self.heads['runtime'] = 'a' * 40
+        self.assertFalse(self.step())
+        self.assertNotIn(('prepare', 'runtime'), self.events)
+        self.assertIn(('dispatch', 'runtime', old), self.events)
+
+    def test_changed_dependency_tuple_cannot_replace_started_producer(self):
+        self.finish('accelerator', 'connector')
+        title = coordinator.release_run_title(self.plans['runtime'], self.plans)
+        self.runs['runtime'] = [{'display_title': title.replace('accelerator=v0.2.0', 'accelerator=v0.1.12'), 'status': 'in_progress'}]
+        with self.assertRaisesRegex(coordinator.Deferred, 'another dependency selection'):
+            self.step()
+        self.assertFalse(any(row[1] == 'runtime' for row in self.events))
+
+    def test_partial_source_is_recovered_and_conflicting_attempts_fail_closed(self):
+        unit = coordinator.UNIT_BY_NAME['runtime']
+        old = self.plans['runtime'].source_sha
+        status = coordinator.ReleaseStatus({'draft': True}, old, False)
+        self.runs['runtime'] = [{'display_title': coordinator.release_run_title(self.plans['runtime'], self.plans), 'status': 'in_progress'}]
+        self.assertEqual(formal.producer_state(unit, 'runtime-v0.2.0', status)[1], old)
+        self.runs['runtime'].append({'display_title': 'Release runtime-v0.2.0 @' + 'b' * 40 + ' [accelerator=v0.2.0]', 'status': 'in_progress'})
+        with self.assertRaisesRegex(coordinator.Deferred, 'conflicting producer sources'):
+            formal.producer_state(unit, 'runtime-v0.2.0', status)
+
+    def test_completed_release_does_not_reaudit_old_attempts(self):
+        unit = coordinator.UNIT_BY_NAME['runtime']
+        status = coordinator.ReleaseStatus({}, self.plans['runtime'].source_sha, True)
+        with mock.patch.object(coordinator, 'release_runs', side_effect=AssertionError('historical audit')):
+            self.assertEqual(formal.producer_state(unit, 'runtime-v0.2.0', status), (status, status.tag_sha, []))
+
+    def test_pending_checksum_pr_does_not_dispatch_its_consumer(self):
+        self.finish('accelerator', 'connector')
+        with (mock.patch.object(coordinator.go_dependency_alignment, 'prepare_stable',
+                                side_effect=coordinator.Pending('waiting for checksum PR')),
+              self.assertRaisesRegex(coordinator.Pending, 'checksum PR')):
+            self.step()
+        self.assertFalse(any(row[0] == 'dispatch' for row in self.events))
+
+    def test_old_unaccepted_failure_does_not_lock_source_or_skip_sum_preparation(self):
+        self.finish('accelerator', 'connector')
+        self.runs['runtime'] = [{'id': 7, 'status': 'completed', 'conclusion': 'failure',
+                                'display_title': 'Release runtime-v0.2.0 @' + 'a' * 40 + ' [accelerator=v0.2.0]'}]
+        with mock.patch.object(coordinator, 'paginated', return_value=[
+                {'id': 1, 'name': 'preflight', 'status': 'completed', 'conclusion': 'failure'},
+                {'id': 2, 'name': 'publish', 'status': 'completed', 'conclusion': 'skipped'}]):
+            self.assertFalse(self.step())
+        self.assertIn(('prepare', 'runtime'), self.events)
+        self.assertIn(('dispatch', 'runtime', self.merges['runtime']), self.events)
+
+    def test_retained_component_stage_requires_its_actual_successful_jobs_and_artifacts(self):
+        unit = coordinator.UNIT_BY_NAME['runtime']
+        run = {'id': 7, 'status': 'completed', 'conclusion': 'failure'}
+        jobs = [dict(id=i + 1, name=name, status='completed', conclusion='success') for i, name in enumerate(
+                ['preflight', 'build (x86_64, ubuntu-24.04)', 'build (aarch64, ubuntu-24.04-arm)'])]
+        jobs.append(dict(id=4, name='publish', status='completed', conclusion='failure'))
+        artifacts = [dict(name=name, expired=False) for name in ['runtime-workbench-7',
+                     'runtime-release-runtime-v0.2.0-x86_64-7', 'runtime-release-runtime-v0.2.0-aarch64-7']]
+        with mock.patch.object(coordinator, 'paginated', side_effect=lambda endpoint, key: jobs if key == 'jobs' else artifacts):
+            self.assertTrue(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+            artifacts[-1]['expired'] = True
+            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+            artifacts[-1]['expired'] = False
+            jobs[1]['conclusion'] = 'failure'
+            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+
+    def test_known_checksum_merge_waits_across_polls_then_uses_exact_merge(self):
+        self.finish('accelerator', 'connector')
+        old, merged = self.heads['runtime'], self.merges['runtime']
+        with mock.patch.object(coordinator.go_dependency_alignment, 'prepare_stable', return_value=merged) as prepare:
+            for attempt in range(2):
+                with self.subTest(attempt=attempt), self.assertRaisesRegex(coordinator.Pending, 'accepted checksum merge'):
+                    self.step()
+                self.assertEqual(self.plans['runtime'].source_sha, merged)
+                self.assertEqual(self.plans['runtime'].source_head, old)
+            self.assertEqual(prepare.call_count, 1)
+            self.heads['runtime'] = merged
+            self.assertFalse(self.step())
+        self.assertIn(('dispatch', 'runtime', merged), self.events)
+        self.assertIsNone(self.plans['runtime'].source_head)
+
+    def test_other_branch_change_after_checksum_merge_is_not_accepted_as_propagation(self):
+        self.finish('accelerator', 'connector')
+        self.plans['runtime'] = coordinator.replace(self.plans['runtime'],
+                source_sha=self.merges['runtime'], source_head=self.heads['runtime'])
+        self.heads['runtime'] = 'e' * 40
+        with self.assertRaisesRegex(coordinator.Deferred, 'branch changed'):
+            self.step()
+        self.assertFalse(any(row[1] == 'runtime' for row in self.events))
+
+    def test_final_aggregate_freeze_uses_prepared_component_sources(self):
+        repository = selection_fixtures.Repository()
+        self.addCleanup(repository.close)
+        components = '\n'.join(f'  {unit.name}: ' + ('runtime-' if unit.name == 'runtime' else 'vmlinux-' if unit.name == 'vmlinux' else '')
+                               + ('v0.1.7' if unit.name == 'vmlinux' else 'v0.2.0') for unit in coordinator.UNITS)
+        manifest = ('delivery: node-infra-v2\nversion: release-v0.2.0\ncomponents:\n' + components +
+                    '\nnotes:\n  mode: fixed\n  body: |\n    # Reviewed release\n')
+        preview = manifest.replace('components:\n', 'preview_version: preview.20261128\ncomponents:\n')
+        source = repository.commit_files('planned Stable', {'releases/release.yaml': manifest,
+                                                           'releases/daily-preview.yaml': preview})
+        events = []
+        def prepared(plans, version, platform_sha):
+            events.append('components')
+            for name, plan in list(plans.items()):
+                plans[name] = coordinator.replace(plan, source_sha=self.merges.get(name, plan.source_sha),
+                                                  source_ref=None, action='fixed')
+        def freeze(*args, **kwargs):
+            events.append('freeze')
+            self.assertEqual(kwargs['source_shas']['runtime'], self.merges['runtime'])
+            self.assertEqual(kwargs['source_shas']['sandboxer'], self.merges['sandboxer'])
+            return 'f' * 40
+        with (mock.patch.object(formal, 'ROOT', repository.root),
+              mock.patch.dict(formal.os.environ, RELEASE_VERSION='release-v0.2.0', PLATFORM_REF='main', PLATFORM_SHA=source),
+              mock.patch.object(formal, 'existing_publication', return_value=formal.PublicationState.NEW),
+              mock.patch.object(coordinator, 'branch_sha', side_effect=lambda repo, ref:
+                                source if repo == coordinator.PLATFORM_REPOSITORY else 'a' * 40),
+              mock.patch.object(coordinator, 'RepositoryState', return_value=mock.Mock(status=lambda tag: coordinator.ReleaseStatus(None, None, False))),
+              mock.patch.object(coordinator, 'release_runs', return_value=[]),
+              mock.patch.object(coordinator, 'source_dependencies', side_effect=lambda unit, sha: unit.dependencies),
+              mock.patch.object(coordinator, 'confirm_producer'),
+              mock.patch.object(coordinator.go_dependency_alignment, 'preflight_stable'),
+              mock.patch.object(coordinator.go_dependency_alignment, 'check_plans'),
+              mock.patch.object(coordinator.go_dependency_alignment, 'confirm_inputs'),
+              mock.patch.object(formal, 'wait_for_components', side_effect=prepared),
+              mock.patch.object(coordinator, 'persist_manifest', side_effect=freeze),
+              mock.patch.object(formal, 'wait_for_convergence', side_effect=lambda *args: events.append('aggregate')) as aggregate):
+            formal.main()
+        self.assertEqual(events, ['components', 'freeze', 'aggregate'])
+        self.assertEqual(aggregate.call_args.args[2], 'f' * 40)
+
 
 if __name__ == "__main__":
     unittest.main()

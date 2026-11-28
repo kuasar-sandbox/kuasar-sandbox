@@ -68,6 +68,56 @@ class OwnerDiscovery(unittest.TestCase):
         build_helpers.build(self.root / 'sources', platform.machine(), output, {'component-probe': 'connector'}, env, self.contract)
         return output
 
+    def selection_recipe(self, *, selective=True, extra=''):
+        root = self.roots['connector']
+        names = ('component-probe', 'unused-probe')
+        declaration = {'schema': 1, 'recipe': 'release/build-helpers.sh', 'dependencies': [],
+                       'helpers': [{'name': name, 'env': None, 'cases': ['basic.component.sh']}
+                                   for name in names]}
+        (root / c.DECLARATION).write_text(json.dumps(declaration))
+        marker = build_helpers.SELECTION_MARKER + '\n' if selective else '[ "$#" = 2 ]\n'
+        (root / declaration['recipe']).write_text('set -euo pipefail\n' + marker +
+            'output="$2"\nshift 2\n[ "$#" -gt 0 ] || set -- component-probe unused-probe\n'
+            'for name in "$@"; do cc -o "$output/$name" release/helper.c; done\n' + extra)
+        git(root, 'add', '.'); git(root, 'commit', '-qm', 'Helper selection fixture')
+        self.sources['connector'].update(sha=git(root, 'rev-parse', 'HEAD'), tree=git(root, 'rev-parse', 'HEAD^{tree}'))
+        self.contract = helper_inputs.discover(self.roots, self.sources)
+
+    def test_selected_recipe_never_builds_an_unrequested_helper(self):
+        self.selection_recipe(extra='[ ! -e "$output/unused-probe" ]\n')
+        output = self.build()
+        self.assertEqual({p.name for p in output.iterdir()}, {'component-probe'})
+        c.check_binary(output / 'component-probe', platform.machine())
+
+    def test_historical_recipe_keeps_its_two_argument_complete_inventory(self):
+        self.selection_recipe(selective=False, extra='[ -e "$output/unused-probe" ]\n')
+        self.assertEqual({p.name for p in self.build().iterdir()}, {'component-probe'})
+
+    def test_source_gate_still_validates_the_complete_opted_in_recipe(self):
+        self.selection_recipe()
+        output = self.root / 'full'; output.mkdir()
+        result = build_helpers.build_owner(self.roots['connector'], platform.machine(), output,
+                                          dict(os.environ), self.contract['owners']['connector'])
+        self.assertEqual(set(result), {'component-probe', 'unused-probe'})
+
+    def test_selected_recipe_rejects_missing_and_extra_declared_outputs(self):
+        for extra in ('rm "$output/component-probe"\n',
+                      'cp "$output/component-probe" "$output/unused-probe"\n'):
+            with self.subTest(extra=extra):
+                self.selection_recipe(extra=extra)
+                with self.assertRaisesRegex(ValueError, 'unexpected or missing built helper'):
+                    self.build()
+                (self.root / 'built').rmdir()
+
+    def test_owner_selection_rejects_undeclared_names(self):
+        self.selection_recipe()
+        output = self.root / 'invalid'; output.mkdir()
+        with self.assertRaisesRegex(ValueError, 'unplanned owner helper selection'):
+            build_helpers.build_owner(self.roots['connector'], platform.machine(), output,
+                                      dict(os.environ), self.contract['owners']['connector'],
+                                      helper_names={'not-declared'})
+        self.assertEqual(list(output.iterdir()), [])
+
     def packaged(self, built, expected_contract=None):
         release = self.root / 'release'
         (release / 'bin').mkdir(parents=True)
@@ -173,10 +223,27 @@ class OwnerDiscovery(unittest.TestCase):
         for name in names: c.check_binary(output/name, platform.machine())
         self.assertEqual((root/'used').read_text(), 'fixed-owner\n')
         self.assertFalse((root/'poison').exists())
+        for name in sorted(names):
+            with self.subTest(selected=name):
+                if (root/'used').exists(): (root/'used').unlink()
+                subset = root / ('selected-' + name); subset.mkdir()
+                subprocess.run([*command[:3], str(subset), name], env=env, check=True, capture_output=True)
+                self.assertEqual({p.name for p in subset.iterdir()}, {name})
+                self.assertEqual((root/'used').exists(), name == 'versitygw')
+        for invalid in (['unknown'], ['zot', 'zot']):
+            result = subprocess.run([*command, *invalid], env=env, capture_output=True)
+            self.assertEqual(result.returncode, 2)
         (guest/'build-versitygw.sh').unlink()
         result = subprocess.run(command, env=env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('missing admitted guest-runtime', result.stderr)
+        # Selecting a registry download must not require the unrelated S3
+        # builder or SDK, let alone build them.
+        (orchestrator/'go.mod').unlink()
+        subset = root / 'registry-only'; subset.mkdir()
+        subprocess.run([*command[:3], str(subset), 'zot'], env=env, check=True, capture_output=True)
+        self.assertEqual({p.name for p in subset.iterdir()}, {'zot'})
+
 
     def test_component_only_addition_builds_packages_prepares_and_runs(self):
         release = self.packaged(self.build())

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_docs
 import tooling_lane
 import source_lane
+import checksums_lane
 
 REPOSITORIES = {'kuasar-sandbox/' + name for name in
                 ('accelerator', 'connector', 'guest-runtime', 'kuasar-sandbox', 'orchestrator', 'sandboxer')}
@@ -203,6 +204,11 @@ def qualify(records, policy_sha):
         before = tree(repository, row['base_sha'])
         after = tree(repository, row['candidate_sha'])
         head = tree(repository, row['head_sha'])
+        if len(records) == 1:
+            checked = checksums_lane.classify(repository, before, head, after, blob)
+            if checked is not None:
+                result.update(lane='checksums', conclusion='success', repositories=[checked])
+                return result
         changed = classify(repository, before, after)
         head_changed = classify(repository, before, head)
         if head['truncated'] or head_changed is None:
@@ -263,13 +269,21 @@ def qualify(records, policy_sha):
 
 
 def verify(result, records, policy_sha):
-    require(result.get('schema') == 1 and result.get('lane') in ('docs', 'manifest', 'tooling', 'source') and result.get('conclusion') == 'success',
+    require(result.get('schema') == 1 and result.get('lane') in ('docs', 'manifest', 'tooling', 'source', 'checksums') and result.get('conclusion') == 'success',
             'missing successful light qualification evidence')
     require(result.get('sources') == records and result.get('policy_sha') == sha(policy_sha) and
             result.get('run_id') == os.environ['GITHUB_RUN_ID'] and
             result.get('run_attempt') == os.environ['GITHUB_RUN_ATTEMPT'], 'stale light qualification identity')
     rows = result.get('repositories', [])
     require([row.get('repository') for row in rows] == [row['repository'] for row in records], 'incomplete docs evidence')
+    if result['lane'] == 'checksums':
+        require(len(records) == 1, 'checksum qualification cannot include companions')
+        record = records[0]
+        repository = record['repository']
+        checked = checksums_lane.classify(repository, tree(repository, record['base_sha']),
+                    tree(repository, record['head_sha']), tree(repository, record['candidate_sha']), blob)
+        require(checked is not None and rows == [checked], 'checksum classification does not match the exact trees')
+        return
     require(any(row.get('changed') for row in rows), 'empty docs classification')
     for row in rows:
         for name in ('base_tree', 'candidate_tree', 'head_tree'):

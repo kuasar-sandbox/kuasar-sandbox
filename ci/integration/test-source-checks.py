@@ -71,6 +71,84 @@ class SourceChecksTests(unittest.TestCase):
         self.plan['source_scope'] = dict(schema=1, sources=copy.deepcopy(records),
                                         changes={owner: sorted(set(paths)) for owner, paths in changes.items()})
 
+    def test_current_full_platform_plan_keeps_its_resolved_source_owners(self):
+        self.plan['schema'] = 3
+        self.plan['changes'] = {'platform': ['test/e2e/lib/workspace.py']}
+        selected, records = SUBJECT.source_records(self.plan)
+        self.assertEqual(selected, {'platform'})
+        self.assertEqual(records, self.plan['test_revisions'])
+        self.assertEqual(source_results.groups_for(self.plan, True), ['owner-platform'])
+        self.assertTrue(all(directory == self.sources / 'platform'
+                            for _, _, directory in SUBJECT.checks_for(self.plan, self.sources)))
+
+    def test_current_full_platform_companion_keeps_changed_component_gate(self):
+        self.plan['schema'] = 3
+        select_plan(self.plan, ['platform', 'connector'])
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'platform', 'connector'})
+        self.assertEqual(source_results.groups_for(self.plan, True), ['owner-platform', 'owner-connector'])
+        checks = SUBJECT.checks_for(self.plan, self.sources, 'owner-connector')
+        self.assertEqual([row[0] for row in checks], ['connector-go-tests', 'connector-unit-race-vet'])
+
+    def test_full_component_materializes_runtime_reader_without_selecting_guest_gate(self):
+        for owner in ('accelerator', 'connector'):
+            with self.subTest(owner=owner):
+                self.plan['schema'] = 3
+                select_plan(self.plan, [owner])
+                self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
+                selected, records = SUBJECT.source_records(self.plan)
+                self.assertEqual(selected, {owner})
+                self.assertEqual(records['guest-runtime'], self.plan['test_revisions']['guest-runtime'])
+                self.assertEqual(set(records), {'platform', 'guest-runtime', owner})
+                self.assertNotIn('owner-guest-runtime', source_results.groups_for(self.plan, True))
+                reader = SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')[0][1][1]
+                self.assertEqual(reader, 'KUASAR_RUNTIME_READER=' + str(self.sources / 'guest-runtime/scripts/release-runtime-payloads.py'))
+
+    def test_current_resolved_cutover_retains_all_owner_source_gates(self):
+        self.plan['schema'] = 4
+        # The trusted resolver explicitly expands dependency cutovers to all
+        # owners before source scheduling. Never shrink that admitted set.
+        select_plan(self.plan, list(artifacts.OWNERS))
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+        self.assertEqual(source_results.groups_for(self.plan, True), list(SUBJECT.OWNER_GROUPS))
+
+    def test_historical_platform_and_aggregate_selection_remain_complete(self):
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+        self.plan.update(schema=4, mode='exact-assets')
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set(artifacts.OWNERS))
+
+    def test_component_scope_retains_input_compatibility_without_unchanged_platform_fixtures(self):
+        self.source_scope({'orchestrator': ['internal/router/route_test.go']})
+        self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
+        checks = SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')
+        self.assertEqual([row[0] for row in checks],
+                         ['platform-artifact-compatibility', 'platform-release-compatibility'])
+        self.assertIn('KUASAR_RUNTIME_READER=' + str(self.sources / 'guest-runtime/scripts/release-runtime-payloads.py'),
+                      checks[0][1])
+        self.assertEqual(checks[1][1][-3:], ['--sources', str(self.sources), '--auto'])
+        groups = source_results.groups_for(self.plan, True)
+        data = self.grouped_evidence(groups)
+        self.assertEqual(self.validate_evidence(data, groups)['conclusion'], 'success')
+        platform = next(row for row in data[3].values() if row['result']['group'] == 'owner-platform')
+        platform['result']['checks'].pop()
+        with self.assertRaises(ValueError):
+            self.validate_evidence(data, groups)
+
+    def test_platform_changes_and_older_platform_pins_keep_complete_fixtures(self):
+        self.source_scope({'orchestrator': ['internal/router/route_test.go']})
+        self.assertEqual(SUBJECT.checks_for(self.plan, self.sources)[0][0], 'platform-contracts')
+        self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
+        self.source_scope({'platform': ['docs/ci.md'], 'orchestrator': ['internal/router/route_test.go']})
+        self.assertEqual(SUBJECT.checks_for(self.plan, self.sources)[0][0], 'platform-contracts')
+
+    def test_full_component_change_also_reuses_unchanged_framework_fixtures(self):
+        select_plan(self.plan, ['connector'])
+        self.plan['test_revisions']['platform']['sha'] = self.plan['framework_sha']
+        checks = SUBJECT.checks_for(self.plan, self.sources)
+        self.assertEqual([row[0] for row in checks[:2]],
+                         ['platform-artifact-compatibility', 'platform-release-compatibility'])
+        self.assertIn('connector-go-tests', [row[0] for row in checks])
+        self.assertIn('connector-unit-race-vet', [row[0] for row in checks])
+
     def test_source_scope_uses_pr_owners_without_release_delta_expansion(self):
         self.source_scope({'platform': ['ci/integration/test-new.py']})
         selected, records = SUBJECT.source_records(self.plan)
@@ -91,14 +169,15 @@ class SourceChecksTests(unittest.TestCase):
     def test_source_scope_covers_each_changed_go_owner_and_no_unrelated_gates(self):
         original = copy.deepcopy(self.plan)
         expected = {
-            'connector': [('connector-go-tests', ['env', 'CGO_ENABLED=0', 'go', 'test', '-count=1', './...']),
+            'connector': [('connector-go-tests', ['env', 'CGO_ENABLED=0', 'go', 'test', '-vet=off', '-skip=^TestRace', '-count=1', './...']),
                           ('connector-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'sandboxer': [('sandboxer-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'orchestrator': [('orchestrator-unit-race-vet', ['bash', 'scripts/ci-source-checks.sh'])],
             'accelerator': [('accelerator-source-tests', ['make', 'test', 'vet']),
                             ('accelerator-no-rocksdb-tests',
                              ['env', 'CGO_ENABLED=0', 'go', 'test', '-count=1', '-tags', 'no_rocksdb', './...'])],
-            'guest-runtime': [('guest-runtime-source-tests', ['make', 'test', 'vet'])],
+            'guest-runtime': [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])],
         }
         for owner, commands in expected.items():
             with self.subTest(owner=owner):
@@ -146,7 +225,7 @@ class SourceChecksTests(unittest.TestCase):
                 self.assertIn(matching[0], SUBJECT.checks_for(self.plan, self.sources, group))
                 self.assertIn(matching[0], SUBJECT.checks_for(self.plan, self.sources, 'owner-' + owner))
 
-    def test_pid1_or_wire_changes_keep_guest_race_tests_in_full_and_source_lanes(self):
+    def test_guest_changes_keep_disjoint_case_filters_in_full_and_source_lanes(self):
         for path, source_only in (('cmd/sandbox-init/main.go', False),
                                   ('pkg/guestabi/proto/proto.go', False),
                                   ('internal/wireio/full_test.go', True)):
@@ -158,17 +237,17 @@ class SourceChecksTests(unittest.TestCase):
                 rows = SUBJECT.checks_for(self.plan, self.sources)
                 self.assertEqual([(name, command) for name, command, cwd in rows
                                   if cwd == self.sources / 'guest-runtime'],
-                                 [('guest-runtime-source-tests', ['make', 'test', 'vet']),
-                                  ('guest-runtime-race', ['env', 'CGO_ENABLED=1', 'go', 'test',
-                                                          '-race', '-count=1', './...'])])
-        # Ordinary Guest product changes still need the basic checks, but only
-        # PID 1/wire changes select the additional race pass.
+                                 [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
+        # Every selected Guest source uses the same filters. The selector does
+        # no Go work for old revisions without explicit case marks.
         self.plan.pop('source_scope')
         self.plan['changes'] = {'guest-runtime': ['docs/build.md', 'cmd/flatten-ctl/main.go']}
         self.assertEqual([(name, command) for name, command, cwd in
                           SUBJECT.checks_for(self.plan, self.sources)
                           if cwd == self.sources / 'guest-runtime'],
-                         [('guest-runtime-source-tests', ['make', 'test', 'vet'])])
+                         [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
         select_plan(self.plan, ['connector'])
         self.assertFalse(any(cwd == self.sources / 'guest-runtime'
                              for _, _, cwd in SUBJECT.checks_for(self.plan, self.sources)))
@@ -191,7 +270,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual(a, [row for row in all_checks if row[2].name != 'orchestrator'])
         self.assertEqual(b, [row for row in all_checks if row[2].name == 'orchestrator'])
         self.assertEqual([row[0] for row in b],
-                         ['orchestrator-unit-race-vet', 'orchestrator-test-script:test/source/test-new.sh'])
+                         ['orchestrator-test-script:test/source/test-new.sh'])
         self.assertEqual(b[-1][1], ['python3', '-B', SUBJECT.TEST_SCRIPT_EXECUTOR, '--test-script',
                                   'kuasar-sandbox/orchestrator', 'test/source/test-new.sh'])
         self.assertEqual(SUBJECT.checks_for(self.plan, self.sources, 'owner-orchestrator'), b)
@@ -211,6 +290,27 @@ class SourceChecksTests(unittest.TestCase):
                     checks[-1]['exit_code'] = 19
                 with self.assertRaises(ValueError):
                     self.validate_evidence(data)
+
+    def test_standalone_scripts_do_not_select_unrelated_owner_builds(self):
+        for owner in ('accelerator', 'connector', 'guest-runtime', 'orchestrator', 'sandboxer'):
+            with self.subTest(owner=owner):
+                self.source_scope({owner: ['scripts/test-release.sh']})
+                selected, records = SUBJECT.source_records(self.plan)
+                self.assertEqual(selected, set())
+                self.assertEqual(records, self.plan['test_revisions'])
+                rows = SUBJECT.checks_for(self.plan, self.sources, 'owner-' + owner)
+                self.assertEqual(rows, [(owner + '-test-script:scripts/test-release.sh',
+                    ['python3', '-B', SUBJECT.TEST_SCRIPT_EXECUTOR, '--test-script',
+                     'kuasar-sandbox/' + owner, 'scripts/test-release.sh'], self.sources / owner)])
+                groups = source_results.groups_for(self.plan, True)
+                self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
+
+    def test_script_with_changed_go_tests_retains_complete_owner_gate(self):
+        self.source_scope({'accelerator': ['scripts/test-release.sh', 'pkg/cache/rocks/db_test.go']})
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'accelerator'})
+        self.assertEqual([row[0] for row in SUBJECT.checks_for(self.plan, self.sources, 'owner-accelerator')],
+                         ['accelerator-source-tests', 'accelerator-no-rocksdb-tests',
+                          'accelerator-test-script:scripts/test-release.sh'])
 
     def test_source_scope_changed_script_failure_preserves_its_real_exit(self):
         path = 'ci/integration/test-new.py'
@@ -311,7 +411,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in result["checks"]],
                          ["platform-contracts", "platform-privileged-perf-contracts", "connector-go-tests",
                           "connector-unit-race-vet", "sandboxer-unit-race-vet", "orchestrator-unit-race-vet",
-                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests",
+                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests", "guest-runtime-race-cases",
                           "uffd-source-benchmark"])
         self.assertEqual(commands[0][0], ["make", "test-ci-tools", "test-release-tools"])
         self.assertEqual(commands[1][0], ["sudo", "-n", "-E", "make", "test-perf-tools"])
@@ -322,6 +422,7 @@ class SourceChecksTests(unittest.TestCase):
             self.assertEqual(env["ORG"], str(self.sources))
             self.assertEqual(env["TARGET_ARCH"], "x86_64")
             self.assertEqual(env["REQUIRE_WORKING_SET_PRIVILEGED"], "1")
+            self.assertEqual(env["KUASAR_RACE_CASE_RUNNER"], str(Path(SUBJECT.__file__).with_name("race_cases.py")))
         self.assertEqual(commands[-1][0], ["bash", "test/perf/uffd-performance-gate.sh"])
         self.assertEqual(result["test_revisions"], self.plan["test_revisions"])
         self.assertEqual(result["framework_sha"], self.plan["framework_sha"])
@@ -395,7 +496,7 @@ class SourceChecksTests(unittest.TestCase):
         for group in groups:
             self.assertEqual(SUBJECT.checks_for(self.plan, self.sources, group),
                              [row for row in rows if 'owner-' + row[2].name == group])
-        self.assertIn('guest-runtime-race', [row[0] for row in rows])
+        self.assertIn('guest-runtime-race-cases', [row[0] for row in rows])
         self.assertIn('source-documentation-package', [row[0] for row in
                       SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')])
         self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
@@ -598,7 +699,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in self.result()["checks"]],
                          ["platform-contracts", "platform-privileged-perf-contracts", "connector-go-tests",
                           "connector-unit-race-vet"])
-        self.assertEqual(set(self.result()["sources"]), {"connector", "platform"})
+        self.assertEqual(set(self.result()["sources"]), {"connector", "platform", "guest-runtime"})
 
     def test_real_privileged_perf_failure_is_required(self):
         with self.assertRaisesRegex(ValueError, "required source check failed: platform-privileged-perf-contracts"):
@@ -695,7 +796,7 @@ class SourceChecksTests(unittest.TestCase):
     def real_sources(self):
         select_plan(self.plan, ["connector"])
         upstreams = {}
-        for owner in ("connector", "platform"):
+        for owner in ("connector", "platform", "guest-runtime"):
             source = self.root / ("upstream-" + owner)
             source.mkdir()
             (source / "README").write_text("source fixture\n")
@@ -743,6 +844,9 @@ class SourceChecksTests(unittest.TestCase):
             elif command[0] == "make":
                 self.assertEqual(kwargs["env"]["GOWORK"], "off")
         self.assertEqual(self.result()["sources"]["connector"], self.plan["test_revisions"]["connector"])
+        # A materialized Runtime reader must not expand Connector's Go build.
+        workspace = self.sources / ".ci/go-workspaces/connector/go.work"
+        self.assertNotIn(str(self.sources / "guest-runtime"), workspace.read_text())
 
     def test_untracked_source_injection_fails_before_any_compiler(self):
         self.real_sources()
@@ -1009,7 +1113,7 @@ class SourceStageTests(unittest.TestCase):
                        for i, name in enumerate(names[:count])], key=lambda row: row['import_path'])
 
     def proof(self, stage, rows=None, directory='/src/orchestrator'):
-        result = dict(schema=1, plan_id=artifacts.identity(self.plan), protocol=source_stages.PROTOCOL,
+        result = dict(schema=1, plan_id=artifacts.identity(self.plan), protocol=self.plan['source_stages']['protocol'],
                       stage=stage, source_contract=copy.deepcopy(self.plan['source_stages']),
                       conclusion='success', exit_code=0)
         argv = [['bash', source_stages.ENTRY, '--ci-stage', stage]]
@@ -1036,6 +1140,41 @@ class SourceStageTests(unittest.TestCase):
             if stage:
                 item['result']['source_stage'] = self.proof(stage)
         return groups, data
+
+    def test_v2_uses_one_owner_race_gate_and_rejects_legacy_partitions(self):
+        self.enable('#!/bin/bash\n# kuasar-source-stages: orchestrator-source-v2\nexit 0\n')
+        stages = source_stages.CASE_STAGES
+        self.assertEqual(source_stages.stages_for(self.plan), stages)
+        groups, data = self.evidence()
+        self.assertEqual([source_stages.stage_for(g) for g in groups if source_stages.stage_for(g)], list(stages))
+        source_stages.validate_set(self.plan, {stage: self.proof(stage) for stage in stages})
+        proof = source_stages.execute(self.plan, self.sources, 'race', self.output, os.environ.copy())
+        self.assertEqual([r['command'] for r in proof['commands']], [['bash', source_stages.ENTRY, '--ci-stage', 'race']])
+        source_stages.validate_proof(self.plan, 'race', proof, directory=str(self.sources / 'orchestrator'))
+        with self.assertRaisesRegex(ValueError, 'unknown execution stage'):
+            source_stages.execute(self.plan, self.sources, 'race-1', self.output, os.environ.copy())
+        with self.assertRaisesRegex(ValueError, 'missing or unexpected'):
+            source_stages.validate_set(self.plan, {stage: self.proof(stage) for stage in stages if stage != 'race'})
+        self.validate_evidence(data, groups)
+
+    def test_script_only_change_does_not_create_unrelated_orchestrator_stages(self):
+        for protocol in ('orchestrator-source-v1', 'orchestrator-source-v2'):
+            with self.subTest(protocol=protocol):
+                self.enable('#!/bin/bash\n# kuasar-source-stages: ' + protocol + '\nexit 0\n')
+                self.source_scope({'orchestrator': ['scripts/test-release.sh']})
+                groups, evidence = self.evidence()
+                self.assertEqual(groups, ['owner-platform', 'owner-orchestrator'])
+                self.assertEqual(self.validate_evidence(evidence, groups)['conclusion'], 'success')
+                self.assertFalse(any(source_stages.stage_for(group) for group in groups))
+
+    def test_v2_failed_case_gate_cannot_produce_success(self):
+        self.enable('#!/bin/bash\n# kuasar-source-stages: orchestrator-source-v2\nexit 17\n')
+        with self.assertRaises(subprocess.CalledProcessError):
+            source_stages.execute(self.plan, self.sources, 'race', self.output, os.environ.copy())
+        proof = json.loads(self.output.read_text())
+        self.assertEqual(proof['exit_code'], 17)
+        with self.assertRaisesRegex(ValueError, 'identity or success'):
+            source_stages.validate_proof(self.plan, 'race', proof)
 
     def test_static_declaration_is_bound_to_admitted_tree_and_never_executes_owner(self):
         entry = self.enable()
@@ -1110,7 +1249,8 @@ class SourceStageTests(unittest.TestCase):
 
     def test_staged_projection_keeps_other_owners_and_extra_checks_exactly_once(self):
         self.enable()
-        self.source_scope({'orchestrator': ['test/source/test-new.sh'], 'connector': ['pkg/new_test.go']})
+        self.source_scope({'orchestrator': ['test/source/test-new.sh', 'internal/router/route_test.go'],
+                           'connector': ['pkg/new_test.go']})
         groups = source_results.groups_for(self.plan, True)
         self.assertEqual(groups, ['owner-platform', 'owner-connector', *source_stages.GROUPS])
         actual = [row for group in groups for row in SUBJECT.checks_for(self.plan, self.sources, group)]

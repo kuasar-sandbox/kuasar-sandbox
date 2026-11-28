@@ -70,7 +70,22 @@ or source-test change into a product E2E request.
 | `manifest` | The two maintained platform release manifests, optionally with documentation | Existing release-plan and published-input validation | Skipped |
 | `tooling` | The maintained CI/release syntax-only script and workflow allowlist | Parse changed blobs at both head and integration | Skipped |
 | `source` | Supported unit/script tests, their explicit fixtures, and documentation selection/assembly inputs | Real source tests in the private Workbench; actual documentation delivery checks when selected | Skipped |
+| `checksums` | A single Runtime, Sandboxer or Orchestrator candidate adding only managed Stable module checksums to `go.sum` | Published dependency identities, public checksums and readonly core Go compilation | Core Go compile only; native/prepare/E2E skipped |
 | `full` | Product code/configuration/dependencies, real E2E cases and runtime libraries, or any unqualified input | Existing product and source acceptance | Retained |
+
+`checksums` is limited to `guest-runtime`, `sandboxer` and `orchestrator`, with no
+companions or mixed changes. Both base-to-head and base-to-integration must change
+only `go.sum`, and head and integration must contain the same checksum blob.
+Existing checksum records and their order remain unchanged; additions may name
+only the exact managed Stable versions already declared in the unchanged
+`go.mod`. The verifier checks that those dependencies have complete published
+Stable releases, authenticates new hashes through the public Go module proxy
+and checksum database, then resolves the managed build list and compiles the
+candidate's core pure-Go commands with `GOWORK=off`, `-mod=readonly` and
+`CGO_ENABLED=0`. It leaves the candidate's module files unchanged. Other changes
+retain normal CI; a failed checksum qualification cannot repair the candidate or
+fall back to a workspace. Existing required checks and result collection remain
+in force, as does final release acceptance.
 
 Documentation includes root guidance, contribution/security instructions, workflow
 templates, and Markdown beside source, examples and build tools. Markdown under
@@ -86,10 +101,27 @@ listed test fixtures in `ci/integration/source_lane.py`. This includes top-level
 `test/e2e/test_*.py` contracts and `test_*` library tests excluded from delivered
 runtime inputs. Changed scripts execute their real entry point or discovered
 unittest suite; an unregistered new test is not accepted on syntax alone, and a
-missing tracked script is not treated as a deletion. Platform CI/release contracts
-always run. Changed component tests select their component source gates, including
-Go test coverage; documentation-only companions do not select unrelated Go gates.
+missing tracked script is not treated as a deletion. Platform CI/release fixture
+suites run when the platform changes or its selected source differs from the
+validated framework. Otherwise, component changes retain the artifact-reader
+and release-source compatibility checks that consume the selected component
+inputs, without repeating unchanged platform fixtures.
+Changed component Go tests, shared fixtures and source-gate inputs select the
+complete component source gate. A change limited to standalone test scripts
+executes those scripts and their declared fixture drivers without repeating the
+whole owner unit/race/vet suite or unrelated native/helper builds. Adding Go tests
+or shared fixture changes retains the complete owner gate. Documentation-only
+companions do not select unrelated Go gates.
 Privileged performance contracts run only for affected performance test inputs.
+
+For current full source plans, the resolver-selected owners also define the
+component source gates. A platform-only change keeps platform contracts and its
+product/E2E selection without repeating unchanged component unit/race/vet,
+release tests or helper builds. Component candidates, companions and changed
+release tags retain their owner gates; an explicit dependency cutover retains
+all owners. Historical plans and aggregate validation keep their existing scope.
+The pinned Runtime archive reader remains a required platform input even for
+pure Connector or Accelerator changes; fetching it does not select Guest gates.
 
 Portable Go tests in the five component root modules may use `source` when the
 Linux/amd64 source environment actually selects them. Unsupported architecture
@@ -162,11 +194,13 @@ light evidence matches this exact source set, trusted policy, run and attempt,
 and current PR/base/head/companion admission is rechecked. The source lane also
 requires its exact plan, commands, test revisions and current successful Actions
 producer evidence; its deliberate product skips cannot replace a failed source
-job. Missing, cancelled,
+job. The checksum lane additionally requires successful compilation evidence
+from the current run and attempt, bound to the same classification and published
+dependency identities. Missing, cancelled,
 failed, empty or stale evidence cannot pass. Evidence retains the manifest plans,
 published identities and pending prerequisites. Aggregate release `exact-assets`
 always retains its complete E2E and Workbench acceptance. Record actual
-`docs`/`manifest`/`tooling`/`source`/`full` Actions timings before claiming savings.
+`docs`/`manifest`/`tooling`/`source`/`checksums`/`full` Actions timings before claiming savings.
 Rollback restores full scheduling without relaxing admission or required checks.
 
 For a failed `source` run, use **Re-run all jobs** so classification and plan
@@ -275,6 +309,14 @@ New aggregate manifests select only owner/unit tags. Cases, runtime libraries, h
 
 Source CI admits the existing PR merge refs and trusted branch refs against automatically observed identities, then transports the fixed Git trees in `source-inputs.tar`. Build, helper and required source-check jobs restore that artifact. Noncandidate owners use their selected unit tags. Candidate and companion tests run even when the related-input projection selects no products and every product byte comes from the published aggregate. The product projection and independent kernel projection are unchanged.
 
+Helper recipes may opt into selected builds with the exact line
+`# kuasar-helper-selection: positional-v1`. The builder then passes the admitted
+helper names after `ARCH OUTPUT` and requires exactly those native binaries.
+The two-argument entry still builds the complete declaration for source gates
+and older callers. Recipes without the marker retain complete-inventory
+validation before selected files are copied. Source identity, declaration and
+recipe hashes, architecture checks and artifact receipts remain mandatory.
+
 For an owner without an admitted candidate, the selected tag must retain every case ID in the validated baseline. Missing cases fail explicitly and require a reviewed new-tag selection; source CI must not silently reduce coverage.
 
 Aggregate consumers retrieve the manifest from the selected aggregate tag and obtain its exact package set by GitHub asset ID, size and digest. They do not read Release machine blocks, SHA256SUMS or historical Actions plans/jobs/artifacts. Old records are ignored. Required source inputs are fetched only by the corresponding unit tag, with runtime and vmlinux resolved independently; current main and component Latest never reinterpret an old aggregate.
@@ -286,6 +328,26 @@ Go builds share `ci/integration/go_workspace.py` to generate and verify explicit
 Source/helper build derives the complete helper inventory and recipes from the admitted owner declarations, then binds the contract to the input plan. The generic builder runs each owner's recipe with the fixed dependency workspace and rejects missing or extra outputs. Internal binary names, package paths and build targets remain component responsibilities. Preparation verifies runtime inventory, architecture, bytes and safe modes; it exposes declared environment aliases and `E2E_HELPERS_DIR` without compiling anything. Required case capabilities, including the static no-libc cgroup probe, remain checks rather than the complete allowed inventory. Release packaging carries both helper architectures with matching runtime inventories and no source proofs. Public prepared workspaces retain runtime fields; current CI results obtain test revisions from their current plan. The same earlier build stage fetches the complete Demo SDK wheel closure for Python 3.12 from `test/demo/requirements.lock`; all versions and wheel hashes are fixed. Release packages include both architecture wheelhouses. Preparation consumes those binaries and supplies manifest archives, the guest flatten fixture, resolved image IDs/digests, orchestrator base images and the Demo SDK installed with `--no-index --find-links` and `--require-hashes` from its local wheelhouse. Missing or changed wheels fail before installation. Provenance binds package names, versions, wheel hashes, lock identity and the installed file tree. It invokes the same public preparation entry used for a downloaded release and verifies that existing product/test inputs were not changed. Capture helper tests remain in the independent orchestrator source gate. The prepared workspace contains `bin/`, `test/`, `fixtures/`, `images/`, license/material files and `provenance.json`. Real Build, flatten, snapshot, publish and restore operations remain in focused product cases.
 
 The E2E job checks out only the trusted executor, downloads its prepared target and verifies all files/modes before and after execution. It does not check out component sources or invoke product Go/Cargo/kernel builds. Each shard owns a short disk-backed mutable directory; Unix sockets, direct I/O, Docker configuration and performance output stay outside immutable inputs. Source-dependent connector/sandboxer/orchestrator unit/race/vet, real pinned-BPF stats, ENOSPC, Collector/usage harness regressions and UFFD source benchmarks run in a separate required source job. Source-mode x86 sandboxer/platform also retain the existing A/B/C/D `off/auto × cold/warm` working-set smoke in an independent performance job using the same prepared product bytes.
+
+Orchestrator source protocol v2 uses five independent stages: ordinary tests,
+explicit race cases, databases, services, and vet/helpers. The race stage calls
+the frozen owner entry once and compiles only packages containing `TestRace...`
+cases. Ordinary and race test filters are disjoint; real database functional
+checks do not imply race instrumentation. The platform retains the historical
+v1 reader for older selected sources without reinterpreting their evidence.
+Source-gate selection helpers remain source-only inputs and do not select
+product builds. The complete stage set and current successful producers remain
+required at finalization.
+
+The shared `ci/integration/race_cases.py` selector is supplied to component
+source entries as `KUASAR_RACE_CASE_RUNNER`. Maintained Connector and Sandboxer
+entries use it for explicitly named `TestRace...` cases; their ordinary tests
+exclude that prefix. Guest Runtime uses the same selector after its original
+Make test/vet recipes, with disjoint ordinary/race filters. Old Guest revisions
+without case marks keep ordinary coverage and do not trigger a whole-tree race
+run. A marked case, started subcase or selected package that fails, skips or has
+no final result fails the race gate. Real BPF/native functional checks retain
+their required build contexts and privileges; those alone do not require race.
 
 The complete source gate runs in an independent Workbench system instance on native x86, including the compilers used by its mixed unit/race/vet and real privileged checks. The trusted host restores the sources bound to `plan.test_revisions` from the admitted run artifact; the instance receives a private copy at `/src` and no host Docker socket, credentials or ordinary build cache. Existing owner scripts and Make targets remain authoritative at each exact test pin, including published older layouts. They execute as an ordinary user inside that instance so unreadable-file and privilege-refusal checks still run. The source process and its children retain the Hosted affinity policy: select allowed CPUs using the declared `KUASAR_BUILD_JOBS` budget, within the instance CPU quota. Its private sudo configuration preserves the original explicit privilege transitions; only the existing TAP/netns performance fixtures run through `sudo make test-perf-tools`. The user can access only the instance's Docker socket, and no host account or policy is changed. Real `sudo`, systemd, BPF, mount namespaces, UFFD and private Docker retain their original flags and assertions. TAP and network namespaces are required before the gate starts. Results retain framework/test/image identities, individual commands, exits and timings; failure evidence is collected through the owned-instance cleanup. Product, independent helper and release builds use ordinary-UID build mode. Host bootstrap retains orchestration and product-execution prerequisites, while the Workbench producer builds directly on its native runner.
 
@@ -302,8 +364,7 @@ Standalone `make test-release-tools` keeps its platform tooling scope and explic
 ### Source check groups
 
 `run-source-checks.py --group all` remains the default complete entry. Group `A`
-retains platform contracts (the full `make test-ci-tools test-release-tools`
-invocation), privileged performance contracts, selected connector/sandboxer
+retains the platform checks selected above, privileged performance contracts, selected connector/sandboxer
 scripts, accelerator fixtures and the existing UFFD check. Group `B` contains
 the selected orchestrator script. Selection, command arguments, working
 directories and dependency closure are identical to `all`; B is not scheduled
