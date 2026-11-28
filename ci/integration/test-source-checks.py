@@ -225,7 +225,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual(a, [row for row in all_checks if row[2].name != 'orchestrator'])
         self.assertEqual(b, [row for row in all_checks if row[2].name == 'orchestrator'])
         self.assertEqual([row[0] for row in b],
-                         ['orchestrator-unit-race-vet', 'orchestrator-test-script:test/source/test-new.sh'])
+                         ['orchestrator-test-script:test/source/test-new.sh'])
         self.assertEqual(b[-1][1], ['python3', '-B', SUBJECT.TEST_SCRIPT_EXECUTOR, '--test-script',
                                   'kuasar-sandbox/orchestrator', 'test/source/test-new.sh'])
         self.assertEqual(SUBJECT.checks_for(self.plan, self.sources, 'owner-orchestrator'), b)
@@ -245,6 +245,27 @@ class SourceChecksTests(unittest.TestCase):
                     checks[-1]['exit_code'] = 19
                 with self.assertRaises(ValueError):
                     self.validate_evidence(data)
+
+    def test_standalone_scripts_do_not_select_unrelated_owner_builds(self):
+        for owner in ('accelerator', 'connector', 'guest-runtime', 'orchestrator', 'sandboxer'):
+            with self.subTest(owner=owner):
+                self.source_scope({owner: ['scripts/test-release.sh']})
+                selected, records = SUBJECT.source_records(self.plan)
+                self.assertEqual(selected, set())
+                self.assertEqual(records, self.plan['test_revisions'])
+                rows = SUBJECT.checks_for(self.plan, self.sources, 'owner-' + owner)
+                self.assertEqual(rows, [(owner + '-test-script:scripts/test-release.sh',
+                    ['python3', '-B', SUBJECT.TEST_SCRIPT_EXECUTOR, '--test-script',
+                     'kuasar-sandbox/' + owner, 'scripts/test-release.sh'], self.sources / owner)])
+                groups = source_results.groups_for(self.plan, True)
+                self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
+
+    def test_script_with_changed_go_tests_retains_complete_owner_gate(self):
+        self.source_scope({'accelerator': ['scripts/test-release.sh', 'pkg/cache/rocks/db_test.go']})
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'accelerator'})
+        self.assertEqual([row[0] for row in SUBJECT.checks_for(self.plan, self.sources, 'owner-accelerator')],
+                         ['accelerator-source-tests', 'accelerator-no-rocksdb-tests',
+                          'accelerator-test-script:scripts/test-release.sh'])
 
     def test_source_scope_changed_script_failure_preserves_its_real_exit(self):
         path = 'ci/integration/test-new.py'
@@ -1088,6 +1109,16 @@ class SourceStageTests(unittest.TestCase):
             source_stages.validate_set(self.plan, {stage: self.proof(stage) for stage in stages if stage != 'race'})
         self.validate_evidence(data, groups)
 
+    def test_script_only_change_does_not_create_unrelated_orchestrator_stages(self):
+        for protocol in ('orchestrator-source-v1', 'orchestrator-source-v2'):
+            with self.subTest(protocol=protocol):
+                self.enable('#!/bin/bash\n# kuasar-source-stages: ' + protocol + '\nexit 0\n')
+                self.source_scope({'orchestrator': ['scripts/test-release.sh']})
+                groups, evidence = self.evidence()
+                self.assertEqual(groups, ['owner-platform', 'owner-orchestrator'])
+                self.assertEqual(self.validate_evidence(evidence, groups)['conclusion'], 'success')
+                self.assertFalse(any(source_stages.stage_for(group) for group in groups))
+
     def test_v2_failed_case_gate_cannot_produce_success(self):
         self.enable('#!/bin/bash\n# kuasar-source-stages: orchestrator-source-v2\nexit 17\n')
         with self.assertRaises(subprocess.CalledProcessError):
@@ -1170,7 +1201,8 @@ class SourceStageTests(unittest.TestCase):
 
     def test_staged_projection_keeps_other_owners_and_extra_checks_exactly_once(self):
         self.enable()
-        self.source_scope({'orchestrator': ['test/source/test-new.sh'], 'connector': ['pkg/new_test.go']})
+        self.source_scope({'orchestrator': ['test/source/test-new.sh', 'internal/router/route_test.go'],
+                           'connector': ['pkg/new_test.go']})
         groups = source_results.groups_for(self.plan, True)
         self.assertEqual(groups, ['owner-platform', 'owner-connector', *source_stages.GROUPS])
         actual = [row for group in groups for row in SUBJECT.checks_for(self.plan, self.sources, group)]

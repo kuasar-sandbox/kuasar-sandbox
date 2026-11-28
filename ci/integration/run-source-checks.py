@@ -104,11 +104,13 @@ print('source standalone assertions executed: ' + str(len(executed)), flush=True
 
 def source_records(plan):
     if "source_scope" in plan:
-        # Documentation-only companions and guide metadata need packaging
-        # validation, not unrelated component unit/race suites.
+        # Only Go tests, shared fixtures and gate inputs require the whole
+        # component source gate. Standalone scripts execute through their
+        # dedicated changed-test entry, including declared fixture drivers.
+        # Documentation-only companions retain their packaging validation.
         selected = {owner for owner, paths in plan["source_scope"]["changes"].items()
                     if any(source_lane.go_test(plan["test_revisions"][owner]["repository"], path) or
-                           source_lane.test_script(plan["test_revisions"][owner]["repository"], path) or
+                           owner == "platform" and source_lane.test_script(plan["test_revisions"][owner]["repository"], path) or
                            source_lane.gate_input(plan["test_revisions"][owner]["repository"], path) or
                            source_lane.fixture(plan["test_revisions"][owner]["repository"], path)
                            for path in paths)}
