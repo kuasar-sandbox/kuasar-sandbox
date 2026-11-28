@@ -665,7 +665,7 @@ def check():
     check_aggregate_collection_before_helpers()
     check_persistent_workspace_isolation()
     check_e2e_artifact_destinations()
-    assert integration["results"]["needs"] == ["resolve", "x86_64", "aarch64", "source-checks", "workbench-native", "workbench-release"]
+    assert integration["results"]["needs"] == ["resolve", "checksums", "x86_64", "aarch64", "source-checks", "workbench-native", "workbench-release"]
     native = integration['workbench-native']
     assert native['needs'] == 'resolve'
     assert {(item['arch'], item['runner']) for item in native['strategy']['matrix']['include']} == {
@@ -694,7 +694,7 @@ def check():
     for mode, value, success in [('exact-assets', 'success', True), ('exact-assets', 'skipped', False),
                                  ('exact-assets', 'failure', False), ('source', 'skipped', True),
                                  ('source', 'success', False), ('', 'skipped', False)]:
-        environment = dict(os.environ, DOCS_LANE='full', RESOLVE_RESULT='success', X86_RESULT='success', ARM_RESULT='success',
+        environment = dict(os.environ, CHECKSUMS_RESULT='skipped', DOCS_LANE='full', RESOLVE_RESULT='success', X86_RESULT='success', ARM_RESULT='success',
                            SOURCE_RESULT='skipped' if mode == 'exact-assets' else 'success',
                            WORKBENCH_SELECTED='false', WORKBENCH_RESULT='skipped',
                            INTEGRATION_MODE=mode, WORKBENCH_RELEASE_RESULT=value)

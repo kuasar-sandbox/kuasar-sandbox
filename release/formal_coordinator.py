@@ -26,6 +26,65 @@ class PublicationState(Enum):
     RESUME = 'resume'
 
 
+def retained_producer(unit, tag, state):
+    """Read the existing component recovery contract without rerunning a job."""
+    if coordinator.run_active(state) or state.get('conclusion') == 'success':
+        return True
+    endpoint = f'repos/{unit.repository}/actions/runs/{state["id"]}'
+    jobs = coordinator.latest_actual_jobs(coordinator.paginated(endpoint + '/jobs?filter=all&per_page=100', 'jobs'))
+    publisher = jobs.get('publish', {})
+    if publisher.get('status') == 'completed' and publisher.get('conclusion') == 'success':
+        return True  # Release API convergence can lag cleanup or publication.
+    if publisher.get('status') != 'completed' or publisher.get('conclusion') not in {'failure', 'cancelled', 'timed_out'}:
+        return False
+    required = ['preflight']
+    for arch in ('x86_64', 'aarch64'):
+        builds = [name for name in jobs if re.fullmatch(r'build \(' + arch + r'(?:, [^)]+)?\)', name)]
+        if len(builds) != 1:
+            return False
+        required.extend(builds)
+    if any(jobs.get(name, {}).get('status') != 'completed' or jobs[name].get('conclusion') != 'success'
+           for name in required):
+        return False
+    prefix = unit.name + '-release' if unit.name in {'runtime', 'vmlinux'} else 'component-release'
+    selection = unit.name + '-workbench' if unit.name in {'runtime', 'vmlinux'} else 'workbench-selection'
+    expected = [f'{selection}-{state["id"]}'] + [f'{prefix}-{tag}-{arch}-{state["id"]}'
+                                               for arch in ('x86_64', 'aarch64')]
+    artifacts = coordinator.paginated(endpoint + '/artifacts?per_page=100', 'artifacts')
+    return all(len(rows := [item for item in artifacts if item.get('name') == name]) == 1
+               and rows[0].get('expired') is False for name in expected)
+
+
+def producer_state(unit, tag, status=None):
+    """Recover an initiated Stable producer without selecting a newer source.
+
+    Finished public releases keep their existing reuse contract. Before a
+    release is complete, active or retained accepted attempts keep their source.
+    Old failed builds without a release or accepted stage do not lock a source.
+    """
+    if status is None:
+        status = coordinator.RepositoryState(unit).status(tag)
+    if status.complete:
+        return status, status.tag_sha, []
+    sources = set()
+    if status.partial:
+        original = coordinator.recoverable_source_sha(status)
+        if original is None:
+            raise coordinator.Deferred(f'cannot recover {unit.name} {tag} without an unambiguous publication source')
+        sources.add(original)
+    runs = [state for state in coordinator.release_runs(unit.repository, unit.workflow, tag)
+            if retained_producer(unit, tag, state)]
+    pattern = re.escape(f'Release {tag} @') + r'([0-9a-f]{40})(?: \[[^\]\n]+\])?'
+    for state in runs:
+        match = re.fullmatch(pattern, state.get('display_title', ''))
+        if match is None:
+            raise coordinator.Deferred(f'{unit.name} {tag} has a producer without an exact source identity')
+        sources.add(match[1])
+    if len(sources) > 1:
+        raise coordinator.Deferred(f'{unit.name} {tag} has conflicting producer sources; retain its existing attempts')
+    return status, next(iter(sources), None), runs
+
+
 def validated_stage(state: dict, version: str) -> bool:
     """Protect actual retained acceptance, not every failed workflow attempt."""
     endpoint = f"repos/{coordinator.PLATFORM_REPOSITORY}/actions/runs/{state['id']}"
@@ -123,6 +182,7 @@ def main() -> None:
     coordinator.selection.validate_publication_source(version, source_ref)
     plans: dict[str, coordinator.Plan] = {}
     partial_units = []
+    unstarted = []
     for unit in coordinator.UNITS:
         tag = configured[unit.name]
         state = coordinator.RepositoryState(unit)
@@ -138,7 +198,7 @@ def main() -> None:
             )
             continue
         if status.partial:
-            original = coordinator.recoverable_source_sha(status)
+            _, original, _ = producer_state(unit, tag, status)
             if original is None or (not status.tag_sha and not (status.release or {}).get('draft')):
                 raise coordinator.Deferred(f'cannot recover {unit.name} {tag} without an unambiguous publication source')
             partial_units.append(unit.name)
@@ -153,7 +213,10 @@ def main() -> None:
             raise coordinator.Deferred(f"{source_ref} requires a published kernel: {tag}; publish it from guest-runtime main")
         if publication is PublicationState.NEW:
             coordinator.selection.validate_publication_source(tag, candidate_ref)
-        candidate_sha = coordinator.branch_sha(unit.repository, candidate_ref)
+        _, started_sha, _ = producer_state(unit, tag, status)
+        if started_sha is None:
+            unstarted.append(unit.name)
+        candidate_sha = started_sha or coordinator.branch_sha(unit.repository, candidate_ref)
         if candidate_sha is None:
             raise coordinator.Deferred(
                 f"cannot publish {unit.name} {tag}: source branch {candidate_ref} is missing"
@@ -165,17 +228,101 @@ def main() -> None:
     # Resume any partial component only from its original accepted stage. It
     # already owns the persisted selection even if a source branch has advanced.
     plans = coordinator.release_source_plans(plans)
+    coordinator.go_dependency_alignment.preflight_stable(coordinator, plans, unstarted)
     for name in partial_units:
         resume_component(plans[name], plans)
         plans[name] = replace(plans[name], source_ref=None, action='fixed')
     for plan in plans.values():
         coordinator.confirm_producer(plan)
     coordinator.go_dependency_alignment.check_plans(coordinator, plans)
+    # Public dependency versions do not exist at the start of a first Stable
+    # release. Prepare each consumer only after its upstreams finish, and keep
+    # its actual checksum-PR merge as the source passed to its producer.
+    wait_for_components(plans, version, source_sha)
     coordinator.go_dependency_alignment.confirm_inputs(coordinator, plans)
     source_sha = coordinator.persist_manifest(path.read_text(encoding='utf-8'), version,
         channel='release', root=ROOT, source_ref=source_ref, source_sha=source_sha,
         source_shas={name: plan.source_sha for name, plan in plans.items()})
     wait_for_convergence(plans, version, source_sha)
+
+
+def converge_components(plans, version, source_sha):
+    """Prepare and publish a dependency-ordered set without admitting an aggregate."""
+    if coordinator.branch_sha(coordinator.PLATFORM_REPOSITORY, coordinator.PLATFORM_REF) != source_sha:
+        raise coordinator.Deferred('platform moved during Stable preparation; rescan the committed selection')
+    ready = {}
+    for name, plan in list(plans.items()):
+        unit = plan.unit
+        if any(not ready.get(dependency, False) for dependency in unit.dependencies):
+            ready[name] = False
+            continue
+        status, started_sha, runs = producer_state(unit, plan.selected)
+        if started_sha is not None and started_sha != plan.source_sha:
+            raise coordinator.Deferred(f'{unit.name} {plan.selected} already owns another source; retain its producer')
+        if status.complete:
+            if not coordinator.has_arm_archive(name, plan.selected, status):
+                raise coordinator.Deferred(f'{unit.name} {plan.selected} lacks its selected ARM archive')
+            coordinator.validate_release_reuse(plan, status)
+            plans[name] = replace(plan, source_ref=None, action='fixed', source_head=None)
+            ready[name] = True
+            continue
+        if started_sha is None:
+            if plan.source_head is not None and plan.source_head != plan.source_sha:
+                observed = coordinator.branch_sha(unit.repository, plan.source_ref)
+                if observed == plan.source_head:
+                    raise coordinator.Pending(f'{unit.name}: waiting for the accepted checksum merge')
+                if observed != plan.source_sha:
+                    raise coordinator.Deferred(f'{unit.name}: branch changed after the accepted checksum merge')
+                plan = replace(plan, source_head=None)
+                plans[name] = plan
+            def confirm_unstarted():
+                _, source, _ = producer_state(unit, plan.selected)
+                if source is not None:
+                    raise coordinator.Pending(f'{unit.name} producer started during checksum preparation; retain its source')
+                if plan.source_ref is None or coordinator.branch_sha(unit.repository, plan.source_ref) != plan.source_sha:
+                    raise coordinator.Deferred(f'{unit.name}: source moved before Stable preparation; rescan')
+                if coordinator.active_delete_run(unit.repository, plan.selected) is not None:
+                    raise coordinator.Pending(f'{unit.name} cleanup is active; wait before Stable preparation')
+
+            confirm_unstarted()
+            selected = coordinator.go_dependency_alignment.prepare_stable(coordinator, plan, plans, confirm_unstarted)
+            if selected != plan.source_sha:
+                plan = replace(plan, source_sha=selected, source_head=plan.source_sha)
+                plans[name] = plan
+                print(f'==> prepared {unit.name} {plan.selected} from checksum PR merge {selected}')
+            # The merge response identifies the accepted squash, even if its
+            # branch update has not yet propagated to a subsequent API reader.
+            observed = coordinator.branch_sha(unit.repository, plan.source_ref)
+            if observed != plan.source_sha:
+                if observed == plan.source_head:
+                    raise coordinator.Pending(f'{unit.name}: waiting for the accepted checksum merge')
+                raise coordinator.Deferred(f'{unit.name}: source changed before producer dispatch')
+            plan = replace(plan, source_head=None)
+            plans[name] = plan
+            _, source, runs = producer_state(unit, plan.selected)
+            if source is not None and source != plan.source_sha:
+                raise coordinator.Deferred(f'{unit.name} producer started with another source')
+        if runs and any(row.get('display_title') != coordinator.release_run_title(plan, plans) for row in runs):
+            raise coordinator.Deferred(f'{unit.name} {plan.selected} already owns another dependency selection')
+        ready[name] = coordinator.ensure_unit(plan, plans, version, source_sha)
+        if ready[name]:
+            plans[name] = replace(plan, source_ref=None, action='fixed', source_head=None)
+    return all(ready.values())
+
+
+def wait_for_components(plans, version, source_sha):
+    deadline = time.monotonic() + int(os.environ.get('RELEASE_WAIT_SECONDS', '10800'))
+    poll = int(os.environ.get('RELEASE_POLL_SECONDS', '120'))
+    while True:
+        try:
+            if converge_components(plans, version, source_sha):
+                return
+        except coordinator.Pending as error:
+            print(f'==> pending: {error}')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError('Stable component preparation remains pending; rerun the same committed selection')
+        time.sleep(min(poll, remaining))
 
 
 def resume_component(plan, plans):

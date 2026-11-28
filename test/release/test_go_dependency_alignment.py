@@ -250,7 +250,7 @@ class AlignmentTests(unittest.TestCase):
         def files(c, repo, sha):
             return {'go.mod': ('100755', newblob if sha == HEAD else 'previous')}
         def write(path, method, payload):
-            if path.endswith('/merge'): return {'merged': True}
+            if path.endswith('/merge'): return {'merged': True, 'sha': 'd' * 40}
             self.fail('unchanged PR must have no other writes: ' + path)
         confirm = Mock()
         with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='test', GO_ALIGNMENT_BOT='app[bot]'),
@@ -269,6 +269,123 @@ class AlignmentTests(unittest.TestCase):
                 alignment.ensure_pr(coordinator, v, BASE, {'go.mod': 'new'}, PRE, {}, confirm)
             self.assertEqual(writer.call_args.args[1:], ('PUT', {'sha': HEAD, 'merge_method': 'squash'}))
             confirm.assert_called_once()
+            p['head']['ref'] = 'automation/align-go-stable/main/' + CORE
+            self.assertEqual(alignment.ensure_pr(coordinator, v, BASE, {'go.mod': 'new'}, CORE,
+                                                {}, confirm, return_merged=True), 'd' * 40)
+
+
+class StablePreparationTests(unittest.TestCase):
+    def setUp(self):
+        self.consumer = plan('runtime', 'runtime-' + CORE, BASE, action='publish')
+        self.upstream = plan('accelerator', CORE, HEAD)
+        self.plans = {'accelerator': self.upstream, 'runtime': self.consumer}
+        self.manifest = f'module github.com/kuasar-sandbox/guest-runtime\ngo 1.22\nrequire {ACC} {CORE}\n'
+        self.checksums = ''
+        self.status = coordinator.ReleaseStatus({}, HEAD, True)
+        self.guard = Mock()
+        for name, value in [('PLATFORM_REF', 'main'), ('PLATFORM_SHA', TRUSTED)]:
+            patcher = patch.object(coordinator, name, value)
+            patcher.start(); self.addCleanup(patcher.stop)
+        patchers = [
+            patch.object(alignment, 'read_file', side_effect=lambda c, repo, sha, filename, **kw:
+                         self.checksums if filename == 'go.sum' else self.manifest),
+            patch.object(coordinator, 'branch_sha', side_effect=lambda repo, ref:
+                         TRUSTED if repo == coordinator.PLATFORM_REPOSITORY else BASE),
+            patch.object(coordinator, 'RepositoryState', side_effect=lambda unit:
+                         Mock(status=lambda tag: self.status)),
+            patch.object(alignment, 'module_checksums', side_effect=sums),
+            patch.object(alignment, 'ensure_pr', return_value='d' * 40),
+        ]
+        mocks = []
+        for patcher in patchers:
+            mocks.append(patcher.start()); self.addCleanup(patcher.stop)
+        self.download, self.submit = mocks[-2:]
+
+    def test_no_checksum_request_or_pr_until_public_dependency_is_complete(self):
+        self.status = coordinator.ReleaseStatus(None, None, False)
+        with self.assertRaisesRegex(coordinator.Pending, 'waiting for published accelerator'):
+            alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.download.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_checksum_only_pr_uses_real_stable_version_and_returns_actual_merge(self):
+        selected = alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.assertEqual(selected, 'd' * 40)
+        self.download.assert_called_once_with(ACC, CORE)
+        _, consumer, base, files, version, dependencies, confirm = self.submit.call_args.args
+        self.assertIs(consumer, self.consumer)
+        self.assertEqual((base, version), (BASE, 'runtime-' + CORE))
+        self.assertEqual(set(files), {'go.sum'})
+        self.assertEqual(set(files['go.sum'].splitlines()), sums(ACC, CORE))
+        self.assertEqual(dependencies, {'accelerator': {'tag': CORE, 'sha': HEAD}})
+        self.assertTrue(self.submit.call_args.kwargs['return_merged'])
+        self.status = coordinator.ReleaseStatus({}, 'e' * 40, True)
+        with self.assertRaisesRegex(coordinator.Deferred, 'tag moved'):
+            confirm()
+
+    def test_already_prepared_source_needs_no_writer_or_repeated_download(self):
+        self.checksums = '\n'.join(sorted(sums(ACC, CORE))) + '\n'
+        with patch.dict(os.environ, GO_ALIGNMENT_TOKEN='', GO_ALIGNMENT_BOT=''):
+            self.assertEqual(alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard), BASE)
+        self.download.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_declared_versions_are_not_silently_changed_by_stable_preparation(self):
+        self.manifest = self.manifest.replace(CORE, OLD)
+        with self.assertRaisesRegex(ValueError, 'differs from the release selection'):
+            alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.download.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_preview_upstream_is_not_a_source_of_stable_checksums(self):
+        self.plans['accelerator'] = coordinator.replace(self.upstream, selected=PRE)
+        with self.assertRaisesRegex(ValueError, 'Preview dependencies'):
+            alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.download.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_producer_start_during_checksum_download_prevents_pr_mutation(self):
+        self.guard.side_effect = [None, coordinator.Pending('producer started')]
+        with self.assertRaisesRegex(coordinator.Pending, 'producer started'):
+            alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.download.assert_called_once_with(ACC, CORE)
+        self.submit.assert_not_called()
+
+    def test_stable_writer_preflight_uses_current_gh_user_before_any_download(self):
+        def read(endpoint):
+            if endpoint == 'user':
+                return {'login': 'release-owner', 'type': 'User'}
+            return {'full_name': 'kuasar-sandbox/guest-runtime', 'permissions': {'push': True}}
+        with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='', GO_ALIGNMENT_BOT=''),
+              patch.object(alignment, 'writer_read', side_effect=read) as api):
+            alignment.preflight_stable(coordinator, self.plans, ['runtime'])
+        self.assertEqual([call.args[0] for call in api.call_args_list], ['user', 'repos/kuasar-sandbox/guest-runtime'])
+        self.download.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_stable_writer_preflight_rejects_readonly_user_and_keeps_daily_app_only(self):
+        with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='', GO_ALIGNMENT_BOT=''),
+              patch.object(alignment, 'writer_read', side_effect=[{'login': 'reader', 'type': 'User'},
+                    {'full_name': 'kuasar-sandbox/guest-runtime', 'permissions': {'push': False}}]),
+              self.assertRaisesRegex(coordinator.Deferred, 'write access')):
+            alignment.preflight_stable(coordinator, self.plans, ['runtime'])
+        with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='', GO_ALIGNMENT_BOT=''),
+              patch.object(alignment, 'writer_read') as api,
+              self.assertRaisesRegex(coordinator.Deferred, 'CI App')):
+            alignment.writer_identity(coordinator)
+        api.assert_not_called()
+
+    def test_explicit_app_preflight_uses_writer_token_without_user_endpoint(self):
+        with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='writer', GO_ALIGNMENT_BOT='release-app[bot]', GH_TOKEN='reader'),
+              patch.object(alignment, 'writer_read', return_value={'full_name': 'kuasar-sandbox/guest-runtime'}) as api):
+            alignment.preflight_stable(coordinator, self.plans, ['runtime'])
+            self.assertEqual(alignment.writer_environment()['GH_TOKEN'], 'writer')
+        api.assert_called_once_with('repos/kuasar-sandbox/guest-runtime')
+
+    def test_prepared_sources_need_no_authentication_preflight(self):
+        self.checksums = '\n'.join(sorted(sums(ACC, CORE))) + '\n'
+        with patch.object(alignment, 'writer_read', side_effect=AssertionError('unneeded writer lookup')):
+            alignment.preflight_stable(coordinator, self.plans, ['runtime'])
 
 if __name__ == '__main__':
     unittest.main()

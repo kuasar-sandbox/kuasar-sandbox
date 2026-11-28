@@ -203,7 +203,7 @@ jobs:
             echo 'lane=full' >> "$GITHUB_OUTPUT"
           fi
       - name: Retain exact successful docs evidence
-        if: contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane)
+        if: contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.docs.outputs.artifact }}
@@ -213,7 +213,7 @@ jobs:
       - name: Check native Docker image-store identity without running a container
         if: >-
           inputs.mode == 'source' && github.event_name == 'pull_request' &&
-          inputs.candidate_repository == github.repository && !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane)
+          inputs.candidate_repository == github.repository && !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane)
         id: image-store-probe
         timeout-minutes: 3
         run: python3 -B framework/ci/hosted/image-store-probe.py --output image-store-probe.json
@@ -226,7 +226,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Package exact trusted executor objects
-        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane) }}
+        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane) }}
         id: executor
         timeout-minutes: 3
         env:
@@ -244,7 +244,7 @@ jobs:
               output.write(f"tree={receipt['framework_tree']}\n")
           PYTHON
       - name: Upload exact trusted executor
-        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane) }}
+        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane) }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.executor.outputs.artifact }}
@@ -341,13 +341,13 @@ jobs:
           python3 -B framework/ci/integration/stage_transport.py restore --parts stage-parts --output aggregate-stage
           --scope full --artifact "$STAGE_ARTIFACT" --framework-sha "$FRAMEWORK_SHA" --version "$VERSION" --source-sha "$SOURCE_SHA"
       - name: Obtain the run's existing Workbench selection
-        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane) && inputs.workbench_selection_artifact != '' }}
+        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane) && inputs.workbench_selection_artifact != '' }}
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ inputs.workbench_selection_artifact }}
           path: image-selection
       - name: Resolve exact immutable plan
-        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane) }}
+        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane) }}
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -386,7 +386,7 @@ jobs:
             echo "workbench=$workbench_selected"
           } >> "$GITHUB_OUTPUT"
       - name: Upload resolved plan
-        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling"]'), steps.docs.outputs.lane) }}
+        if: ${{ !contains(fromJSON('["docs", "manifest", "tooling", "checksums"]'), steps.docs.outputs.lane) }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.plan.outputs.artifact }}
@@ -398,6 +398,46 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+
+  checksums:
+    if: github.event.repository.visibility == 'public' && github.event.repository.full_name == github.repository && inputs.mode == 'source' && needs.resolve.outputs.lane == 'checksums'
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out trusted checksum verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kuasar-sandbox/kuasar-sandbox
+          ref: ${{ needs.resolve.outputs.policy_sha }}
+          path: policy
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          path: plan
+      - name: Verify public Stable checksums and compile without a workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_POLICY_SHA: ${{ needs.resolve.outputs.policy_sha }}
+          CANDIDATE_REPOSITORY: ${{ inputs.candidate_repository }}
+          CANDIDATE_PR: ${{ inputs.pull_request_number }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_BASE_SHA: ${{ inputs.base_sha }}
+          CANDIDATE_BASE_REF: ${{ inputs.base_ref }}
+          CANDIDATE_HEAD_SHA: ${{ inputs.head_sha }}
+          COMPANION_CANDIDATES: ${{ needs.resolve.outputs.companions }}
+        run: |
+          python3 -B policy/ci/integration/checksums_lane.py \
+            --classification plan/docs-result.json --policy-sha "$DOCS_POLICY_SHA" \
+            --output checksums-result.json
+      - name: Retain exact successful checksum evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: integration-checksums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checksums-result.json
+          if-no-files-found: error
+          retention-days: 7
 
   x86_64:
     if: github.event.repository.visibility == 'public' && github.event.repository.full_name == github.repository && needs.resolve.outputs.lane == 'full'
@@ -740,7 +780,7 @@ jobs:
     # Component callers keep their outer trusted ci-entry finalizer.
     name: ${{ github.event_name == 'pull_request' && 'finalize' || 'results' }}
     if: always() && github.event.repository.visibility == 'public' && github.event.repository.full_name == github.repository
-    needs: [resolve, x86_64, aarch64, source-checks, workbench-native, workbench-release]
+    needs: [resolve, checksums, x86_64, aarch64, source-checks, workbench-native, workbench-release]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -751,12 +791,22 @@ jobs:
           X86_RESULT: ${{ needs.x86_64.result }}
           ARM_RESULT: ${{ needs.aarch64.result }}
           SOURCE_RESULT: ${{ needs.source-checks.result }}
+          CHECKSUMS_RESULT: ${{ needs.checksums.result }}
           WORKBENCH_SELECTED: ${{ needs.resolve.outputs.workbench }}
           WORKBENCH_RESULT: ${{ needs.workbench-native.result }}
           INTEGRATION_MODE: ${{ inputs.mode }}
           WORKBENCH_RELEASE_RESULT: ${{ needs.workbench-release.result }}
         run: |
           set -euo pipefail
+          if [ "$DOCS_LANE" = checksums ]; then
+            [ "$INTEGRATION_MODE" = source ] && [ "$RESOLVE_RESULT" = success ] \
+              && [ "$CHECKSUMS_RESULT" = success ] && [ "$SOURCE_RESULT" = skipped ] \
+              && [ "$X86_RESULT" = skipped ] && [ "$ARM_RESULT" = skipped ] \
+              && [ "$WORKBENCH_RESULT" = skipped ] && [ "$WORKBENCH_RELEASE_RESULT" = skipped ] \
+              && [ "$WORKBENCH_SELECTED" = false ] || exit 1
+            exit 0
+          fi
+          [ "$CHECKSUMS_RESULT" = skipped ] || exit 1
           if [ "$DOCS_LANE" = docs ] || [ "$DOCS_LANE" = manifest ] || [ "$DOCS_LANE" = tooling ]; then
             [ "$INTEGRATION_MODE" = source ] && [ "$RESOLVE_RESULT" = success ] \
               && [ "$X86_RESULT" = skipped ] && [ "$ARM_RESULT" = skipped ] \
@@ -803,6 +853,12 @@ jobs:
           pattern: integration-architecture-result-*-${{ github.run_id }}
           path: results
           merge-multiple: true
+      - name: Download this attempt's checksum evidence
+        if: needs.resolve.outputs.lane == 'checksums'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: integration-checksums-${{ github.run_id }}-${{ github.run_attempt }}
+          path: checksums
       - name: Download source evidence in separate artifact directories
         if: (needs.resolve.outputs.lane == 'full' || needs.resolve.outputs.lane == 'source') && inputs.mode == 'source'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -839,7 +895,7 @@ jobs:
           python3 -B framework/ci/integration/artifacts.py results \
             --plan plan/plan.json --results results > validation.json
       - name: Check out the same trusted docs verifier
-        if: contains(fromJSON('["docs", "manifest", "tooling", "source"]'), needs.resolve.outputs.lane)
+        if: contains(fromJSON('["docs", "manifest", "tooling", "source", "checksums"]'), needs.resolve.outputs.lane)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: kuasar-sandbox/kuasar-sandbox
@@ -856,8 +912,9 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Bind docs success to this exact source set and attempt
-        if: contains(fromJSON('["docs", "manifest", "tooling", "source"]'), needs.resolve.outputs.lane)
+        if: contains(fromJSON('["docs", "manifest", "tooling", "source", "checksums"]'), needs.resolve.outputs.lane)
         env:
+          GH_TOKEN: ${{ github.token }}
           DOCS_POLICY_SHA: ${{ needs.resolve.outputs.policy_sha }}
           QUALIFICATION_LANE: ${{ needs.resolve.outputs.lane }}
           CANDIDATE_REPOSITORY: ${{ inputs.candidate_repository }}
@@ -880,6 +937,16 @@ jobs:
           PYTHON
           fi
           cp plan/docs-result.json validation.json
+      - name: Bind checksum compilation to this exact candidate and published modules
+        if: needs.resolve.outputs.lane == 'checksums'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCS_POLICY_SHA: ${{ needs.resolve.outputs.policy_sha }}
+        run: |
+          python3 -B docs-policy/ci/integration/checksums_lane.py \
+            --classification plan/docs-result.json --policy-sha "$DOCS_POLICY_SHA" \
+            --verify checksums/checksums-result.json
+          cp checksums/checksums-result.json validation.json
       - name: Recheck the current exact source candidate before acceptance
         if: inputs.mode == 'source'
         env:

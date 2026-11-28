@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,6 +88,58 @@ class GoSelectionPR(unittest.TestCase):
         self.assertEqual(git(self.accel, 'tag'), '')
         self.assertEqual(subprocess.check_output([self.sources/'compiled'], text=True), 'fixed')
         self.assertEqual(subprocess.check_output([self.sources/'compiled-init'], text=True), 'selected-init')
+
+    def stable_proxy(self, *, with_sums):
+        module, version = 'github.com/kuasar-sandbox/accelerator', 'v0.2.0'
+        git(self.accel, 'tag', version, self.dep)
+        proxy = self.root / 'proxy'
+        versions = proxy / module / '@v'
+        versions.mkdir(parents=True)
+        manifest = git(self.accel, 'show', self.dep + ':go.mod') + '\n'
+        (versions / (version + '.mod')).write_text(manifest)
+        (versions / (version + '.info')).write_text(json.dumps({'Version': version, 'Time': '2026-11-28T00:00:00Z'}))
+        with zipfile.ZipFile(versions / (version + '.zip'), 'w') as archive:
+            for name in ('go.mod', 'go.go'):
+                archive.writestr(module + '@' + version + '/' + name,
+                                 git(self.accel, 'show', self.dep + ':' + name) + '\n')
+        env = patch.dict(os.environ, GOPROXY=proxy.as_uri(), GOMODCACHE=str(self.root / 'module-cache'))
+        env.start(); self.addCleanup(env.stop)
+        head = self.head
+        if with_sums:
+            result = json.loads(subprocess.check_output(['go', 'mod', 'download', '-json', module + '@' + version],
+                                                        cwd=self.root, text=True))
+            git(self.runtime, 'switch', '-q', 'pr')
+            (self.runtime / 'go.sum').write_text(f'{module} {version} {result["Sum"]}\n'
+                                               f'{module} {version}/go.mod {result["GoModSum"]}\n')
+            git(self.runtime, 'add', 'go.sum'); git(self.runtime, 'commit', '-qm', 'public checksums')
+            head = git(self.runtime, 'rev-parse', 'HEAD')
+            git(self.runtime, 'switch', '-qc', 'stable-merge', self.base)
+            git(self.runtime, 'merge', '--no-ff', '-qm', 'stable integration', head)
+            git(self.runtime, 'update-ref', 'refs/pull/77/merge', git(self.runtime, 'rev-parse', 'HEAD'))
+        return sign({**self.inputs, 'head_sha': head, 'version': 'runtime-v0.2.0',
+                     'dependencies': json.dumps({'accelerator': {'tag': version, 'sha': self.dep}})})
+
+    def test_stable_builds_public_modules_with_workspace_off_and_preserves_sums(self):
+        inputs = self.stable_proxy(with_sums=True)
+        environments = []
+        configure = check.go_workspace.configure_bound_release
+        def capture(*args):
+            env = configure(*args)
+            environments.append(env)
+            return env
+        with patch.object(check.go_workspace, 'configure_bound_release', side_effect=capture):
+            check.check(inputs, self.sources)
+        self.assertEqual(environments[0]['GOWORK'], 'off')
+        self.assertEqual(subprocess.check_output([self.sources / 'compiled'], text=True), 'fixed')
+        self.assertEqual(subprocess.check_output([self.sources / 'compiled-init'], text=True), 'selected-init')
+        self.assertEqual(git(self.sources / 'guest-runtime', 'diff', '--name-only'), '')
+
+    def test_stable_missing_sums_fails_instead_of_using_a_preview_workspace(self):
+        inputs = self.stable_proxy(with_sums=False)
+        with self.assertRaises(subprocess.CalledProcessError):
+            check.check(inputs, self.sources)
+        self.assertFalse((self.sources / 'compiled').exists())
+        self.assertFalse((self.sources / 'guest-runtime/go.sum').exists())
 
     def test_historical_runtime_alignment_builds_its_actual_public_commands(self):
         # Omit the new command in an actual admitted Git merge: this isn't a
