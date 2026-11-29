@@ -132,8 +132,10 @@ class StableRetryTests(unittest.TestCase):
         status = coordinator.ReleaseStatus({}, SHA, True)
         with patch.object(coordinator, 'platform_release', return_value=status), \
              patch.object(coordinator, 'api', return_value=remote(original)), \
+             patch.object(formal, 'wait_for_convergence') as complete, \
              patch.object(coordinator, 'persist_manifest') as persist:
             self.assertEqual(formal.existing_publication(VERSION, correction, NEXT), formal.PublicationState.COMPLETE)
+            complete.assert_called_once_with({}, VERSION, SHA, resume_only=True)
             persist.assert_not_called()
             with self.assertRaisesRegex(coordinator.Deferred, 'another selection'):
                 formal.existing_publication(VERSION, correction.replace('sandboxer: v1.2.3', 'sandboxer: v1.2.4'), NEXT)

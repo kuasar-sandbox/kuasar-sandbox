@@ -198,9 +198,11 @@ class TagSelectionTests(unittest.TestCase):
              mock.patch.object(coordinator, 'gh', side_effect=AssertionError('unexpected network access')), \
              mock.patch.object(coordinator, 'plan_units', return_value=plans), \
              mock.patch.object(coordinator, 'platform_changed_since', return_value=False), \
+             mock.patch.object(coordinator, 'aggregate_completed', return_value=True) as completed, \
              mock.patch.object(coordinator, 'persist_manifest') as persist:
             repository_state.return_value.status.return_value = coordinator.ReleaseStatus({}, 'a' * 40, True)
             self.assertEqual(coordinator.main(), 'unchanged')
+            completed.assert_called_once_with('release-v1.2.3-preview.20261010', 'a' * 40)
             persist.assert_not_called()
             self.assertEqual(repository_state.call_count, len(units))
             self.assertEqual(repository_state.return_value.status.call_args_list,

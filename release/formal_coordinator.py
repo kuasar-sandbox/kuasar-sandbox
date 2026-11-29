@@ -111,6 +111,7 @@ def existing_publication(version: str, text: str, source_sha: str) -> Publicatio
         if ({k: v for k, v in selected.items() if k != 'notes'} !=
                 {k: v for k, v in admitted.items() if k != 'notes'}):
             raise coordinator.Deferred('Stable version is already published with another selection; select a new version')
+        wait_for_convergence({}, version, status.tag_sha, resume_only=True)
         print(f'==> Stable {version} is already complete at {status.tag_sha}; retaining its source and notes')
         return PublicationState.COMPLETE
     active = coordinator.active_aggregate_run(version)

@@ -1,4 +1,4 @@
-"""Recover original accepted bytes; do not query Actions for completed releases."""
+"""Recover original accepted bytes and wait for complete aggregate verification."""
 import copy
 from pathlib import Path
 import sys
@@ -104,10 +104,11 @@ class ResumeTests(unittest.TestCase):
         with self.assertRaisesRegex(subject.Deferred, 'successful stage'):
             self.resume()
 
-    def test_successful_release_never_queries_actions(self):
+    def test_complete_aggregate_checks_workflow_without_reauditing_jobs_or_artifacts(self):
         self.status = subject.ReleaseStatus(dict(tag_name=VERSION), SHA, True)
+        self.run['conclusion'] = 'success'
         with patch.object(subject, 'platform_release', return_value=self.status), \
-             patch.object(subject, 'aggregate_runs', side_effect=AssertionError('historical Actions query')), \
+             patch.object(subject, 'aggregate_runs', return_value=[self.run]), \
              patch.object(subject, 'paginated', side_effect=AssertionError('historical job query')):
             self.assertTrue(subject.ensure_aggregate(VERSION, SHA))
 
