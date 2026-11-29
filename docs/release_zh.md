@@ -123,7 +123,7 @@ Daily 通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓�
 
 ## 3. 分支与版本线
 
-平台及组件新发的 0.1 系列 Stable 和 Preview 使用各仓的 `release/v0.1.x`，0.2 系列使用各仓 `main`。平台各分支独立维护正式与 Daily 清单，聚合时均可按精确 tag 复用已发布的完整组件。
+平台及组件 `main` 的下一版本为 0.3.0。后续 0.2.x 系列 Stable 和 Preview 使用各仓的 `release/v0.2.x` 维护分支，0.1 系列继续使用 `release/v0.1.x`。平台各分支独立维护正式与 Daily 清单，聚合时均可按精确 tag 复用已发布的完整组件。主干 Daily 清单目标为 `release-v0.3.0`，`release/v0.2.x` 的下一 Daily 版本从 `release-v0.2.1` 开始。
 
 vmlinux 单元的所有新内核（含 `vmlinux-v0.1.x`）均从 `guest-runtime/main` 发布。维护聚合固定使用清单中已发布的内核。维护线需要新内核时，先在 guest-runtime 主干完成该版本发布，再更新维护清单。runtime 使用通常的组件分支规则。
 
