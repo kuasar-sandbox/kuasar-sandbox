@@ -1300,12 +1300,31 @@ def resume_publish(repository: str, unit: str, version: str, exact: list[dict[st
     return True
 
 
+def aggregate_completed(version: str, source_sha: str) -> bool:
+    """Asset publication alone does not include public downloads and cleanup."""
+    # Call only after the published tag has been checked against source_sha.
+    # Historical version-only titles retain their immutable version/tag binding.
+    titles = {aggregate_run_title(version, source_sha), f"Aggregate {version}"}
+    exact = [state for state in aggregate_runs(version) if state.get('display_title') in titles]
+    active = [state for state in exact if run_active(state)]
+    if active:
+        print(f"==> published assets; wait for aggregate completion: {active[0].get('html_url')}")
+        return False
+    if any(state.get('status') == 'completed' and state.get('conclusion') == 'success'
+           for state in exact):
+        return True
+    raise RuntimeError(f"aggregate {version} has published assets but no successful complete workflow; "
+                       "inspect and resume its original final verification/cleanup without rebuilding")
+
+
 def ensure_aggregate(version: str, source_sha: str, *, resume_only=False) -> bool:
     status = platform_release(version)
     if status.complete:
         if status.tag_sha != source_sha:
             raise Deferred(f"aggregate {version} exists on another platform commit")
-        print(f"==> aggregate {version} is complete")
+        if not aggregate_completed(version, source_sha):
+            return False
+        print(f"==> aggregate {version} is complete, including public downloads and cleanup")
         return True
     if active_delete_run(PLATFORM_REPOSITORY, version) is not None:
         raise Pending(f"aggregate cleanup is active: {version}")
@@ -1322,6 +1341,11 @@ def ensure_aggregate(version: str, source_sha: str, *, resume_only=False) -> boo
     if status.partial or resume_only:
         raise Deferred(f"aggregate {version} has no recoverable stage with an eligible original publisher")
     selection.validate_publication_source(version, PLATFORM_REF)
+    # Component publication can outlive the branch head selected at startup.
+    # Recheck only before creating a new stage; accepted immutable stages above
+    # remain recoverable even when the live branch subsequently advances.
+    if branch_sha(PLATFORM_REPOSITORY, PLATFORM_REF) != source_sha:
+        raise Deferred(f"platform {PLATFORM_REF} moved before aggregate dispatch; resume its fresh head")
     count_publication(PLATFORM_REPOSITORY, 'platform', version + ':build')
     dispatch_aggregate_run(version, source_sha)
     print(f"==> dispatched aggregate {version} with a fresh stage")
@@ -1400,6 +1424,8 @@ def main(deadline: float | None = None) -> str:
     next_previous_preview = previous_preview
     if current_status.complete:
         if requested_order <= current_order:
+            if not aggregate_completed(current_aggregate, current_status.tag_sha):
+                raise Pending(f"finish the original {current_aggregate} before reporting publication")
             print(f"==> maintained preview is current: {current_aggregate}")
             return "published"
         date = TODAY
@@ -1492,6 +1518,8 @@ def main(deadline: float | None = None) -> str:
     if current_status.complete:
         changed = changed or platform_changed_since(current_aggregate)
         if not changed:
+            if not aggregate_completed(current_aggregate, current_status.tag_sha):
+                raise Pending(f"finish the original {current_aggregate} before reporting unchanged")
             print(f"==> no source changes since {current_aggregate}; keep maintained preview")
             return "unchanged"
 

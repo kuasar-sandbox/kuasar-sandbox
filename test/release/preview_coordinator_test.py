@@ -349,7 +349,8 @@ class PreviewCoordinatorTest(unittest.TestCase):
             with self.subTest(title=rejected):
                 self.assertFalse(coordinator.aggregate_title_matches(rejected, version))
 
-    def test_validation_runs_do_not_block_dispatch_or_consume_publication_retries(self) -> None:
+    @mock.patch.object(coordinator, "branch_sha", return_value="a" * 40)
+    def test_validation_runs_do_not_block_dispatch_or_consume_publication_retries(self, live_head) -> None:
         version, sha = 'release-v1.2.3-preview.20261015', 'a' * 40
         title = coordinator.aggregate_run_title(version, sha)
         empty = coordinator.ReleaseStatus(None, None, False)
@@ -370,7 +371,8 @@ class PreviewCoordinatorTest(unittest.TestCase):
                             self.assertFalse(coordinator.ensure_aggregate(version, sha))
                             dispatch.assert_called_once_with(version, sha)
 
-    def test_newer_validation_does_not_hide_active_ordinary_publication(self) -> None:
+    @mock.patch.object(coordinator, "branch_sha", return_value="a" * 40)
+    def test_newer_validation_does_not_hide_active_ordinary_publication(self, live_head) -> None:
         version, sha = 'release-v1.2.3-preview.20261015', 'a' * 40
         title = coordinator.aggregate_run_title(version, sha)
         empty = coordinator.ReleaseStatus(None, None, False)
@@ -547,7 +549,8 @@ class PreviewCoordinatorTest(unittest.TestCase):
         recovery.assert_called_once_with("release-v1.2.3-preview.20260830", "b" * 40)
         plan_units.assert_not_called()
 
-    def test_aggregate_lookup_is_exact_for_selected_source(self) -> None:
+    @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
+    def test_aggregate_lookup_is_exact_for_selected_source(self, live_head) -> None:
         version = "release-v0.2.2-preview.20260831"
         sha = "d" * 40
         empty = coordinator.ReleaseStatus(None, None, False)
@@ -579,7 +582,8 @@ class PreviewCoordinatorTest(unittest.TestCase):
             f"source_sha={sha}",
         )
 
-    def test_failed_aggregate_redispatches_a_fresh_exact_stage(self) -> None:
+    @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
+    def test_failed_aggregate_redispatches_a_fresh_exact_stage(self, live_head) -> None:
         version = "release-v0.2.2-preview.20260831"
         sha = "d" * 40
         empty = coordinator.ReleaseStatus(None, None, False)
@@ -614,7 +618,8 @@ class PreviewCoordinatorTest(unittest.TestCase):
             f"source_sha={sha}",
         )
 
-    def test_aggregate_history_does_not_spend_current_invocation_budget(self):
+    @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
+    def test_aggregate_history_does_not_spend_current_invocation_budget(self, live_head):
         version, sha = "release-v0.2.2-preview.20260831", "d" * 40
         failed = dict(id=20, status="completed", conclusion="failure", run_attempt=99,
                       display_title=coordinator.aggregate_run_title(version, sha))
@@ -1868,6 +1873,99 @@ notes:
             coordinator.main()
         persist.assert_not_called()
 
+
+
+class AggregateCompletionTest(unittest.TestCase):
+    version = 'release-v1.2.3-preview.20261129'
+    sha = 'a' * 40
+
+    def setUp(self):
+        coordinator._publication_resumes.clear()
+        self.run = dict(id=10, display_title=coordinator.aggregate_run_title(self.version, self.sha),
+                        status='completed', conclusion='success', html_url='https://example.invalid/run/10')
+
+    def test_stale_fresh_dispatch_defers_before_spending_budget(self):
+        with mock.patch.object(coordinator, 'platform_release', return_value=coordinator.ReleaseStatus(None, None, False)), \
+             mock.patch.object(coordinator, 'active_delete_run', return_value=None), \
+             mock.patch.object(coordinator, 'aggregate_runs', return_value=[]), \
+             mock.patch.object(coordinator, 'resume_publish', return_value=False), \
+             mock.patch.object(coordinator, 'branch_sha', return_value='b' * 40) as branch, \
+             mock.patch.object(coordinator, 'dispatch_aggregate_run') as dispatch:
+            with self.assertRaisesRegex(coordinator.Deferred, 'moved before aggregate dispatch'):
+                coordinator.ensure_aggregate(self.version, self.sha)
+            branch.assert_called_once_with(coordinator.PLATFORM_REPOSITORY, coordinator.PLATFORM_REF)
+            dispatch.assert_not_called()
+            self.assertEqual(coordinator._publication_resumes, {})
+
+    def test_accepted_stage_recovery_never_requires_live_branch_head(self):
+        with mock.patch.object(coordinator, 'platform_release', return_value=coordinator.ReleaseStatus(None, self.sha, False)), \
+             mock.patch.object(coordinator, 'active_delete_run', return_value=None), \
+             mock.patch.object(coordinator, 'aggregate_runs', return_value=[dict(self.run, conclusion='failure')]), \
+             mock.patch.object(coordinator, 'resume_publish', return_value=True) as resume, \
+             mock.patch.object(coordinator, 'branch_sha', side_effect=AssertionError('live main is irrelevant')), \
+             mock.patch.object(coordinator, 'dispatch_aggregate_run') as dispatch:
+            self.assertFalse(coordinator.ensure_aggregate(self.version, self.sha))
+            resume.assert_called_once()
+            dispatch.assert_not_called()
+
+    def test_published_assets_wait_for_entire_workflow_without_rebuilding(self):
+        status = coordinator.ReleaseStatus({}, self.sha, True)
+        for state in ('queued', 'in_progress', 'pending', 'waiting', 'requested'):
+            with self.subTest(state=state), \
+                 mock.patch.object(coordinator, 'platform_release', return_value=status), \
+                 mock.patch.object(coordinator, 'aggregate_runs', return_value=[dict(self.run, status=state, conclusion=None)]), \
+                 mock.patch.object(coordinator, 'gh', side_effect=AssertionError('publication must not be repeated')), \
+                 mock.patch.object(coordinator, 'branch_sha', side_effect=AssertionError('live main is irrelevant')):
+                self.assertFalse(coordinator.ensure_aggregate(self.version, self.sha))
+
+    def test_failed_or_missing_final_verification_is_not_publication_success(self):
+        status = coordinator.ReleaseStatus({}, self.sha, True)
+        histories = [[], [dict(self.run, conclusion='failure')], [dict(self.run, conclusion='cancelled')],
+                     [dict(self.run, display_title=coordinator.aggregate_run_title(self.version, 'b' * 40))],
+                     [dict(self.run, display_title=self.run['display_title'] + ' [validation only]')]]
+        for runs in histories:
+            with self.subTest(runs=runs), \
+                 mock.patch.object(coordinator, 'platform_release', return_value=status), \
+                 mock.patch.object(coordinator, 'aggregate_runs', return_value=runs), \
+                 mock.patch.object(coordinator, 'gh', side_effect=AssertionError('publication must not be repeated')):
+                with self.assertRaisesRegex(RuntimeError, 'no successful complete workflow'):
+                    coordinator.ensure_aggregate(self.version, self.sha)
+
+    def test_completed_exact_or_legacy_release_ignores_later_unaccepted_failure(self):
+        status = coordinator.ReleaseStatus({}, self.sha, True)
+        for title in (self.run['display_title'], f'Aggregate {self.version}'):
+            runs = [dict(self.run, id=11, conclusion='cancelled'), dict(self.run, display_title=title)]
+            with self.subTest(title=title), mock.patch.object(coordinator, 'platform_release', return_value=status), \
+                 mock.patch.object(coordinator, 'aggregate_runs', return_value=runs), \
+                 mock.patch.object(coordinator, 'paginated', side_effect=AssertionError('unnecessary job/artifact audit')):
+                self.assertTrue(coordinator.ensure_aggregate(self.version, self.sha))
+
+    def test_published_tag_mismatch_precedes_workflow_lookup(self):
+        with mock.patch.object(coordinator, 'platform_release', return_value=coordinator.ReleaseStatus({}, 'b' * 40, True)), \
+             mock.patch.object(coordinator, 'aggregate_runs', side_effect=AssertionError('foreign publication')):
+            with self.assertRaisesRegex(coordinator.Deferred, 'another platform commit'):
+                coordinator.ensure_aggregate(self.version, self.sha)
+
+    def test_same_date_resume_waits_for_final_verification_without_replanning(self):
+        empty = coordinator.ReleaseStatus(None, None, False)
+        published = coordinator.ReleaseStatus({}, self.sha, True)
+        for completed in (False, True):
+            with self.subTest(completed=completed), \
+                 mock.patch.object(coordinator, 'validate_environment'), \
+                 mock.patch.object(coordinator, 'PLATFORM_REF', 'main'), \
+                 mock.patch.object(coordinator, 'TODAY', '20261129'), \
+                 mock.patch.object(coordinator, 'manifest_values', return_value=('release-v1.2.3', None, 'preview.20261129', None, {})), \
+                 mock.patch.object(coordinator, 'manifest_next_versions', return_value={}), \
+                 mock.patch.object(coordinator, 'release_version', return_value='release-v1.2.2'), \
+                 mock.patch.object(coordinator, 'platform_release', side_effect=[empty, published]), \
+                 mock.patch.object(coordinator, 'aggregate_completed', return_value=completed) as completion, \
+                 mock.patch.object(coordinator, 'plan_units', side_effect=AssertionError('unnecessary component planning')):
+                if completed:
+                    self.assertEqual(coordinator.main(), 'published')
+                else:
+                    with self.assertRaisesRegex(coordinator.Pending, 'finish the original'):
+                        coordinator.main()
+                completion.assert_called_once_with(self.version, self.sha)
 
 
 class BranchOutcomeTest(unittest.TestCase):
