@@ -68,7 +68,7 @@ def leaves(tree):
 
 
 def ordinary(row):
-    return row is not None and row['type'] == 'blob' and row['mode'] == '100644'
+    return row is not None and row['type'] == 'blob' and row['mode'] in ('100644', '100755')
 
 
 def classify(repository, before, head, candidate, read_blob):
@@ -81,6 +81,8 @@ def classify(repository, before, head, candidate, read_blob):
             changed = {path for path in old.keys() | current.keys() if old.get(path) != current.get(path)}
             require(changed == {'go.sum'}, 'candidate has changes beyond go.sum')
             require(ordinary(current.get('go.sum')), 'checksum file must be an ordinary blob')
+            expected_mode = old.get('go.sum', {'mode': '100644'})['mode']
+            require(current['go.sum']['mode'] == expected_mode, 'checksum file mode changed')
         require(old.get('go.sum') is None or ordinary(old['go.sum']), 'invalid original checksum file')
         require(ordinary(old.get('go.mod')), 'missing regular module declaration')
         require(proposed['go.sum'] == merged['go.sum'], 'head and merge checksums differ')

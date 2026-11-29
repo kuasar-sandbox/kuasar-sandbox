@@ -84,6 +84,28 @@ class ClassificationTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertIsNone(self.classify(change_tree=lambda rows: rows[1]['entries']['go.sum'].update(mode=mode)))
 
+    def test_existing_executable_module_files_keep_the_checksum_lane(self):
+        def executable(rows):
+            for row in rows:
+                for path in ('go.mod', 'go.sum'):
+                    row['entries'][path]['mode'] = '100755'
+        self.assertIsNotNone(self.classify(change_tree=executable))
+
+    def test_both_candidate_trees_must_preserve_the_original_checksum_mode(self):
+        for before, after in (('100644', '100755'), ('100755', '100644')):
+            def change(rows):
+                rows[0]['entries']['go.sum']['mode'] = before
+                for row in rows[1:]:
+                    row['entries']['go.sum']['mode'] = after
+            with self.subTest(before=before, after=after):
+                self.assertIsNone(self.classify(change_tree=change))
+        for mode in ('120000', '160000'):
+            def invalid(rows):
+                for row in rows:
+                    row['entries']['go.sum']['mode'] = mode
+            with self.subTest(mode=mode):
+                self.assertIsNone(self.classify(change_tree=invalid))
+
     def test_managed_replace_is_not_accepted_even_when_unchanged(self):
         declaration = MOD + f'\nreplace {MODULE} => ../accelerator\n'
         self.assertIsNone(self.classify(before=dict(self.before, **{'go.mod': declaration}),
