@@ -9,7 +9,7 @@
       "runs_on": [
         "ubuntu-24.04"
       ],
-      "executor": "native",
+      "executor": "workbench-system",
       "capabilities": {
         "bpf-map": {
           "state": "supported",

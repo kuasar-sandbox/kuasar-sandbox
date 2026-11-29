@@ -420,10 +420,9 @@ def check_validation_only_identity():
             assert ordinary not in locks
             locks.add(ordinary)
             assert render(definition['run-name'], context) == f'Aggregate {version} @' + 'a' * 40
-            # Separate actual dispatches for all and A+B, including repeated all
-            # and group runs, must not queue/replace each other or publication.
-            for grouped in (False, True, False, True):
-                context['inputs'].update(validation_only=True, workbench_runtime_groups=grouped)
+            # Independent validation dispatches must not replace publication.
+            for _ in range(4):
+                context['inputs'].update(validation_only=True)
                 context['github']['run_id'] = len(locks) + 100
                 validation = render(definition['concurrency']['group'], context)
                 assert validation not in locks and validation != ordinary
@@ -623,6 +622,14 @@ def check():
     assert restore_executor['run'].index('hashlib.sha256') < restore_executor['run'].index("tarfile.open")
     assert restore_executor['run'].index("tarfile.open") < restore_executor['run'].index('restore.py" restore')
     assert e2e_steps['Bootstrap declared native execution profile']['if'] == "matrix.group.executor == 'native'"
+    staged_workbench = e2e_steps['Download the selected staged Workbench without rebuilding it']
+    declared_inputs = load('integration-architecture.yml')[True]['workflow_call']['inputs']
+    assert set(re.findall(r'inputs\.([A-Za-z_][A-Za-z_0-9]*)', staged_workbench['if'])) <= set(declared_inputs)
+    for stage in ('', 'aggregate-stage-selected-run'):
+        for executor in ('native', 'workbench-system'):
+            context = {'inputs': {'stage_artifact': stage}, 'matrix': {'group': {'executor': executor}}}
+            assert expression(staged_workbench['if'], context) == bool(stage and executor == 'workbench-system')
+    assert staged_workbench['with']['name'] == 'workbench-image-${{ inputs.arch }}-${{ github.run_id }}'
     assert e2e_steps["Release only this group's Workbench resources"]['if'] == "always() && matrix.group.executor == 'workbench-system' && env.E2E_WORKSPACE != ''"
     assert 'mktemp -d' in e2e_steps['Create a fresh execution workspace']['run']
     for step in lanes['e2e']['steps']:
@@ -674,11 +681,12 @@ def check():
     released = integration['workbench-release']
     assert released['needs'] == 'resolve'
     include = released['strategy']['matrix']['include']
-    for grouped in (False, True):
-        rows = expression(include, {'inputs': {'workbench_runtime_groups': grouped}})
-        expected = [('x86_64', 'A'), ('x86_64', 'B'), ('aarch64', 'all')] if grouped else [('x86_64', 'all'), ('aarch64', 'all')]
-        assert [(row['arch'], row['group']) for row in rows] == expected
-        assert {(row['arch'], row['runner']) for row in rows} == {(row['arch'], row['runner']) for row in native['strategy']['matrix']['include']}
+    assert [(row['arch'], row['topic']) for row in include] == [
+        ('x86_64', 'offline preparation and isolation'), ('aarch64', 'archive and image identity')]
+    assert {(row['arch'], row['runner']) for row in include} == {(row['arch'], row['runner']) for row in native['strategy']['matrix']['include']}
+    assert all('group' not in row for row in include)
+    for filename in ('integration-tests.yml', 'aggregate-release.yml'):
+        assert 'workbench_runtime_groups' not in json.dumps(load(filename))
     assert released['strategy']['fail-fast'] is False
     release_script = next(step['run'] for step in released['steps'] if step.get('name', '').startswith('Qualify staged'))
     assert "matrix.arch" in release_script and '--artifact-only' in release_script

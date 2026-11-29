@@ -927,7 +927,7 @@ def workbench_cases(case_files, arch, *, native_full=False):
     return sorted(cases)
 
 
-def check_workbench_results(version, source_sha, results, *, expected_assets, case_files):
+def check_workbench_results(version, source_sha, results, *, expected_assets, case_files, plan=None, validation=None):
     """Bind system/offline evidence to each tested image and outer archive."""
     require(isinstance(results, dict) and set(results) == set(ARCHES), 'both workbench architecture results are required')
     for arch, record in results.items():
@@ -939,11 +939,42 @@ def check_workbench_results(version, source_sha, results, *, expected_assets, ca
             require('runtime_groups' not in record, 'group evidence requires its explicit format and scope')
             check_workbench_record(version, source_sha, record, arch=arch,
                                    expected_assets=expected_assets, case_files=case_files)
+            if record.get('qualification_scope') == 'delivery-contract':
+                check_workbench_product_execution(plan, validation, record, arch)
 
     if results['x86_64'].get('qualification_scope') == 'native-grouped':
         require(results['x86_64']['authorization']['arm_result_sha256'] == identity(results['aarch64']),
                 'ARM runtime result differs from authenticated producer evidence')
     return results
+
+
+def check_workbench_product_execution(plan, validation, record, arch):
+    """Join environment checks to the existing product execution, never infer it."""
+    import execution_images
+    require(isinstance(plan, dict) and isinstance(validation, dict) and
+            plan.get('mode') == 'exact-assets' and plan['baseline'].get('staged'),
+            'delivery contract requires exact product execution evidence')
+    require(validation == collect_results(plan, validation.get('architectures', {})),
+            'product validation differs from the admitted plan')
+    selected = plan.get('execution_images', {}).get(arch, {})
+    require(selected.get('kind') == execution_images.STAGED and
+            record['plan_id'] == identity(plan) and record['framework_sha'] == plan['framework_sha'] and
+            record['test_revisions'] == plan['test_revisions'] and
+            selected['image_id'] == record['image_id'] and selected['sha256'] == record['sha256'],
+            'delivery contract and product execution have different image/source identities')
+    rows = expand_shards(plan, arch, validation['architectures'][arch])
+    cases = sorted(case for row in rows.values() for case in row['cases'])
+    require(cases == workbench_cases(plan['case_files'], arch, native_full=True),
+            'product execution must cover the complete Workbench case inventory exactly once')
+    for name, row in rows.items():
+        execution = row.get('execution', {})
+        if plan['lanes'][arch]['groups'][name]['runtime'] == 'system':
+            require(row.get('environment') == {'kind': 'workbench-system', 'image_id': record['image_id']},
+                    'system product case claims another delivery environment')
+        require(execution.get('executor') == 'workbench-system' and
+                execution.get('image_id') == record['image_id'] and
+                execution.get('reference') == selected['reference'],
+                'product cases did not execute in the tested delivery image')
 
 
 def check_workbench_record(version, source_sha, record, *, arch, expected_assets, case_files, selected_cases=None):
@@ -958,7 +989,8 @@ def check_workbench_record(version, source_sha, record, *, arch, expected_assets
     require(type(record.get('size')) is int and 0 < record['size'] < 2 * 1024**3,
             'workbench compressed archive must be smaller than 2 GiB')
     scope = record.get('qualification_scope')
-    require(scope in ('system', 'native-full') or (arch == 'aarch64' and scope == 'artifact-only'),
+    require(scope in ('system', 'native-full') or (arch == 'aarch64' and scope == 'artifact-only')
+            or (arch == 'x86_64' and scope == 'delivery-contract'),
             'workbench requires an explicit supported qualification scope')
     require(record.get('imported_image_id') == record['image_id']
             and record.get('release_inputs_verified') is True,
@@ -1004,6 +1036,12 @@ def check_workbench_record(version, source_sha, record, *, arch, expected_assets
                     'driver': 'overlay', 'rootless': False, 'cgroup_version': 'v2'}.items())
                 and preflight.get('quadlet', {}).get('delegation') == 'split',
                 'node-infra requires the private rootful Podman and delegated Quadlet preflight')
+    if scope == 'delivery-contract':
+        require(record.get('cases') == [] and 'timings' not in record and
+                record.get('planned_cases') == workbench_cases(case_files, arch, native_full=True) and
+                re.fullmatch(r'[0-9a-f]{64}', record.get('provenance_sha256', '')),
+                'delivery contract must distinguish offline preparation from product execution')
+        return
     require(record.get('cases') == (selected_cases if selected_cases is not None else workbench_cases(case_files, arch, native_full=scope == 'native-full')) and record.get('timings'),
             'workbench cases differ from the complete declared selection')
     check_timings(record['timings'], record['cases'])

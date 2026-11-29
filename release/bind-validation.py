@@ -25,7 +25,8 @@ def verify_stage(bundle, plan, validation, workbench):
     artifacts.require(actual == expected, "publisher bytes differ from validated stage")
     artifacts.require(plan['baseline'].get('delivery') in selection.MODERN_DELIVERIES, 'new publication requires the declared workbench delivery contract')
     results = artifacts.check_workbench_results(plan['baseline']['version'], plan['baseline']['sha'], workbench,
-                                                expected_assets=actual, case_files=plan['case_files'])
+                                                expected_assets=actual, case_files=plan['case_files'],
+                                                plan=plan, validation=validation)
     for arch, result in results.items():
         workbench_groups.verify_live(result)
         artifacts.require(result['plan_id'] == artifacts.identity(plan) and result['framework_sha'] == plan['framework_sha']

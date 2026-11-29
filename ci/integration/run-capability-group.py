@@ -25,6 +25,7 @@ import time
 
 import artifacts
 import image_pull
+import execution_images
 import capability_routing as routing
 import runtime_archive
 
@@ -206,21 +207,30 @@ def execute(args):
 
     artifacts.require(not args.root.exists() and not args.inputs.exists(), 'supplemental E2E needs fresh task-owned directories')
     selected = plan['execution_images'][args.arch]
-    image_pull.pull_image(selected['reference'])
-    images = json.loads(subprocess.check_output(['docker', 'image', 'inspect', selected['reference']], text=True))
-    artifacts.require(isinstance(images, list) and len(images) == 1, 'missing pulled Workbench image')
+    staged = selected.get('kind') == execution_images.STAGED
+    if staged:
+        reference = execution_images.load_staged(plan, args.arch, selected, args.workbench_assets)
+    else:
+        image_pull.pull_image(selected['reference'])
+        reference = selected['reference']
+    images = json.loads(subprocess.check_output(['docker', 'image', 'inspect', reference], text=True))
+    artifacts.require(isinstance(images, list) and len(images) == 1, 'missing selected Workbench image')
     image = images[0]
-    version = 'release-' + selected['reference'].rsplit(':', 1)[1]
+    version = selected['aggregate_version'] if staged else 'release-' + selected['reference'].rsplit(':', 1)[1]
     labels = image.get('Config', {}).get('Labels') or {}
     artifacts.require(image.get('Os') == 'linux' and
                       image.get('Architecture') == {'x86_64': 'amd64', 'aarch64': 'arm64'}[args.arch] and
                       re.fullmatch(r'sha256:[0-9a-f]{64}', image.get('Id', '')) and
                       labels.get('org.opencontainers.image.version') == version and
                       labels.get('org.opencontainers.image.source') == 'https://github.com/kuasar-sandbox/kuasar-sandbox',
-                      'pulled Workbench image has the wrong architecture or version')
+                      'selected Workbench image has the wrong architecture or version')
     local_id = image['Id']
+    if staged:
+        artifacts.require(local_id == selected['image_id'] and
+                          labels.get('org.opencontainers.image.revision') == selected['source_revision'],
+                          'imported Workbench differs from the admitted image/source')
     # The launcher verifies native architecture, rootful Engine, image origin
-    # and private namespaces. Start the local image observed after this pull.
+    # and private namespaces. Start the verified local image observed after import or pull.
     subprocess.run([sys.executable, '-B', str(ROOT / 'workbench/workbench'), 'check',
                     '--image', local_id, '--mode', 'system'], check=True)
     args.inputs.mkdir(parents=True, mode=0o700)
@@ -250,7 +260,7 @@ def execute(args):
                                '--inputs', args.inputs, '--cpus', profile['resources']['cpus'],
                                '--memory-gib', profile['resources']['memory_gib']),
                        check=True, stdin=subprocess.DEVNULL, timeout=300)
-        if any(name.startswith('basic.node-infra-') for name in group['cases']):
+        if not staged and any(name.startswith('basic.node-infra-') for name in group['cases']):
             # The existing supplemental Workbench is an execution environment,
             # not the staged product image. Keep any compatibility installation
             # private to this owned container; offline release tests are separate.
@@ -309,6 +319,7 @@ def main():
     parser.add_argument('--arch', choices=artifacts.ARCHES)
     parser.add_argument('--group')
     parser.add_argument('--executor-image')
+    parser.add_argument('--workbench-assets', type=Path)
     parser.add_argument('--inside', action='store_true')
     parser.add_argument('--cleanup', action='store_true')
     parser.add_argument('--delete-output', action='store_true')

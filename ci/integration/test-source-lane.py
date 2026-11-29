@@ -486,6 +486,20 @@ class EvidenceAndScopeTests(unittest.TestCase):
                         ValueError, 'source tests differ'):
                     subject.verify_plan_scope(invalid, result)
 
+    def test_delivery_controller_changes_do_not_rebuild_unchanged_workbench_images(self):
+        spec = importlib.util.spec_from_file_location('delivery_image_resolver', Path(__file__).with_name('resolve-artifacts.py'))
+        resolver = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(resolver)
+        plan = {'mode': 'source', 'candidate_records': [{'repository': resolver.PLATFORM}],
+                'admission_changes': {'platform': ['workbench/test-release.py', 'ci/integration/artifacts.py']}}
+        self.assertFalse(resolver.workbench_requested(plan))
+        for path in ('workbench/Dockerfile', 'workbench/system-entrypoint.sh', 'workbench/storage.conf',
+                     'workbench/test-native.py', 'workbench/unknown-input'):
+            plan['admission_changes']['platform'].append(path)
+            with self.subTest(path=path):
+                self.assertTrue(resolver.workbench_requested(plan))
+            plan['admission_changes']['platform'].pop()
+
     def test_resolver_requires_current_policy_run_attempt_and_source_mode(self):
         import artifacts
         from test_fixtures import CASES, select_plan

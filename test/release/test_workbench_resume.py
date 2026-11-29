@@ -49,6 +49,19 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual([call.args for call in calls], [('api', '--method', 'POST',
             f'repos/{subject.PLATFORM_REPOSITORY}/actions/jobs/20/rerun', '--silent')])
 
+    def test_named_delivery_contracts_resume_only_original_publication(self):
+        for row, name in zip(self.jobs[3:5], subject.WORKBENCH_DELIVERY_JOBS):
+            row['name'] = name
+        self.assertIn('/actions/jobs/20/rerun', self.resume()[1][0].args[-2])
+        self.jobs[3]['conclusion'] = 'failure'
+        with self.assertRaisesRegex(subject.Deferred, 'without successful'):
+            self.resume()
+
+    def test_mixed_task_generations_cannot_hide_a_failed_delivery_contract(self):
+        self.jobs.append(dict(id=25, name=subject.WORKBENCH_DELIVERY_JOBS[0], status='completed', conclusion='failure'))
+        with self.assertRaisesRegex(subject.Deferred, 'mixed Workbench'):
+            self.resume()
+
     def test_partial_tagged_and_tagless_release_preserve_original_stage(self):
         for status in (subject.ReleaseStatus(None, SHA, False),
                        subject.ReleaseStatus(dict(target_commitish=SHA), None, False)):

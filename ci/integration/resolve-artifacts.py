@@ -553,7 +553,9 @@ def workbench_requested(plan):
         if record['repository'] == PLATFORM:
             paths = plan.get('admission_changes', {}).get('platform')
             artifacts.require(isinstance(paths, list), 'missing admitted platform comparison')
-            if any(path.startswith('workbench/') for path in paths):
+            # This controller is not a Docker image input. Its contracts and
+            # product E2E still run, without rebuilding unchanged native images.
+            if any(path.startswith('workbench/') and path != 'workbench/test-release.py' for path in paths):
                 return True
     return False
 
