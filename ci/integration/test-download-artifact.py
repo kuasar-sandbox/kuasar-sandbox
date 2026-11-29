@@ -222,7 +222,8 @@ class DownloadTests(unittest.TestCase):
                              'blob_authorizations': [], 'rpc_requests': [],
                              'ranges': [], 'signed_names': {}}
         BASE = 'http://127.0.0.1:' + str(self.server.server_port)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
         self.thread.start()
         self.delays = []
 
