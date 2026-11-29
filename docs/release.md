@@ -103,7 +103,7 @@ Daily uses the existing CI GitHub App to open alignment PRs. Its component write
 
 ## 3. Branches and version lines
 
-New platform and component Stable and Preview versions in the 0.1 line are published from each repository's `release/v0.1.x` branch. The 0.2 line is published from `main`. Each platform branch maintains its own Stable and Daily manifests. Both lines may select complete component Releases by their exact tags.
+Platform and component `main` now target 0.3.0. New 0.2.x Stable and Preview versions are published from each repository's `release/v0.2.x` maintenance branch, while the 0.1 line remains on `release/v0.1.x`. Each platform branch maintains its own Stable and Daily manifests and may select complete component Releases by exact tags. The mainline Daily manifest targets `release-v0.3.0`; `release/v0.2.x` starts its next Daily version at `release-v0.2.1`.
 
 The vmlinux release unit publishes every new kernel from `guest-runtime/main`, including `vmlinux-v0.1.x` versions. A maintenance aggregate pins a complete kernel Release. To select a new kernel in maintenance, publish it from guest-runtime main first, then update the maintenance manifest. Runtime follows the usual component branch rules.
 

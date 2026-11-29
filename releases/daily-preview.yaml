@@ -1,42 +1,41 @@
-version: release-v0.2.0
+version: release-v0.2.1
 delivery: node-infra-v2
-previous_version: release-v0.1.13
-preview_version: preview.20261129.1
-previous_preview_version: preview.20261129
+previous_version: release-v0.2.0
+preview_version: preview.20261130
 components:
-  accelerator: v0.2.0-preview.20261129
-  connector: v0.2.0-preview.20261128
-  sandboxer: v0.2.0-preview.20261129.1
-  orchestrator: v0.2.0-preview.20261129.1
-  runtime: runtime-v0.2.0-preview.20261129
-  vmlinux: vmlinux-v0.1.7-preview.20261124
-component_next_versions:
   accelerator: v0.2.0
   connector: v0.2.0
   sandboxer: v0.2.0
   orchestrator: v0.2.0
   runtime: runtime-v0.2.0
+  vmlinux: vmlinux-v0.1.7
+component_next_versions:
+  accelerator: v0.2.1
+  connector: v0.2.1
+  sandboxer: v0.2.1
+  orchestrator: v0.2.1
+  runtime: runtime-v0.2.1
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.0-preview.20261129.1
+    # Kuasar Sandbox release-v0.2.1-preview.20261130
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.2.0-preview.20261129`.
+    Previous aggregate selection: `release-v0.2.0`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129.1/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.2.0-preview.20261129` |
-    | `connector` | `v0.2.0-preview.20261128` |
-    | `sandboxer` | `v0.2.0-preview.20261129.1` |
-    | `orchestrator` | `v0.2.0-preview.20261129.1` |
-    | `runtime` | `runtime-v0.2.0-preview.20261129` |
-    | `vmlinux` | `vmlinux-v0.1.7-preview.20261124` |
+    | `accelerator` | `v0.2.0` |
+    | `connector` | `v0.2.0` |
+    | `sandboxer` | `v0.2.0` |
+    | `orchestrator` | `v0.2.0` |
+    | `runtime` | `runtime-v0.2.0` |
+    | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
 
@@ -44,36 +43,27 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.2.0-preview.20261129`.
+    Selected version unchanged: `v0.2.0`.
 
     ### connector
 
-    Selected version unchanged: `v0.2.0-preview.20261128`.
+    Selected version unchanged: `v0.2.0`.
 
     ### sandboxer
 
-    Selected version: `v0.2.0-preview.20261129` → `v0.2.0-preview.20261129.1`.
-
-    - ci: build only selected Sandboxer E2E helpers ([#498](https://github.com/kuasar-sandbox/sandboxer/pull/498), [commit 33ee35d2d22f](https://github.com/kuasar-sandbox/sandboxer/commit/33ee35d2d22fade61c58eea33aa0af0122efdb8b)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/fe075819578ee70eee29a2afc176dd3f961a6113...33ee35d2d22fade61c58eea33aa0af0122efdb8b)
+    Selected version unchanged: `v0.2.0`.
 
     ### orchestrator
 
-    Selected version: `v0.2.0-preview.20261129` → `v0.2.0-preview.20261129.1`.
-
-    - fix: include telemetry sysusers definition in native archives ([#597](https://github.com/kuasar-sandbox/orchestrator/pull/597), [commit eca5dcd0a9e8](https://github.com/kuasar-sandbox/orchestrator/commit/eca5dcd0a9e8ffd6878dca796c448320debe83d1)).
-    - fix: validate sandbox inputs and filter HTTP hop headers ([commit 2e2b40fbfa1e](https://github.com/kuasar-sandbox/orchestrator/commit/2e2b40fbfa1e0dc2c00e6aadfbdc0164266b51fa)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/b9813c36b48f6766ce5d1e89f0dc52c640780b21...2e2b40fbfa1e0dc2c00e6aadfbdc0164266b51fa)
+    Selected version unchanged: `v0.2.0`.
 
     ### runtime
 
-    Selected version unchanged: `runtime-v0.2.0-preview.20261129`.
+    Selected version unchanged: `runtime-v0.2.0`.
 
     ### vmlinux
 
-    Selected version unchanged: `vmlinux-v0.1.7-preview.20261124`.
+    Selected version unchanged: `vmlinux-v0.1.7`.
 
     ## Download and use
 
@@ -81,7 +71,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0-preview.20261129.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
