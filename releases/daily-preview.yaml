@@ -1,4 +1,4 @@
-version: release-v0.2.1
+version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
 preview_version: preview.20261130
@@ -10,21 +10,21 @@ components:
   runtime: runtime-v0.2.0
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
-  accelerator: v0.2.1
-  connector: v0.2.1
-  sandboxer: v0.2.1
-  orchestrator: v0.2.1
-  runtime: runtime-v0.2.1
+  accelerator: v0.3.0
+  connector: v0.3.0
+  sandboxer: v0.3.0
+  orchestrator: v0.3.0
+  runtime: runtime-v0.3.0
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.1-preview.20261130
+    # Kuasar Sandbox release-v0.3.0-preview.20261130
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.2.0`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261130/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -71,7 +71,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261130/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261130/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261130/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
