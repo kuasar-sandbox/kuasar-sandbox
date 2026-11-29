@@ -104,6 +104,7 @@ print('source standalone assertions executed: ' + str(len(executed)), flush=True
 
 def source_records(plan):
     if "source_scope" in plan:
+        import docs_lane
         # Only Go tests, shared fixtures and gate inputs require the whole
         # component source gate. Standalone scripts execute through their
         # dedicated changed-test entry, including declared fixture drivers.
@@ -114,6 +115,15 @@ def source_records(plan):
                            source_lane.gate_input(plan["test_revisions"][owner]["repository"], path) or
                            source_lane.fixture(plan["test_revisions"][owner]["repository"], path)
                            for path in paths)}
+        # Platform fixtures are scheduled independently by checks_for. Only
+        # a scope limited to test scripts and documentation can omit its native
+        # recipe; mixed tooling/implementation changes retain the existing gate.
+        platform_paths = plan["source_scope"]["changes"].get("platform", [])
+        if platform_paths and all(source_lane.test_script(source_lane.PLATFORM, path) or
+                                  source_lane.metadata(source_lane.PLATFORM, path) or
+                                  docs_lane.allowed(source_lane.PLATFORM, path)
+                                  for path in platform_paths):
+            selected.discard("platform")
         # The platform contracts use fixed component readers and guide inputs.
         # Keep those sources available without selecting their source gates.
         owners = set(artifacts.OWNERS)
