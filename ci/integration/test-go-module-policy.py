@@ -155,6 +155,40 @@ class PolicyTests(unittest.TestCase):
             binaries.append(binary.read_bytes())
         self.assertEqual(binaries[0], binaries[1])
 
+    def test_selected_modules_do_not_expand_unused_third_party_test_graph(self):
+        module = policy.PREFIX + 'accelerator'
+        external = 'example.test/unused'
+        proxy = self.root / 'proxy'
+        for name, version, declaration in (
+                (module, 'v0.2.0', f'module {module}\ngo 1.22\n'),
+                (external, 'v1.0.0', f'module {external}\ngo 1.16\nrequire example.test/test-only v1.7.0\n')):
+            directory = proxy / name / '@v'
+            directory.mkdir(parents=True)
+            (directory / (version + '.mod')).write_text(declaration)
+            (directory / (version + '.info')).write_text(json.dumps(
+                {'Version': version, 'Time': '2026-11-01T00:00:00Z'}))
+            with zipfile.ZipFile(directory / (version + '.zip'), 'w') as archive:
+                archive.writestr(f'{name}@{version}/go.mod', declaration)
+        with (self.app / 'go.mod').open('a') as output:
+            output.write(f'require {external} v1.0.0 // indirect\n')
+        env = dict(self.env, GOPROXY=proxy.as_uri())
+        subprocess.run(['go', 'mod', 'download', module, external], cwd=self.app, env=env, check=True)
+        before = {name: (self.app / name).read_bytes() for name in ('go.mod', 'go.sum')}
+        wildcard = subprocess.run(['go', 'list', '-mod=readonly', '-m', '-json', policy.PREFIX + '...'],
+                                  cwd=self.app, env=env, text=True, capture_output=True)
+        self.assertNotEqual(wildcard.returncode, 0)
+        self.assertIn('test-only', wildcard.stderr)
+        workspace.validate_build_list(self.app, {module: 'v0.2.0'}, {}, env, 'go')
+        self.assertEqual(before, {name: (self.app / name).read_bytes() for name in before})
+
+    def test_unselected_requirements_and_incomplete_resolution_are_rejected(self):
+        module = policy.PREFIX + 'accelerator'
+        with self.assertRaisesRegex(ValueError, 'unselected managed'):
+            workspace.validate_build_list(self.app, {}, {}, self.env, 'go')
+        with patch.object(workspace.subprocess, 'check_output', return_value=''), \
+                self.assertRaisesRegex(ValueError, 'incomplete selected'):
+            workspace.validate_build_list(self.app, {module: 'v0.2.0'}, {}, self.env, 'go')
+
     def test_stable_and_mixed_preview_resolve_formal_dependency_from_proxy(self):
         proxy = self.root / 'proxy'
         module = policy.PREFIX + 'accelerator'

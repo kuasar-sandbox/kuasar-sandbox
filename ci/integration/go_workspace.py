@@ -195,17 +195,23 @@ def require_clean_dependency(module):
 
 
 def validate_build_list(owner, expected, replacements, env, go):
-    # Query the resolved managed namespace rather than fetching every third-party
-    # module's metadata, including modules unused by this build.
-    raw = subprocess.check_output([go, 'list', '-mod=readonly', '-m', '-json', policy.PREFIX + '...'],
+    # A wildcard forces Go to expand the full graph, including unused third-party
+    # test requirements. Named selected modules retain Go's lazy graph loading.
+    declared = policy.managed_requires((owner / 'go.mod').read_text(), go=go)
+    require(set(declared) <= set(expected), 'unselected managed Go requirement')
+    if not expected:
+        return
+    raw = subprocess.check_output([go, 'list', '-mod=readonly', '-m', '-json', *sorted(expected)],
                                  cwd=owner, env=env, text=True)
     decoder = json.JSONDecoder()
+    seen = set()
     while raw.strip():
         row, size = decoder.raw_decode(raw.lstrip())
         raw = raw.lstrip()[size:]
         path = row['Path']
         if path not in policy.MODULES or row.get('Main') and path == policy.PREFIX + owner.name:
             continue
+        seen.add(path)
         version = row.get('Version')
         require(path in expected and version == expected[path],
                 f'Go resolves {path}@{version}; expected {expected.get(path)}')
@@ -215,6 +221,7 @@ def validate_build_list(owner, expected, replacements, env, go):
                 (target is not None and replacement and not replacement.get('Version') and
                  Path(replacement['Dir']).resolve() == target),
                 'unexpected resolved Go module replacement: ' + path)
+    require(seen == set(expected), 'incomplete selected Go module list')
 
 
 def configure_bound_release(root, owner, version, dependencies, environment=None):
