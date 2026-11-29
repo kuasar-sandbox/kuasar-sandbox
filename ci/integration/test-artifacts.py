@@ -2511,7 +2511,8 @@ class StageTransportContracts(unittest.TestCase):
         # selection is rewritten by this transport-only change.
         qualify = next(s for s in integration['jobs']['workbench-release']['steps']
                        if s.get('name') == 'Qualify staged image isolation and the public offline selection')['run']
-        self.assertIn('--cpus 2 --memory-gib 8 --group', qualify)
+        self.assertIn('--cpus 2 --memory-gib 8', qualify)
+        self.assertNotIn('--group', qualify)
         self.assertIn('extra+=(--artifact-only)', qualify)
 
 

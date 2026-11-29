@@ -553,7 +553,10 @@ def workbench_requested(plan):
         if record['repository'] == PLATFORM:
             paths = plan.get('admission_changes', {}).get('platform')
             artifacts.require(isinstance(paths, list), 'missing admitted platform comparison')
-            if any(path.startswith('workbench/') for path in paths):
+            # The delivery controller and usage guides are not image inputs.
+            # Their contracts still run without rebuilding unchanged images.
+            controls = {'workbench/test-release.py', 'workbench/README.md', 'workbench/README_zh.md'}
+            if any(path.startswith('workbench/') and path not in controls for path in paths):
                 return True
     return False
 

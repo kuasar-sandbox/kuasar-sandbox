@@ -14,6 +14,7 @@ import yaml
 
 import artifacts
 import capability_routing as routing
+import execution_images
 from test_fixtures import CASES, helper_contract
 
 capabilities = artifacts.capabilities_module()
@@ -60,11 +61,76 @@ def result_set(plan, arch):
         results[name] = {'arch': arch, 'plan_id': artifacts.identity(plan), 'shard': name, 'cases': group['cases'],
                          'conclusion': 'success', 'execution': receipt,
                          'capabilities': {cap: capability_probe.OPERATIONS[cap] for cap in group['requires']},
-                         'environment': clean if group['runtime'] == 'runtime-only' else {'kind': 'native-host'},
+                         'environment': clean if group['runtime'] == 'runtime-only' else (
+                             {'kind': 'workbench-system', 'image_id': receipt['image_id']}
+                             if profile['executor'] == 'workbench-system' else {'kind': 'native-host'}),
                          'preparation_environment': clean, 'test_revisions': plan['test_revisions'],
                          'provenance_sha256': 'd' * 64,
                          'timings': [{'case': case, 'exit_code': 0, 'wall_seconds': 1} for case in group['cases']]}
+    if arch == 'x86_64' and plan['execution_images'][arch].get('kind') == execution_images.STAGED:
+        images = {name: dict(request, image_id='sha256:' + '6'*64)
+                  for name, request in artifacts.external_image_requests(plan['lanes'][arch]['selection']['cases'], arch).items()}
+        for row in results.values():
+            row['external_images'] = copy.deepcopy(images)
     return results
+
+
+class StagedExecutionImages(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / 'workbench').mkdir()
+        (self.root / 'assets').mkdir()
+        self.plan = {'mode': 'exact-assets', 'execution_run': {'run_id': '42'},
+                     'baseline': {'staged': True, 'version': 'release-v1.2.3', 'sha': 'a'*40, 'assets': []}}
+        for index, arch in enumerate(artifacts.ARCHES, 1):
+            name = f'workbench-{arch}-v1.2.3.tar.gz'
+            path = self.root / 'assets' / name
+            path.write_bytes(('immutable image ' + arch).encode())
+            receipt = dict(arch=arch, archive=name, sha256=artifacts.digest(path), size=path.stat().st_size,
+                           image_id='sha256:' + str(index)*64, aggregate_version='release-v1.2.3', source_revision='a'*40)
+            (self.root / 'workbench' / f'workbench-{arch}.json').write_text(json.dumps(receipt))
+            self.plan['baseline']['assets'].append(dict(name=name, size=receipt['size'], digest='sha256:' + receipt['sha256']))
+
+    def test_stage_selection_reuses_original_native_archive(self):
+        images = execution_images.from_stage(self.plan, self.root)
+        for arch, image in images.items():
+            self.assertEqual(image['artifact'], f'workbench-image-{arch}-42')
+            with patch.object(execution_images.subprocess, 'run') as docker:
+                self.assertEqual(execution_images.load_staged(self.plan, arch, image, self.root / 'assets'), image['image_id'])
+                docker.assert_called_once_with(['docker', 'load', '-i', str(self.root / 'assets' / image['archive'])], check=True, timeout=900)
+
+    def test_altered_transport_is_rejected_before_docker(self):
+        image = execution_images.from_stage(self.plan, self.root)['x86_64']
+        (self.root / 'assets' / image['archive']).write_bytes(b'other image')
+        with patch.object(execution_images.subprocess, 'run') as docker, self.assertRaisesRegex(ValueError, 'transport bytes'):
+            execution_images.load_staged(self.plan, 'x86_64', image, self.root / 'assets')
+        docker.assert_not_called()
+
+    def test_changed_selection_identity_is_rejected_before_import(self):
+        image = execution_images.from_stage(self.plan, self.root)['x86_64']
+        for key, value in [('archive', '../other.tar.gz'), ('sha256', '0'*64), ('size', 1),
+                           ('aggregate_version', 'release-v2.0.0'), ('source_revision', 'b'*40),
+                           ('artifact', 'workbench-image-x86_64-43'), ('image_id', 'not-an-image')]:
+            broken = dict(image, **{key: value})
+            with self.subTest(key=key), patch.object(execution_images.subprocess, 'run') as docker, self.assertRaises(ValueError):
+                execution_images.load_staged(self.plan, 'x86_64', broken, self.root / 'assets')
+            docker.assert_not_called()
+
+    def test_source_plan_cannot_claim_a_staged_release_image(self):
+        self.plan['mode'] = 'source'
+        with self.assertRaisesRegex(ValueError, 'admitted aggregate'):
+            execution_images.from_stage(self.plan, self.root)
+
+    def test_current_x86_uses_workbench_and_historical_native_profiles_remain_readable(self):
+        config = routing.read_config()
+        self.assertEqual(config['profiles']['hosted-x86']['executor'], 'workbench-system')
+        config['profiles']['hosted-x86']['executor'] = 'native'
+        routing.validate_config(config)
+        config['profiles']['hosted-arm']['executor'] = 'workbench-system'
+        with self.assertRaisesRegex(ValueError, 'hosted execution'):
+            routing.validate_config(config)
 
 
 class Requirements(unittest.TestCase):
@@ -488,12 +554,15 @@ class RuntimeTransport(unittest.TestCase):
                     self.assertEqual(group['runtime'] == 'runtime-only',
                                      artifacts.requires_clean_runtime(arch, suite))
 
-    def test_system_execution_needs_no_runtime_archive_but_clean_execution_requires_it(self):
+    def test_historical_native_execution_needs_only_its_selected_runtime(self):
         spec = importlib.util.spec_from_file_location('runtime_selection', Path(__file__).with_name('run-capability-group.py'))
         driver = importlib.util.module_from_spec(spec); spec.loader.exec_module(driver)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             plan = fixture()
+            config = plan['runner_configuration']['value']
+            config['profiles']['hosted-x86']['executor'] = 'native'
+            plan['runner_configuration']['sha256'] = artifacts.identity(config)
             args = argparse.Namespace(plan=root / 'plan.json', workspace=root / 'prepared', arch='x86_64',
                 group='hosted-x86--basic', runtime=root / 'absent-runtime.tar.gz', result=root / 'result.json')
             args.plan.write_text(json.dumps(plan))
@@ -505,6 +574,7 @@ class RuntimeTransport(unittest.TestCase):
                  patch.object(driver.platform, 'machine', return_value='x86_64'), \
                  patch.object(driver.routing, 'runner_identity', return_value={}), \
                  patch.object(driver, 'run_module', return_value=execution), \
+                 patch.object(driver.routing, 'read_config', return_value=config), \
                  patch.object(driver.runtime_archive.subprocess, 'run') as docker:
                 driver.execute(args)
                 self.assertIsNone(execution.execute.call_args.args[5])

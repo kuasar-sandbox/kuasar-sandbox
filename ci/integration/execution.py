@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 
 import artifacts
+import execution_images
 
 
 @contextmanager
@@ -45,10 +46,14 @@ def privileged_command(command, prepared):
 
 
 def result_record(plan, arch, provenance, workspace):
-    return {"arch": arch, "plan_id": artifacts.identity(plan), "conclusion": "failure",
-            "test_revisions": plan["test_revisions"],
-            "provenance_sha256": artifacts.digest(workspace / "provenance.json"), "timings": [],
-            "preparation_environment": provenance.get("preparation_environment")}
+    result = {"arch": arch, "plan_id": artifacts.identity(plan), "conclusion": "failure",
+              "test_revisions": plan["test_revisions"],
+              "provenance_sha256": artifacts.digest(workspace / "provenance.json"), "timings": [],
+              "preparation_environment": provenance.get("preparation_environment")}
+    if arch == 'x86_64' and plan.get('execution_images', {}).get(arch, {}).get('kind') == execution_images.STAGED:
+        result['external_images'] = artifacts.external_image_identities(
+            plan['lanes'][arch]['selection']['cases'], arch, provenance.get('images'))
+    return result
 
 
 def runtime_preflight(root):

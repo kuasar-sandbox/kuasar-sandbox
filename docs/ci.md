@@ -367,26 +367,21 @@ Standalone `make test-release-tools` keeps its platform tooling scope and explic
 
 ### Source check groups
 
-`run-source-checks.py --group all` remains the default complete entry. Group `A`
-retains the platform checks selected above, privileged performance contracts, selected connector/sandboxer
-scripts, accelerator fixtures and the existing UFFD check. Group `B` contains
-the selected orchestrator script. Selection, command arguments, working
-directories and dependency closure are identical to `all`; B is not scheduled
-when orchestrator is unselected. Each scheduled group uses a separate hosted
-machine and fresh Workbench system instance with the original 2 CPU/8 GiB
-budget, private sources, Go workspace, temporary directories and build/module
-caches. No source cache is restored or shared between groups.
-
-The reusable workflow keeps `source_check_groups: false` as its compatibility
-default. The PR callers in `ci.yml` and `ci-entry.yml` enable separate
+Current PR callers schedule nonempty source tasks by repository responsibility:
 `owner-platform`, `owner-connector`, `owner-sandboxer`, `owner-accelerator`,
-`owner-guest-runtime` and `owner-orchestrator` groups, scheduling only nonempty
-groups. Each group keeps its original command order; platform documentation and
-UFFD checks remain in `owner-platform`. Complete `all` and A/B schedules remain
-compatible. The measurements below describe the earlier all versus A/B rollout,
-not measurements of owner groups. The aggregate caller retains its existing
-compatibility setting. Set either PR caller back to false to restore `all`;
-no target, resource budget or required check changes.
+`owner-guest-runtime` and `owner-orchestrator`. The selected Orchestrator v2
+contract further identifies normal tests, explicitly marked race cases, database
+contracts, service contracts, and vet/helper checks. Each task retains its
+original command order and the 2 CPU/8 GiB budget. Platform documentation and
+UFFD checks belong to `owner-platform`.
+
+`run-source-checks.py --group all` remains the complete compatibility entry.
+The reusable workflow keeps `source_check_groups: false` as its compatibility
+default; `ci.yml` and `ci-entry.yml` select the owner schedule. New schedules do
+not generate SOURCE A/B buckets. The old A/B reader remains for already recorded
+plans: A held multiple platform/component checks and B held Orchestrator. The
+following measurements document that historical rollout, not the current owner
+or explicit race-case policies and not a recommendation to restore letter buckets.
 
 Two paired real Actions measurements used identical selected component sources,
 case inventories, complete commands and immutable Workbench image within each
@@ -402,9 +397,8 @@ job minutes, not the historical command model or later fault/retry costs.
 
 The later cancellation of pair 2's grouped run is a separate negative test;
 its current run conclusion must not replace the successful first-attempt
-measurement. Revalidate current-source correctness and all six caller paths,
-including failure and partial reruns, before completing rollout. These SOURCE
-measurements do not establish aggregate or Workbench-group savings.
+measurement. These historical SOURCE measurements do not establish current owner, aggregate
+or Workbench delivery-contract savings.
 
 Every supported schedule binds results to the exact plan, complete original
 command coverage, Workbench image, successful cleanup, and current Actions
@@ -419,28 +413,42 @@ altering release selection and required-check rules.
 
 Actions may give a carried successful job a new ID in a partial rerun while retaining its original execution timestamps, runner and steps. The shared reader traces such a view back only to the matching latest preceding successful execution; a genuinely newer running, failed or cancelled producer still invalidates old evidence. The same rule covers source groups and Workbench runtime groups, ARM, staged inputs and the validation job.
 
-### Workbench runtime groups
+### Product E2E and Workbench delivery contracts
 
-The reusable workflow and aggregate dispatch expose `workbench_runtime_groups`,
-defaulting to false. The default retains the full x86 runtime job and Hosted ARM
-artifact-only qualification. Experimental x86 groups are A (`basic`, `image`,
-`orchestrator`, `sandbox`, `snapshot`) and B (`builder`, `network`, `storage`,
-`telemetry`). Membership derives from this plan's exact ordinary case inventory;
-unknown suites fail, coverage must be complete and disjoint, and the existing
-`storage.obs.sh` exclusion remains. Suite order and state stay within one group.
-Each independent hosted machine and private empty Workbench instance prepares
-**all** ordinary offline inputs, then runs its assigned cases with the unchanged
-2 CPU/8 GiB budget, preflight, egress, isolation, timing, disk and cleanup checks.
+Product E2E runs once per selected capability and suite. Hosted x86 and
+supplemental ARM use owned Workbench system instances; hosted ARM keeps its
+declared native capability subset. Source PRs reuse the selected published
+Workbench version. Aggregate groups load the original native Workbench archive
+from this stage and verify its byte digest, image ID, architecture and source
+revision before execution. They do not rebuild an execution image. Groups that
+require a source/compiler-free runtime still use the verified clean child image.
 
-Grouped results use explicit `workbench-groups-v1` / `native-grouped` evidence.
-They retain both executions, common exact source/assets/image identities,
-complete coverage and immutable run/attempt/group artifacts. Current successful
-producer jobs, ARM evidence, stage/plan inputs and the final validation job must
-agree. An unchanged earlier successful attempt may be reused; rerunning any
-bound producer invalidates the old validation. Missing, duplicate, failed,
-cancelled or shared-instance evidence cannot authorize publication.
+The separate `Workbench offline preparation and isolation (x86_64)` task tests
+the delivery environment: import identity, complete offline preparation from
+empty private Docker/Podman state, native preflight, owned networking, isolation,
+lifecycle and cleanup. It records planned cases without claiming to run product
+cases a second time. `Workbench archive and image identity (aarch64)` keeps the
+explicit hosted ARM artifact-only contract; native ARM product execution remains
+in the capability-routed E2E tasks.
 
-Compatible readers for the current stage must reach main before grouped production. Real Actions comparisons must cover failure/rerun, preparation, execution and total job time; local fixtures are not product acceptance. Group results remain temporary workflow state. Downloads, baseline resolution and Workbench selection do not read historical acceptance records.
+Publication joins these delivery records with the existing product E2E results.
+Every ordinary x86 case must occur exactly once in successful product evidence,
+in the same staged Workbench image, with the exact plan and product/test source
+identities. Product and offline preparation must also report the same content
+IDs for every selected external dependency image. A mutable tag resolving to
+different contents cannot qualify delivery, even when its reference is unchanged.
+Missing, failed, native-host or other-image evidence cannot satisfy the delivery
+runtime requirement. Offline preparation and isolation remain
+independent requirements. Editing only the delivery controller
+`workbench/test-release.py` or either Workbench usage guide does not select new
+native image builds; image inputs,
+the native qualification driver and unknown Workbench inputs retain their gate.
+
+New workflows do not expose or schedule Workbench A/B groups. Their mixed suite
+buckets duplicated complete offline preparation and had no separate validation
+topic. Historical `workbench-groups-v1` and older complete results retain their
+original readers and publication recovery checks. Recovery accepts one complete
+generation of producer names, never a mixture that could hide a failed task.
 
 For repeated same-source qualification, aggregate dispatch also accepts
 `validation_only=true` (default false). It still requires main, the exact current

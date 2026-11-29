@@ -258,9 +258,9 @@ CI 启动已选 prepared case 时直接提供 root 权限和可信工具路径�
 
 ### 源码检查分组
 
-`run-source-checks.py --group all` 仍是默认完整入口。A 组保留按上述规则选择的平台检查、特权性能工具契约、按原条件选择的 connector/sandboxer 脚本、accelerator fixture 和原有 UFFD 检查。B 组执行所选 orchestrator 脚本。选择条件、命令参数、工作目录与依赖闭包均与 `all` 相同；未选择 orchestrator 时不调度 B。每组使用独立 Hosted 机器和新的 Workbench system 实例，保持原 2 CPU/8 GiB 预算，独占源码、Go workspace、临时目录、构建和模块缓存。组间不恢复或共享源码缓存。
+当前 PR 入口按仓库职责调度非空源码任务：`owner-platform`、`owner-connector`、`owner-sandboxer`、`owner-accelerator`、`owner-guest-runtime` 和 `owner-orchestrator`。所选 Orchestrator v2 契约进一步明确普通测试、显式标记 race 用例、数据库契约、服务契约以及 vet/helper 检查。各任务保留原命令顺序和 2 CPU/8 GiB 预算，平台文档与 UFFD 检查归入 `owner-platform`。
 
-可复用工作流仍以 `source_check_groups: false` 作为兼容默认值。PR 调用入口 `ci.yml` 和 `ci-entry.yml` 启用独立的 `owner-platform`、`owner-connector`、`owner-sandboxer`、`owner-accelerator`、`owner-guest-runtime` 和 `owner-orchestrator` 组，仅调度非空组。每组保留原命令顺序；平台文档与 UFFD 检查仍归入 `owner-platform`。完整的 `all` 和 A/B 调度继续兼容。下方测量描述先前的 all 与 A/B rollout，不代表 owner 分组的实测结果。聚合调用方保留既有兼容设置。将任一 PR 入口恢复为 false 即可回退 `all`，不改变检查目标、资源预算或必需检查。
+`run-source-checks.py --group all` 保留为完整兼容入口。可复用工作流以 `source_check_groups: false` 为兼容默认值，`ci.yml` 和 `ci-entry.yml` 选择 owner 调度。新调度不生成 SOURCE A/B 字母桶。旧 A/B 读取器仅保留已有 plan 的语义：A 曾混合平台与多个组件检查，B 曾执行 Orchestrator。下方为历史 rollout 数据，不代表当前 owner 或显式 race 用例策略，也不是恢复字母分桶的建议。
 
 两轮真实 Actions 对照在每轮内使用相同的已选组件源码、用例清单、完整命令和不可变 Workbench 镜像，候选文件树仅调用入口的分组开关不同。两轮都是没有恢复可写源码缓存的全新冷构建，重复运行也不宣称暖缓存。这些首次执行轮次的观测记录最终工作流反馈和总任务分钟，不使用历史命令模型或后续故障/重跑成本。
 
@@ -269,21 +269,23 @@ CI 启动已选 prepared case 时直接提供 root 权限和可信工具路径�
 | [38543260895](https://github.com/kuasar-sandbox/kuasar-sandbox/actions/runs/38543260895/attempts/1) / [38543242866](https://github.com/kuasar-sandbox/kuasar-sandbox/actions/runs/38543242866/attempts/1) | 37:43 / 25:28 | 99.467 / 104.550 | -32.48% / +5.11% |
 | [38549209231](https://github.com/kuasar-sandbox/kuasar-sandbox/actions/runs/38549209231/attempts/1) / [38549216882](https://github.com/kuasar-sandbox/kuasar-sandbox/actions/runs/38549216882/attempts/1) | 44:09 / 27:06 | 108.983 / 110.450 | -38.62% / +1.35% |
 
-第二轮分组运行后来的取消属于单独的负向测试，不能用该 run 当前结论覆盖首次轮次的成功测量。完成 rollout 前须重新验证当前源码正确性和全部六仓入口，包括失败与局部重跑。这些 SOURCE 数据不证明聚合流程或 Workbench 分组收益。
+第二轮分组运行后来的取消属于单独的负向测试，不能用该 run 当前结论覆盖首次轮次的成功测量。这些历史 SOURCE 数据不证明当前 owner、聚合流程或 Workbench 交付契约的收益。
 
 所有支持的调度均将结果绑定精确 plan、完整原始命令覆盖、Workbench 镜像、成功清理，以及当前 Actions 生产任务和产物 ID。各组命令的并集必须恰好覆盖每条已选命令一次。产物名包含 run、attempt 和 group，不覆盖其他轮次。生产任务失败、取消、缺失或重复均阻止最终通过。较早轮次的成功结果仅在仍为该组最新生产任务且匹配当前 plan 时可复用；重跑生产任务后，其旧产物失效。已调度的各组不得共享实例或机器。回退选择 `all`，保留这些检查，不改变发布选择和必需检查规则。
 
 部分重跑时，Actions 可能为沿用的成功任务分配新 ID，但保留原执行时间、runner 和步骤。共享读取器仅在完整执行身份匹配时追溯到最近的前序成功生产者；真正较新的运行中、失败或取消任务仍使旧证据失效。此规则同时覆盖源码组、Workbench 运行组、ARM、暂存输入和验证任务。
 
-### Workbench 运行分组
+### 产品 E2E 与 Workbench 交付契约
 
-可复用工作流和聚合 dispatch 提供 `workbench_runtime_groups`，默认 false，保留 x86 完整运行任务及 Hosted ARM 产物级验收。实验性 x86 分组为 A（`basic`、`image`、`orchestrator`、`sandbox`、`snapshot`）和 B（`builder`、`network`、`storage`、`telemetry`）。成员由本轮 plan 的精确普通用例清单派生，未知套件失败，覆盖必须完整且不相交，`storage.obs.sh` 的既有排除不变。套件顺序与状态保留在同一组内。每个独立 Hosted 机器和空的私有 Workbench 实例均准备**全部**普通离线输入，再以原 2 CPU/8 GiB 预算执行分配用例，保留 preflight、外网、隔离、耗时、磁盘和清理检查。
+产品 E2E 按所选能力和测试主题执行一次。Hosted x86 与 ARM 补充主机使用本任务拥有的 Workbench system 实例；Hosted ARM 保持已声明的原生能力子集。源码 PR 复用所选已发布 Workbench 版本。聚合验收直接装载本轮 stage 的原始原生 Workbench 归档，在执行前绑定归档字节摘要、镜像 ID、架构与源码版本，不为执行器重建镜像。要求无源码、无编译器的用例仍在已校验的干净子环境中执行。
 
-分组证据显式声明 `workbench-groups-v1` / `native-grouped`，保留两次独立执行、共同的精确源码/资产/镜像身份、完整覆盖及不可覆盖的 run/attempt/group 产物。当前成功生产任务、ARM 证据、stage/plan 输入与最终验收任务必须一致。未变化的较早成功轮次可复用；任何已绑定生产任务重跑均使旧验收失效。缺失、重复、失败、取消或共享实例的证据不得授权发布。
+独立的 `Workbench offline preparation and isolation (x86_64)` 任务负责交付环境本身：导入身份、从空私有 Docker/Podman 状态完成全部离线准备、原生 preflight、本任务网络、隔离、生命周期和清理。结果明确记录计划用例，不再声称第二遍执行产品用例。`Workbench archive and image identity (aarch64)` 保持 Hosted ARM 的明确产物级契约；原生 ARM 产品运行继续由按能力路由的 E2E 负责。
 
-必须先合并兼容的当次 stage 读取器，再生产分组结果。启用前通过真实 Actions 对比失败重跑、准备、执行和总任务时间；本地 fixture 不算产品验收。分组结果仅用于当前流水线，正常下载与 CI 不读取旧验收记录。
+发布门禁联合核对这些交付记录与已有产品 E2E 结果：全部普通 x86 用例必须在同一个待发布 Workbench 镜像里恰好成功执行一次，绑定同一 plan、产品摘要和测试源码身份。产品准备与离线准备还必须记录每个所选外部依赖镜像的相同内容 ID；可变标签若解析成不同内容，即使引用名称相同也不能通过交付验收。缺失、失败、宿主原生执行或其他镜像的结果均不能替代交付运行证据。离线准备、隔离和清理仍独立必需。仅修改交付控制器 `workbench/test-release.py` 或 Workbench 双语使用说明不选择原生镜像重建；镜像输入、原生验收驱动和未知 Workbench 输入继续保留原门禁。
 
-需要在相同源码上重复验收时，聚合 dispatch 还接受 `validation_only=true`（默认 false）。它仍要求 main、精确当前选择及尚未发布的版本，并执行本次必要构建、包验收，以及 stage、正文上限和 registry 输入验证；仅在 registry/Release 写入前结束，并按原到期时间保留本轮产物供失败/重跑测试。它使用 `Validate aggregate <version> @<sha>` 标识和按 run 隔离的 `aggregate-validation` 并发键，使独立的 `all` 与分组验证可与普通发布并存。验证运行（包括旧的 `[validation only]` 后缀标题）不计入活动发布、发布重试、恢复候选或成功发布基线。普通发布与 delete-preview 继续共用 `aggregate-mutation` 锁。验证在归档、发布正文和 registry 输入消费者执行前后均检查版本尚未发布。第二次检查紧邻成功报告之前；如果此时 API 报告 Release 已发布，验证必须失败。这是最后一次 API 观察，并不原子排除该观察之后发生的发布。对照必须使用同一选择，且该选择仍为分支的精确当前 HEAD，发布前计时不能代替真实发布的端到端收益。最终通过正常发布模式完成所选版本；不得仅为取得基准数据而重跑已发布分组证据背后的生产任务。
+新工作流不再提供或生成 Workbench A/B 分组。此前混合多个主题的字母桶会重复完整离线准备，没有独立验收主题。历史 `workbench-groups-v1` 和旧完整结果保留原读取语义与发布恢复校验。恢复只接受一套完整代际的任务名称，拒绝用新旧名称混合掩盖失败任务。
+
+需要在相同源码上重复验收时，聚合 dispatch 还接受 `validation_only=true`（默认 false）。它仍要求 main、精确当前选择及尚未发布的版本，并执行本次必要构建、包验收，以及 stage、正文上限和 registry 输入验证；仅在 registry/Release 写入前结束，并按原到期时间保留本轮产物供失败/重跑测试。它使用 `Validate aggregate <version> @<sha>` 标识和按 run 隔离的 `aggregate-validation` 并发键，使独立的验证运行可与普通发布并存。验证运行（包括旧的 `[validation only]` 后缀标题）不计入活动发布、发布重试、恢复候选或成功发布基线。普通发布与 delete-preview 继续共用 `aggregate-mutation` 锁。验证在归档、发布正文和 registry 输入消费者执行前后均检查版本尚未发布。第二次检查紧邻成功报告之前；如果此时 API 报告 Release 已发布，验证必须失败。这是最后一次 API 观察，并不原子排除该观察之后发生的发布。对照必须使用同一选择，且该选择仍为分支的精确当前 HEAD，发布前计时不能代替真实发布的端到端收益。最终通过正常发布模式完成所选版本；不得仅为取得基准数据而重跑已发布分组证据背后的生产任务。
 
 ### node-infra 交付与验收
 

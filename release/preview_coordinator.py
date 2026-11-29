@@ -24,6 +24,10 @@ from urllib.parse import quote
 CONTROL_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLATFORM_ROOT = pathlib.Path(os.environ.get("PLATFORM_ROOT", CONTROL_ROOT)).resolve()
 PLATFORM_REPOSITORY = "kuasar-sandbox/kuasar-sandbox"
+WORKBENCH_DELIVERY_JOBS = (
+    'release-asset-validation / Workbench offline preparation and isolation (x86_64)',
+    'release-asset-validation / Workbench archive and image identity (aarch64)',
+)
 PLATFORM_REF = os.environ.get("PLATFORM_REF", "main")
 PLATFORM_SHA = os.environ.get("PLATFORM_SHA", "")
 TODAY = os.environ.get("PREVIEW_DATE", "")
@@ -1240,11 +1244,18 @@ def resume_publish(repository: str, unit: str, version: str, exact: list[dict[st
             import workbench_groups
             workbench_groups.recovery_order(attempts)
             grouped = any(re.search(r'workbench-release \(x86_64, [AB]\)$', name) for name in latest)
-            for arch in ('x86_64', 'aarch64'):
-                groups = ('A', 'B') if grouped and arch == 'x86_64' else ('all',)
-                for group in groups:
-                    name = f'release-asset-validation / workbench-release ({arch}, {group})'
-                    required.append(name)
+            current_delivery = any(name in latest for name in WORKBENCH_DELIVERY_JOBS)
+            old_delivery = any(re.search(r'workbench-release \(.*\)$', name) for name in latest)
+            if current_delivery and old_delivery:
+                raise Deferred('mixed Workbench delivery task generations; retain the original stage')
+            if current_delivery:
+                required.extend(WORKBENCH_DELIVERY_JOBS)
+            else:
+                # Historical accepted stages retain their original producer names.
+                for arch in ('x86_64', 'aarch64'):
+                    groups = ('A', 'B') if grouped and arch == 'x86_64' else ('all',)
+                    for group in groups:
+                        required.append(f'release-asset-validation / workbench-release ({arch}, {group})')
             expected = [f'aggregate-stage-{version}-{state["id"]}',
                         f'integration-validation-{state["id"]}']
             # Grouped results are collected inside integration-validation. The

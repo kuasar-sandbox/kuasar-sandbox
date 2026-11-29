@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 
 import artifacts
+import execution_images
 
 CONFIG = Path(__file__).with_name('runner-capabilities.json')
 STATES = {'supported', 'unsupported', 'unknown'}
@@ -104,7 +105,8 @@ def validate_config(config):
                     for label in labels), 'invalid runner labels')
         if profile['public']:
             require(labels == [{'x86_64': 'ubuntu-24.04', 'aarch64': 'ubuntu-24.04-arm'}[profile['arch']]]
-                    and profile['executor'] == 'native', 'public E2E profile differs from hosted execution')
+                    and profile['executor'] in ({'native', 'workbench-system'} if profile['arch'] == 'x86_64' else {'native'}),
+                    'public E2E profile differs from hosted execution')
         else:
             require(profile['executor'] == 'workbench-system' and 'self-hosted' in labels and
                     {'Linux', {'x86_64': 'X64', 'aarch64': 'ARM64'}[profile['arch']]} <= set(labels),
@@ -225,17 +227,16 @@ def check_execution_inputs(plan):
                       'missing workflow run/attempt identity')
     images = plan.get('execution_images', {})
     artifacts.require(set(images) == set(artifacts.ARCHES), 'missing executor version selection')
-    for image in images.values():
-        artifacts.require(set(image) == {'reference'} and
-                          re.fullmatch(r'ghcr.io/kuasar-sandbox/workbench:v[0-9]+\.[0-9]+\.[0-9]+(?:-preview\.[0-9]{8}(?:\.[1-9][0-9]*)?)?', image['reference']),
-                          'invalid executor version tag')
+    for arch, image in images.items():
+        execution_images.validate(plan, arch, image)
 
 
-def bind_execution(plan, selection, run):
+def bind_execution(plan, selection, run, stage=None):
     if plan['schema'] >= 4:
         artifacts.require(selection['framework_sha'] == plan['framework_sha'], 'executor image framework mismatch')
-        plan['execution_images'] = {arch: {'reference': selection['reference']} for arch in artifacts.ARCHES}
         plan['execution_run'] = run
+        plan['execution_images'] = (execution_images.from_stage(plan, stage) if stage is not None else
+                                    {arch: {'reference': selection['reference']} for arch in artifacts.ARCHES})
         check_execution_inputs(plan)
         artifacts.check_plan(plan)
     return plan
@@ -288,6 +289,15 @@ def check_result(plan, arch, name, result):
         artifacts.require(re.fullmatch(r'sha256:[0-9a-f]{64}', receipt.get('image_id', '')) and
                           receipt.get('reference') == plan['execution_images'][arch]['reference'],
                           'Workbench executor is missing its local image ID or selected version')
+        selected = plan['execution_images'][arch]
+        if selected.get('kind') == execution_images.STAGED:
+            artifacts.require(receipt['image_id'] == selected['image_id'],
+                              'product execution used another staged Workbench image')
+            if arch == 'x86_64':
+                images = result.get('external_images')
+                artifacts.require(images == artifacts.external_image_identities(
+                    plan['lanes'][arch]['selection']['cases'], arch, images),
+                    'product execution has unexpected external image identities')
     else:
         artifacts.require('image_id' not in receipt, 'native execution cannot claim a Workbench image')
     if group['runtime'] == 'runtime-only':
@@ -301,9 +311,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--plan', required=True, type=Path)
     parser.add_argument('--selection', required=True, type=Path)
+    parser.add_argument('--stage', type=Path)
     args = parser.parse_args()
     plan = json.loads(args.plan.read_text())
     bind_execution(plan, json.loads(args.selection.read_text()),
                    {key: os.environ.get(variable, '') for key, variable in (
-                       ('repository', 'GITHUB_REPOSITORY'), ('run_id', 'GITHUB_RUN_ID'), ('run_attempt', 'GITHUB_RUN_ATTEMPT'))})
+                       ('repository', 'GITHUB_REPOSITORY'), ('run_id', 'GITHUB_RUN_ID'), ('run_attempt', 'GITHUB_RUN_ATTEMPT'))}, args.stage)
     args.plan.write_bytes(artifacts.canonical(plan) + b'\n')

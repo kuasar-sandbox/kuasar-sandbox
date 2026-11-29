@@ -11,10 +11,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ci/integration'))
 import artifacts
+import capability_routing
+import execution
 from test_fixtures import WORKBENCH_CASES, architecture_result, workbench_results, registry_binding, tag_source_plan
 spec = importlib.util.spec_from_file_location('workbench_bind_validation', ROOT / 'release/bind-validation.py')
 binder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(binder)
+capability_spec = importlib.util.spec_from_file_location('binding_capability_fixtures', ROOT / 'ci/integration/test-capability-routing.py')
+capability_fixtures = importlib.util.module_from_spec(capability_spec)
+capability_spec.loader.exec_module(capability_fixtures)
 
 
 class BindingTests(unittest.TestCase):
@@ -53,6 +58,154 @@ class BindingTests(unittest.TestCase):
         (self.root / 'release-notes.md').write_text('Original notes\n')
         self.results = workbench_results(self.plan, self.receipts)
         self.validation = artifacts.collect_results(self.plan, {arch: architecture_result(self.plan, arch) for arch in artifacts.ARCHES})
+
+    def delivery_contract(self):
+        requirements = {'schema': 1, 'cases': {case: {'sha256': 'a'*64, 'requires': []}
+                        for cases in self.plan['case_files'].values() for case in cases}}
+        capability_routing.apply(self.plan, requirements)
+        capability_routing.bind_execution(self.plan,
+            {'framework_sha': self.plan['framework_sha'], 'reference': 'ghcr.io/kuasar-sandbox/workbench:v1.1.9'},
+            {'repository': 'kuasar-sandbox/kuasar-sandbox', 'run_id': '42', 'run_attempt': '1'}, self.root)
+        self.results = workbench_results(self.plan, self.receipts)
+        self.results = self.artifact_only()
+        record = self.results['x86_64']
+        record.update(qualification_scope='delivery-contract', cases=[],
+                      planned_cases=artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True))
+        record.pop('timings')
+        record['external_images'] = {name: dict(request, image_id='sha256:' + '6'*64)
+            for name, request in artifacts.external_image_requests(record['planned_cases'], 'x86_64').items()}
+        architectures = {}
+        for arch in artifacts.ARCHES:
+            rows = capability_fixtures.result_set(self.plan, arch)
+            for row in rows.values():
+                if row['execution']['executor'] == 'workbench-system':
+                    row['execution']['image_id'] = self.receipts[arch]['image_id']
+                    if row['environment']['kind'] == 'workbench-system':
+                        row['environment']['image_id'] = self.receipts[arch]['image_id']
+            architectures[arch] = artifacts.collect_shard_results(self.plan, arch, rows)
+        self.validation = artifacts.collect_results(self.plan, architectures)
+
+    def test_delivery_producer_prepares_and_checks_isolation_without_repeating_product_cases(self):
+        spec = importlib.util.spec_from_file_location('delivery_producer', ROOT / 'workbench/test-release.py')
+        producer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(producer)
+        task = self.root / 'delivery-task'
+        state = task / 'instances/offline'
+        receipt = dict(self.receipts['x86_64'], compression_seconds=.1)
+        commands, routes = [], []
+        def invoke(command, **options):
+            commands.append(list(map(str, command)))
+            if 'run' in command:
+                raise AssertionError('delivery controller must not repeat product E2E')
+            if 'start' in command:
+                (state / 'output').mkdir(parents=True)
+                (state / 'instance.json').write_text(json.dumps(dict(
+                    id='owned-instance', network_id='owned-network', container_id='owned-container', preflight={})))
+            return None
+        def output(command, **options):
+            if command[0] == 'git': return self.plan['framework_sha']
+            if 'head' in command:
+                cases = artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True)
+                return json.dumps({'images': {name: dict(request, image_id='sha256:' + '6'*64)
+                    for name, request in artifacts.external_image_requests(cases, 'x86_64').items()}}) + '\n'
+            if 'ip' in command:
+                routes.append(True)
+                return '' if len(routes) == 1 else 'default via owned bridge\n'
+            return ''
+        def inspect(kind, name):
+            if kind == 'image': return {'Id': receipt['image_id']}
+            return {'Id': 'owned-network', 'Labels': {producer.launcher.LABEL: 'owned-instance'}}
+        with patch.object(producer.platform, 'machine', return_value='x86_64'), \
+             patch.object(producer.workbench_assets, 'validate', return_value=receipt), \
+             patch.object(producer.artifacts, 'unpack'), \
+             patch.object(producer.subprocess, 'run', side_effect=invoke), \
+             patch.object(producer.subprocess, 'check_output', side_effect=output), \
+             patch.object(producer.launcher, 'docker'), \
+             patch.object(producer.launcher, 'inspect', side_effect=inspect), \
+             patch.object(producer.launcher, 'diagnostics'), \
+             patch.object(producer, 'host_output', return_value='0'), \
+             patch.object(producer.lifecycle, 'exercise', return_value={'complete': True, 'image': receipt['image_id']}) as isolation:
+            result = producer.qualify(self.plan, self.root, task, 2, 8)
+        self.assertEqual(result['qualification_scope'], 'delivery-contract')
+        self.assertEqual(result['cases'], [])
+        self.assertNotIn('timings', result)
+        self.assertEqual(sum('prepare' in command for command in commands), 1)
+        self.assertEqual(sum('cleanup' in command for command in commands), 1)
+        self.assertEqual(result['planned_cases'], artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True))
+        self.assertTrue(result['offline'])
+        isolation.assert_called_once()
+
+    def test_external_image_contents_are_bound_even_when_mutable_tags_match(self):
+        self.delivery_contract()
+        expected = self.results['x86_64']['external_images']
+        self.assertIn('python', expected)
+        self.assertEqual(expected['python']['reference'], 'python:3.12-slim')
+        for mutation in ('different-content', 'missing', 'extra'):
+            validation = copy.deepcopy(self.validation)
+            for row in validation['architectures']['x86_64']['shards'].values():
+                if mutation == 'different-content': row['external_images']['python']['image_id'] = 'sha256:' + '9'*64
+                elif mutation == 'missing': row.pop('external_images')
+                else: row['external_images']['unselected'] = dict(expected['python'])
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                binder.verify_stage(self.root, self.plan, validation, self.results)
+        del self.results['x86_64']['external_images']
+        with self.assertRaises(ValueError):
+            binder.verify_stage(self.root, self.plan, self.validation, self.results)
+
+    def test_product_result_records_verified_image_contents_not_save_archive_encoding(self):
+        self.delivery_contract()
+        expected = self.results['x86_64']['external_images']
+        images = {name: dict(row, archive=name+'.tar', sha256='7'*64, owner='platform') for name, row in expected.items()}
+        provenance = {'images': images}
+        (self.root / 'provenance.json').write_text(json.dumps(provenance))
+        result = execution.result_record(self.plan, 'x86_64', provenance, self.root)
+        self.assertEqual(result['external_images'], expected)
+        images['python']['sha256'] = '8'*64
+        self.assertEqual(execution.result_record(self.plan, 'x86_64', provenance, self.root)['external_images'], expected)
+        images['python']['image_id'] = 'sha256:' + '9'*64
+        self.assertNotEqual(execution.result_record(self.plan, 'x86_64', provenance, self.root)['external_images'], expected)
+        images['python']['platform'] = 'linux/arm64'
+        with self.assertRaisesRegex(ValueError, 'reference/platform'):
+            execution.result_record(self.plan, 'x86_64', provenance, self.root)
+
+    def test_product_execution_qualifies_the_same_delivery_image_without_a_second_run(self):
+        self.delivery_contract()
+        self.assertEqual(binder.verify_stage(self.root, self.plan, self.validation, self.results), self.results)
+        self.assertEqual(self.results['x86_64']['cases'], [])
+        self.assertNotIn('timings', self.results['x86_64'])
+        self.assertEqual(self.results['x86_64']['planned_cases'], self.validation['architectures']['x86_64']['selection']['cases'])
+
+    def test_delivery_contract_alone_cannot_authorize_product_acceptance(self):
+        self.delivery_contract()
+        with self.assertRaisesRegex(ValueError, 'requires exact product execution'):
+            artifacts.check_workbench_results(self.version, self.sha, self.results,
+                expected_assets=self.results['x86_64']['input_assets'], case_files=self.plan['case_files'])
+
+    def test_delivery_contract_rejects_missing_failed_native_or_other_image_product_execution(self):
+        self.delivery_contract()
+        for mutation in ('missing', 'failure', 'native', 'image', 'reference', 'source', 'environment'):
+            validation = copy.deepcopy(self.validation)
+            arch = validation['architectures']['x86_64']
+            name = next(name for name, row in arch['shards'].items() if row['environment']['kind'] == 'workbench-system')
+            row = arch['shards'][name]
+            if mutation == 'missing': arch['shards'].pop(name)
+            elif mutation == 'failure': row['timings'][0]['exit_code'] = 97
+            elif mutation == 'native': row['execution']['executor'] = 'native'
+            elif mutation == 'image': row['execution']['image_id'] = 'sha256:' + '9'*64
+            elif mutation == 'reference': row['execution']['reference'] = 'ghcr.io/kuasar-sandbox/workbench:v1.1.9'
+            elif mutation == 'source': arch['test_revisions']['platform']['sha'] = '9'*40
+            else: row['environment'] = {'kind': 'native-host'}
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                binder.verify_stage(self.root, self.plan, validation, self.results)
+
+    def test_joint_acceptance_keeps_offline_preparation_isolation_and_no_false_runtime_claims(self):
+        self.delivery_contract()
+        for key, value in [('offline', False), ('planned_cases', []), ('cases', ['basic.demo.sh']),
+                           ('timings', []), ('isolation', {'complete': False}), ('provenance_sha256', '')]:
+            results = copy.deepcopy(self.results)
+            results['x86_64'][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                binder.verify_stage(self.root, self.plan, self.validation, results)
 
     def test_byte_bound_joint_results_preserve_assets_and_notes(self):
         before = artifacts.tree_files(self.root / 'assets')
