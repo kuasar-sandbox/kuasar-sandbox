@@ -590,9 +590,19 @@ relative paths and heading fragments. Translation completeness is a separate
 semantic review; a passing package check is not evidence that pending documents
 have been translated.
 
-Within one publication run, grouped Workbench results retain both independent x86 executions and the required ARM result. The current stage verifier checks the selected bytes, job/attempt and input producers; a newer failed or rerun producer invalidates the earlier result. These are temporary run records, never Release-body data or a qualification protocol for consumers of published packages.
+Within one publication run, Workbench delivery checks and product E2E share
+one exact staged image and product/test input identity. The delivery task checks
+offline preparation, private daemons, isolation, lifecycle and cleanup; successful
+product results supply runtime coverage without a second product run. Hosted ARM
+keeps its explicit artifact-only delivery contract.
 
-Compatible stage readers must reach main before grouped production is enabled. Default scheduling remains full until real end-to-end measurements and failure/retry acceptance justify grouping; see [CI](ci.md#workbench-runtime-groups). Release notes have no registry reservation, and normal package consumption is independent of historical grouping.
+New workflows do not schedule Workbench A/B groups. Historical grouped results
+retain their original stage, job/attempt and producer checks; a newer failed or
+rerun producer invalidates older evidence. These are temporary run records,
+never Release-body data or a qualification protocol for published-package
+consumers. See the [CI contract](ci.md#product-e2e-and-workbench-delivery-contracts).
+Release notes have no registry reservation, and normal package consumption is
+independent of historical execution records.
 
 ## 9. Preview GC
 

@@ -40,7 +40,7 @@ systemd 与私有 daemon 就绪，并报告实际能力。所选产品测试仍�
 归档和一个部署包。匹配的 platform-release 包含 `basic.node-infra-*` 用例；部署及
 测试输入见 [node-infra 指南](../docs/node-infra_zh.md)。
 
-CI 可在测量验收后将原生 x86 发布运行验收分成两个独立组。每个实例仍准备完整普通离线清单，保留原预算和全部 preflight、隔离、清理检查；仅执行选择不同。[CI 契约](../docs/ci_zh.md#workbench-运行分组)规定精确分组与当前轮次证据。`test-release.py --group all` 保持默认；`--group A` 和 `--group B` 要求原生 x86 及 2 CPU/8 GiB。Hosted ARM 仍为产物级验收。当次流水线的 `native-grouped` 结果代表独立验收组的完整并集，不代表单个部分执行。
+CI 在所选 Workbench 环境中执行一次产品 E2E：源码 PR 复用已发布镜像，聚合验收使用本轮待交付镜像。独立交付任务检查完整离线准备、镜像与输入身份、私有服务、隔离、生命周期和清理；发布时将这些检查与同一个待发布镜像中的成功产品运行证据联合校验，不再重复产品用例。Hosted ARM 保留产物级交付检查及其原生产品能力子集。[CI 契约](../docs/ci_zh.md#产品-e2e-与-workbench-交付契约)定义所需证据。新工作流不再生成 Workbench A/B 分组，历史分组结果保留原读取语义。
 
 镜像内的离线清单只保留加载和运行所需的引用、平台、归档名称/哈希及本地镜像 ID。
 旧清单仅提取这些字段，不要求历史 registry 记录；归档内标准 OCI manifest、config、layer

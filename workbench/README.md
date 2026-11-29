@@ -257,15 +257,16 @@ replacing the subset with `--all` does not give a running none-network instance
 egress. Budget CPU/memory/disk for the selected workload; changed budgets or mounts
 need a new instance. Two terminals must use the same `--root`/`--name` for `exec`.
 
-CI may partition native x86 release qualification into two independent runtime
-groups after measured rollout acceptance. Each instance still prepares the
-complete ordinary offline inventory and retains the original budgets and all
-preflight/isolation/cleanup checks; only execution selection differs. The
-[CI contract](../docs/ci.md#workbench-runtime-groups) owns the exact grouping and
-current-attempt evidence. `test-release.py --group all` remains the default;
-`--group A` and `--group B` require native x86 and 2 CPU/8 GiB. Hosted ARM remains
-artifact-only. Published `native-grouped` evidence represents the complete union
-of independently validated groups, not an individual partial execution.
+CI runs product E2E once in the selected Workbench environment. Source PRs
+reuse a published image; aggregate qualification uses the staged image that
+will be delivered. The separate delivery task checks complete offline
+preparation, image/input identity, private daemons, isolation, lifecycle and
+cleanup. Publication combines those checks with successful product execution
+in the same staged image; it does not repeat the product cases. Hosted ARM
+retains artifact-only delivery checks and its native product capability subset.
+The [CI contract](../docs/ci.md#product-e2e-and-workbench-delivery-contracts)
+defines the evidence requirements. New workflows no longer schedule Workbench
+A/B groups; historical grouped results keep their original readers.
 
 ## Lifecycle and isolation
 
