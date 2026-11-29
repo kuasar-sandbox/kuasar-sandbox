@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ci/integration'))
 import artifacts
 import capability_routing
+import execution
 from test_fixtures import WORKBENCH_CASES, architecture_result, workbench_results, registry_binding, tag_source_plan
 spec = importlib.util.spec_from_file_location('workbench_bind_validation', ROOT / 'release/bind-validation.py')
 binder = importlib.util.module_from_spec(spec)
@@ -71,6 +72,8 @@ class BindingTests(unittest.TestCase):
         record.update(qualification_scope='delivery-contract', cases=[],
                       planned_cases=artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True))
         record.pop('timings')
+        record['external_images'] = {name: dict(request, image_id='sha256:' + '6'*64)
+            for name, request in artifacts.external_image_requests(record['planned_cases'], 'x86_64').items()}
         architectures = {}
         for arch in artifacts.ARCHES:
             rows = capability_fixtures.result_set(self.plan, arch)
@@ -101,7 +104,10 @@ class BindingTests(unittest.TestCase):
             return None
         def output(command, **options):
             if command[0] == 'git': return self.plan['framework_sha']
-            if 'sha256sum' in command: return 'f'*64 + '  provenance.json\n'
+            if 'head' in command:
+                cases = artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True)
+                return json.dumps({'images': {name: dict(request, image_id='sha256:' + '6'*64)
+                    for name, request in artifacts.external_image_requests(cases, 'x86_64').items()}}) + '\n'
             if 'ip' in command:
                 routes.append(True)
                 return '' if len(routes) == 1 else 'default via owned bridge\n'
@@ -128,6 +134,39 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(result['planned_cases'], artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True))
         self.assertTrue(result['offline'])
         isolation.assert_called_once()
+
+    def test_external_image_contents_are_bound_even_when_mutable_tags_match(self):
+        self.delivery_contract()
+        expected = self.results['x86_64']['external_images']
+        self.assertIn('python', expected)
+        self.assertEqual(expected['python']['reference'], 'python:3.12-slim')
+        for mutation in ('different-content', 'missing', 'extra'):
+            validation = copy.deepcopy(self.validation)
+            for row in validation['architectures']['x86_64']['shards'].values():
+                if mutation == 'different-content': row['external_images']['python']['image_id'] = 'sha256:' + '9'*64
+                elif mutation == 'missing': row.pop('external_images')
+                else: row['external_images']['unselected'] = dict(expected['python'])
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                binder.verify_stage(self.root, self.plan, validation, self.results)
+        del self.results['x86_64']['external_images']
+        with self.assertRaises(ValueError):
+            binder.verify_stage(self.root, self.plan, self.validation, self.results)
+
+    def test_product_result_records_verified_image_contents_not_save_archive_encoding(self):
+        self.delivery_contract()
+        expected = self.results['x86_64']['external_images']
+        images = {name: dict(row, archive=name+'.tar', sha256='7'*64, owner='platform') for name, row in expected.items()}
+        provenance = {'images': images}
+        (self.root / 'provenance.json').write_text(json.dumps(provenance))
+        result = execution.result_record(self.plan, 'x86_64', provenance, self.root)
+        self.assertEqual(result['external_images'], expected)
+        images['python']['sha256'] = '8'*64
+        self.assertEqual(execution.result_record(self.plan, 'x86_64', provenance, self.root)['external_images'], expected)
+        images['python']['image_id'] = 'sha256:' + '9'*64
+        self.assertNotEqual(execution.result_record(self.plan, 'x86_64', provenance, self.root)['external_images'], expected)
+        images['python']['platform'] = 'linux/arm64'
+        with self.assertRaisesRegex(ValueError, 'reference/platform'):
+            execution.result_record(self.plan, 'x86_64', provenance, self.root)
 
     def test_product_execution_qualifies_the_same_delivery_image_without_a_second_run(self):
         self.delivery_contract()

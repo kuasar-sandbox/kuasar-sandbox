@@ -927,6 +927,27 @@ def workbench_cases(case_files, arch, *, native_full=False):
     return sorted(cases)
 
 
+def external_image_requests(cases, arch):
+    """Use the same input selector as the shipped public preparation entry."""
+    spec = importlib.util.spec_from_file_location('qualified_public_workspace', ROOT / 'test/e2e/lib/workspace.py')
+    workspace = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(workspace)
+    return workspace.external_image_requests(cases, arch)
+
+
+def external_image_identities(cases, arch, images):
+    """Bind image contents, independently of Docker-save tar representation."""
+    require(isinstance(images, dict), 'missing prepared external image identities')
+    selected = {}
+    for label, request in external_image_requests(cases, arch).items():
+        record = images.get(label, {})
+        require(isinstance(record, dict) and all(record.get(key) == value for key, value in request.items())
+                and re.fullmatch(r'sha256:[0-9a-f]{64}', record.get('image_id', '')),
+                'prepared external image differs from its selected reference/platform')
+        selected[label] = dict(request, image_id=record['image_id'])
+    return selected
+
+
 def check_workbench_results(version, source_sha, results, *, expected_assets, case_files, plan=None, validation=None):
     """Bind system/offline evidence to each tested image and outer archive."""
     require(isinstance(results, dict) and set(results) == set(ARCHES), 'both workbench architecture results are required')
@@ -962,11 +983,16 @@ def check_workbench_product_execution(plan, validation, record, arch):
             record['test_revisions'] == plan['test_revisions'] and
             selected['image_id'] == record['image_id'] and selected['sha256'] == record['sha256'],
             'delivery contract and product execution have different image/source identities')
+    offline_images = record.get('external_images')
+    require(offline_images == external_image_identities(record['planned_cases'], arch, offline_images),
+            'delivery preparation has unexpected external image identities')
     rows = expand_shards(plan, arch, validation['architectures'][arch])
     cases = sorted(case for row in rows.values() for case in row['cases'])
     require(cases == workbench_cases(plan['case_files'], arch, native_full=True),
             'product execution must cover the complete Workbench case inventory exactly once')
     for name, row in rows.items():
+        require(row.get('external_images') == offline_images,
+                'product execution and offline delivery preparation used different external images')
         execution = row.get('execution', {})
         if plan['lanes'][arch]['groups'][name]['runtime'] == 'system':
             require(row.get('environment') == {'kind': 'workbench-system', 'image_id': record['image_id']},

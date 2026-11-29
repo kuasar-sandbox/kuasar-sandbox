@@ -491,7 +491,8 @@ class EvidenceAndScopeTests(unittest.TestCase):
         resolver = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(resolver)
         plan = {'mode': 'source', 'candidate_records': [{'repository': resolver.PLATFORM}],
-                'admission_changes': {'platform': ['workbench/test-release.py', 'ci/integration/artifacts.py']}}
+                'admission_changes': {'platform': ['workbench/test-release.py', 'workbench/README.md',
+                                                     'workbench/README_zh.md', 'ci/integration/artifacts.py']}}
         self.assertFalse(resolver.workbench_requested(plan))
         for path in ('workbench/Dockerfile', 'workbench/system-entrypoint.sh', 'workbench/storage.conf',
                      'workbench/test-native.py', 'workbench/unknown-input'):

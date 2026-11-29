@@ -293,6 +293,11 @@ def check_result(plan, arch, name, result):
         if selected.get('kind') == execution_images.STAGED:
             artifacts.require(receipt['image_id'] == selected['image_id'],
                               'product execution used another staged Workbench image')
+            if arch == 'x86_64':
+                images = result.get('external_images')
+                artifacts.require(images == artifacts.external_image_identities(
+                    plan['lanes'][arch]['selection']['cases'], arch, images),
+                    'product execution has unexpected external image identities')
     else:
         artifacts.require('image_id' not in receipt, 'native execution cannot claim a Workbench image')
     if group['runtime'] == 'runtime-only':

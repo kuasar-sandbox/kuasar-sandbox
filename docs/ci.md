@@ -434,10 +434,14 @@ in the capability-routed E2E tasks.
 Publication joins these delivery records with the existing product E2E results.
 Every ordinary x86 case must occur exactly once in successful product evidence,
 in the same staged Workbench image, with the exact plan and product/test source
-identities. Missing, failed, native-host or other-image evidence cannot satisfy
-the delivery runtime requirement. Offline preparation and isolation remain
+identities. Product and offline preparation must also report the same content
+IDs for every selected external dependency image. A mutable tag resolving to
+different contents cannot qualify delivery, even when its reference is unchanged.
+Missing, failed, native-host or other-image evidence cannot satisfy the delivery
+runtime requirement. Offline preparation and isolation remain
 independent requirements. Editing only the delivery controller
-`workbench/test-release.py` does not select new native image builds; image inputs,
+`workbench/test-release.py` or either Workbench usage guide does not select new
+native image builds; image inputs,
 the native qualification driver and unknown Workbench inputs retain their gate.
 
 New workflows do not expose or schedule Workbench A/B groups. Their mixed suite

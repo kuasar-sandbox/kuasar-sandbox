@@ -2,13 +2,13 @@
 """Qualify staged image preparation and isolation; product E2E supplies runtime evidence."""
 import argparse
 import datetime
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import threading
 import subprocess
@@ -159,9 +159,10 @@ def qualify(plan, stage, root, cpus, memory_gib, artifact_only=False):
         launcher.docker('network', 'connect', network['Id'], instance['container_id'])
         artifacts.require(execute('ip', '-4', 'route', 'show', 'default').strip(), 'execution bridge has no default route')
         result['execution_network'] = 'owned-bridge'
-        result['provenance_sha256'] = execute('sha256sum', '/work/prepared/provenance.json').split()[0]
-        artifacts.require(re.fullmatch('[0-9a-f]{64}', result['provenance_sha256']),
-                          'offline preparation did not produce a provenance digest')
+        prepared = execute('head', '-c', str(2 * 1024**2 + 1), '/work/prepared/provenance.json')
+        artifacts.require(len(prepared.encode()) <= 2 * 1024**2, 'excessive offline preparation evidence')
+        result['provenance_sha256'] = hashlib.sha256(prepared.encode()).hexdigest()
+        result['external_images'] = artifacts.external_image_identities(cases, arch, json.loads(prepared).get('images'))
         subprocess.run([*command, 'stop'], check=True)
         result['isolation'] = lifecycle.exercise(argparse.Namespace(image=image, root=root / 'isolation', protect_container=[]))
         result['conclusion'] = 'success'

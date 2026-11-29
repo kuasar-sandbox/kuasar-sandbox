@@ -67,6 +67,11 @@ def result_set(plan, arch):
                          'preparation_environment': clean, 'test_revisions': plan['test_revisions'],
                          'provenance_sha256': 'd' * 64,
                          'timings': [{'case': case, 'exit_code': 0, 'wall_seconds': 1} for case in group['cases']]}
+    if arch == 'x86_64' and plan['execution_images'][arch].get('kind') == execution_images.STAGED:
+        images = {name: dict(request, image_id='sha256:' + '6'*64)
+                  for name, request in artifacts.external_image_requests(plan['lanes'][arch]['selection']['cases'], arch).items()}
+        for row in results.values():
+            row['external_images'] = copy.deepcopy(images)
     return results
 
 
