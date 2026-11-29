@@ -807,10 +807,10 @@ class DownloadTests(unittest.TestCase):
             name: [step for step in body.split('\n      - ') if local_action in step]
             for name, body in zip(jobs[1::2], jobs[2::2])
         }
-        # The original fourteen calls remain; only build adds four bound parts.
+        # Existing downloads remain; aggregate E2E also imports its staged Workbench.
         self.assertEqual({name: len(steps) for name, steps in downloads.items()},
-                         {'build': 6, 'prepare': 3, 'e2e': 4, 'performance': 3, 'result': 2})
-        self.assertEqual(workflow.count(local_action), 18)
+                         {'build': 6, 'prepare': 3, 'e2e': 5, 'performance': 3, 'result': 2})
+        self.assertEqual(workflow.count(local_action), 19)
         for name, steps in downloads.items():
             for step in steps:
                 with self.subTest(job=name, step=step.splitlines()[0]):
