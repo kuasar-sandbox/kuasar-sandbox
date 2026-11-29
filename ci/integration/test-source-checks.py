@@ -152,7 +152,7 @@ class SourceChecksTests(unittest.TestCase):
     def test_source_scope_uses_pr_owners_without_release_delta_expansion(self):
         self.source_scope({'platform': ['ci/integration/test-new.py']})
         selected, records = SUBJECT.source_records(self.plan)
-        self.assertEqual(selected, {'platform'})
+        self.assertEqual(selected, set())
         self.assertEqual(records, self.plan['test_revisions'])
         with patch.object(SUBJECT.source_inputs, 'copy_run_inputs', side_effect=restore_using(self.checkout)), \
              patch.object(SUBJECT.subprocess, 'run') as run:
@@ -304,6 +304,33 @@ class SourceChecksTests(unittest.TestCase):
                      'kuasar-sandbox/' + owner, 'scripts/test-release.sh'], self.sources / owner)])
                 groups = source_results.groups_for(self.plan, True)
                 self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
+
+    def test_platform_test_scripts_keep_fixtures_without_selecting_native_recipes(self):
+        for path in ('ci/integration/test-download-artifact.py',
+                     'ci/integration/test-artifact-cache.py',
+                     'test/release/test-download-asset.py'):
+            with self.subTest(path=path):
+                self.source_scope({'platform': [path]})
+                artifacts.check_plan(self.plan)
+                self.assertEqual(SUBJECT.source_records(self.plan)[0], set())
+                checks = SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')
+                self.assertEqual([row[0] for row in checks],
+                                 ['platform-contracts', 'platform-test-script:' + path])
+                self.assertEqual(checks[0][1], ['make', 'test-ci-tools', 'test-release-tools'])
+        self.source_scope({'platform': ['ci/integration/test-download-artifact.py', 'docs/ci.md']})
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], set())
+        self.assertEqual(SUBJECT.checks_for(self.plan, self.sources)[0][0], 'platform-contracts')
+        self.source_scope({'platform': ['ci/integration/test-download-artifact.py',
+                                       'release/go_release_consumer.py']})
+        artifacts.check_plan(self.plan)
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'platform'})
+        self.source_scope({'platform': ['ci/integration/test-download-artifact.py',
+                                       'ci/integration/test_fixtures.py']})
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'platform'})
+        self.source_scope({'platform': ['ci/integration/test-download-artifact.py'],
+                           'connector': ['internal/cache/cache_test.go']})
+        self.assertEqual(SUBJECT.source_records(self.plan)[0], {'connector'})
+        self.assertIn('connector-go-tests', [row[0] for row in SUBJECT.checks_for(self.plan, self.sources)])
 
     def test_script_with_changed_go_tests_retains_complete_owner_gate(self):
         self.source_scope({'accelerator': ['scripts/test-release.sh', 'pkg/cache/rocks/db_test.go']})

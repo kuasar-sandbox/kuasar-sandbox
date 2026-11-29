@@ -144,6 +144,62 @@ class FrozenReleaseGates(unittest.TestCase):
         result=json.loads(paths[-1].read_text()) if paths else None
         return completed,result
 
+    def platform_test_scope(self, paths):
+        root = self.fixture.roots['platform']
+        # A forbidden native recipe makes accidental work observable without
+        # compiling a product; shared fixture changes must still run it.
+        (root / 'release/build-native.sh').write_text(
+            'set -eu\necho platform-native >> "$EXECUTED"\nexit 97\n')
+        (root / discovery.c.DECLARATION).write_text(json.dumps({
+            'schema': 1, 'recipe': 'release/build-native.sh', 'dependencies': [],
+            'helpers': [{'name': 'platform-probe', 'env': None, 'cases': ['basic.platform-probe.sh']}]}))
+        git(root, 'add', '.'); git(root, 'commit', '-qm', 'Observable platform native recipe')
+        self.plan(['platform'])
+        pin = self.document['test_revisions']['platform']
+        record = dict(repository=pin['repository'], base_ref='main', pull_request_number=1,
+                      base_sha='b'*40, head_sha='c'*40, candidate_sha=pin['sha'])
+        self.document['candidate_records'] = [record]
+        self.document['source_scope'] = dict(schema=1, sources=[copy.deepcopy(record)],
+                                            changes={'platform': sorted(paths)})
+        self.save()
+        artifacts.check_plan(self.document)
+
+    def test_platform_script_scope_never_executes_native_recipe(self):
+        self.platform_test_scope(['ci/integration/test-download-artifact.py'])
+        status, result = self.run_gate()
+        self.assertEqual(status, 0, result)
+        self.assertEqual(result['selected_owners'], [])
+        self.assertEqual(result['helpers'], {})
+        self.assertEqual(result['commands'], [])
+        self.assertFalse((self.root / 'executed').exists())
+
+    def test_platform_script_scope_keeps_frozen_identity_validation(self):
+        self.platform_test_scope(['ci/integration/test-download-artifact.py'])
+        (self.sources / '.source-checks.json').write_text('{}')
+        status, result = self.run_gate()
+        self.assertNotEqual(status, 0)
+        self.assertIn('materialization receipt', result['error'])
+        self.assertEqual(result['commands'], [])
+        self.assertFalse((self.root / 'executed').exists())
+
+    def test_platform_shared_fixture_keeps_native_recipe_failure(self):
+        self.platform_test_scope(['ci/integration/test-download-artifact.py',
+                                  'ci/integration/test_fixtures.py'])
+        status, result = self.run_gate()
+        self.assertEqual(status, 97, result)
+        self.assertEqual(result['selected_owners'], ['platform'])
+        self.assertEqual([row['name'] for row in result['commands']], ['platform-helpers'])
+        self.assertEqual((self.root / 'executed').read_text().strip(), 'platform-native')
+
+    def test_platform_test_with_helper_implementation_keeps_native_recipe_failure(self):
+        self.platform_test_scope(['ci/integration/test-download-artifact.py',
+                                  'release/go_release_consumer.py'])
+        status, result = self.run_gate()
+        self.assertEqual(status, 97, result)
+        self.assertEqual(result['selected_owners'], ['platform'])
+        self.assertEqual([row['name'] for row in result['commands']], ['platform-helpers'])
+        self.assertEqual((self.root / 'executed').read_text().strip(), 'platform-native')
+
     def test_exact_assets_auto_and_explicit_cli_execute_native_recipe(self):
         self.cli_framework(); self.exact_assets()
         before=self.plan_path.read_bytes()

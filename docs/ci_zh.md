@@ -94,7 +94,7 @@ sandboxer 库变更同样会重建 `node-ctl`，因为其管理和发布路径�
 
 文档范围包括根目录指导、贡献/安全说明、workflow 模板，以及源码、示例和构建工具旁的 Markdown。`fixtures`、`testdata` 下的 Markdown 作为测试输入，仅说明性的 `README{,_zh}.md` 除外。orchestrator/runtime 固定 rootless-containers NOTICE 仍属于人类归属说明，任意 notice 路径和上游许可证载荷不属于文档。文档必须是普通 `100644` blob。未知仓库、不安全路径、symlink、截断树和空差异不能获得轻量资格，缺失精确身份则失败。
 
-`source` 的独立 Python/Shell 测试入口和明确夹具范围由 `ci/integration/source_lane.py` 维护，包括顶层 `test/e2e/test_*.py` 契约测试，以及不会进入交付运行输入的 `test_*` 库测试。修改的脚本实际执行入口或发现到的 unittest；未登记的新测试不会仅凭语法通过，在册脚本缺失也不能伪装成删除。platform 变化或其所选源码不同于已验证框架时，执行完整 CI/发布夹具；否则组件改动只保留消费所选组件输入的制品读取器及发布源码兼容性检查，不重复未变化的平台夹具。组件 Go 测试、共享 fixture 或源码门禁入口修改仍选择完整组件门禁。仅修改独立测试脚本时，执行这些脚本及其声明的 fixture 父套件，不重复整个 owner 的 unit/race/vet 或无关原生依赖、helper 构建；混入 Go 测试或共享 fixture 修改时恢复完整组件门禁。仅改文档的 companion 不会选择无关 Go gate。只有性能测试输入发生变化时才执行相应特权契约。
+`source` 的独立 Python/Shell 测试入口和明确夹具范围由 `ci/integration/source_lane.py` 维护，包括顶层 `test/e2e/test_*.py` 契约测试，以及不会进入交付运行输入的 `test_*` 库测试。修改的脚本实际执行入口或发现到的 unittest；未登记的新测试不会仅凭语法通过，在册脚本缺失也不能伪装成删除。platform 变化或其所选源码不同于已验证框架时，执行完整 CI/发布夹具；否则组件改动只保留消费所选组件输入的制品读取器及发布源码兼容性检查，不重复未变化的平台夹具。组件 Go 测试、共享 fixture 或源码门禁入口修改仍选择完整组件门禁。仅修改独立测试脚本时，执行这些脚本及其声明的 fixture 父套件，不重复整个 owner 的 unit/race/vet 或无关原生依赖、helper 构建；混入 Go 测试或共享 fixture 修改时恢复完整组件门禁。仅改文档的 companion 不会选择无关 Go gate。修改仅限平台测试脚本与文档时，完整 CI/发布夹具和变更测试入口仍执行，但不选择未变化的平台原生 helper 配方；混入实现、工具或共享 fixture 修改时，以及完整产品计划和聚合验收中，保留原有配方范围。只有性能测试输入发生变化时才执行相应特权契约。
 
 当前 full 源码计划以 resolver 已选择的 owner 决定组件源码门禁。仅平台改动保留平台契约与产品/E2E 选择，不重复未变化组件的 unit/race/vet、发布测试和 helper 构建。组件候选、companion 和变更的发布 Tag 仍保留对应 owner 门禁；显式依赖切换保留全部 owner。历史计划和聚合验收维持原有范围。即使仅修改 Connector 或 Accelerator，平台仍物化固定版本的 Runtime 归档读取器；这项读取器输入不选择 Guest 源码门禁。
 

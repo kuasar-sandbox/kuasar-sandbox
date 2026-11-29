@@ -111,7 +111,11 @@ complete component source gate. A change limited to standalone test scripts
 executes those scripts and their declared fixture drivers without repeating the
 whole owner unit/race/vet suite or unrelated native/helper builds. Adding Go tests
 or shared fixture changes retains the complete owner gate. Documentation-only
-companions do not select unrelated Go gates.
+companions do not select unrelated Go gates. Changes limited to platform test
+scripts and documentation retain the complete CI/release fixture suites and
+their changed-test entries, but do not select an unchanged platform native helper
+recipe. Mixed implementation/tooling or shared fixture changes, full product
+plans and aggregate acceptance retain their native recipe scope.
 Privileged performance contracts run only for affected performance test inputs.
 
 For current full source plans, the resolver-selected owners also define the
