@@ -196,12 +196,13 @@ def require_clean_dependency(module):
 
 def validate_build_list(owner, expected, replacements, env, go):
     # A wildcard forces Go to expand the full graph, including unused third-party
-    # test requirements. Named selected modules retain Go's lazy graph loading.
+    # test requirements. Query declared Go modules; selected release products may
+    # also include binaries that this owner does not import as Go dependencies.
     declared = policy.managed_requires((owner / 'go.mod').read_text(), go=go)
     require(set(declared) <= set(expected), 'unselected managed Go requirement')
-    if not expected:
+    if not declared:
         return
-    raw = subprocess.check_output([go, 'list', '-mod=readonly', '-m', '-json', *sorted(expected)],
+    raw = subprocess.check_output([go, 'list', '-mod=readonly', '-m', '-json', *sorted(declared)],
                                  cwd=owner, env=env, text=True)
     decoder = json.JSONDecoder()
     seen = set()
@@ -221,7 +222,7 @@ def validate_build_list(owner, expected, replacements, env, go):
                 (target is not None and replacement and not replacement.get('Version') and
                  Path(replacement['Dir']).resolve() == target),
                 'unexpected resolved Go module replacement: ' + path)
-    require(seen == set(expected), 'incomplete selected Go module list')
+    require(seen == set(declared), 'incomplete selected Go module list')
 
 
 def configure_bound_release(root, owner, version, dependencies, environment=None):

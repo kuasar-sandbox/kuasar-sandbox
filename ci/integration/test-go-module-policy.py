@@ -181,6 +181,15 @@ class PolicyTests(unittest.TestCase):
         workspace.validate_build_list(self.app, {module: 'v0.2.0'}, {}, env, 'go')
         self.assertEqual(before, {name: (self.app / name).read_bytes() for name in before})
 
+    def test_selected_products_without_go_imports_do_not_require_module_lookup(self):
+        tag = 'v0.2.0-preview.20261112'
+        env = self.bound(tag, 'runtime-' + tag)
+        expected = {policy.PREFIX + name: 'v0.2.0' for name in ('accelerator', 'connector', 'sandboxer')}
+        original = (self.app / 'go.mod').read_bytes()
+        workspace.validate_build_list(self.app, expected,
+            {(policy.PREFIX + 'accelerator', 'v0.2.0'): self.dep}, env, 'go')
+        self.assertEqual((self.app / 'go.mod').read_bytes(), original)
+
     def test_unselected_requirements_and_incomplete_resolution_are_rejected(self):
         module = policy.PREFIX + 'accelerator'
         with self.assertRaisesRegex(ValueError, 'unselected managed'):
