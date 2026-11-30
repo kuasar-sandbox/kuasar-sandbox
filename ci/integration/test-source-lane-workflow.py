@@ -173,7 +173,7 @@ class SchedulingTests(unittest.TestCase):
         self.assertNotIn('GH_TOKEN', json.dumps(JOBS['source-checks']))
         selections = [(JOBS['workbench-native'], 'Qualify the complete native toolchain with ordinary UID builds')]
         selections += [(architecture['jobs'][name], target) for name, target in (
-            ('build', 'Build trusted native archive readers in Workbench'),
+            ('build', 'Export trusted native archive readers from Workbench'),
             ('prepare', 'Bootstrap archive execution prerequisites'),
             ('e2e', 'Run the selected capability group from immutable inputs'),
             ('performance', 'Bootstrap declared native execution profile'))]

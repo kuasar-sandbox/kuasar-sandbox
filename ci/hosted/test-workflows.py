@@ -537,7 +537,7 @@ def check():
                 assert "self-hosted" not in str(job["runs-on"]), name
                 if not str(job["runs-on"]).startswith("${{"):
                     expected = "ubuntu-24.04" if (name, job_name) == ("aggregate-release.yml", "collect") else "ubuntu-latest"
-                    if (name, job_name) == ("integration-tests.yml", "source-checks"):
+                    if name == "integration-tests.yml" and job_name in ("source-checks", "workbench-release"):
                         expected = "ubuntu-24.04"
                     assert job["runs-on"] == expected, (name, job["runs-on"])
     check_request_rejection()
@@ -638,11 +638,11 @@ def check():
     assert e2e_steps['Upload exact shard result']['with']['path'].startswith('${{ env.E2E_WORKSPACE }}/results/')
     assert "--delete-output" in e2e_steps["Remove only this task's retained files"]['run']
     building = {step.get("name"): step for step in lanes["build"]["steps"]}
-    for name in ("Build trusted native archive readers in Workbench", "Build the affected delta and test helpers once"):
+    for name in ("Export trusted native archive readers from Workbench", "Build the affected delta and test helpers once"):
         assert building[name]["uses"] == "./framework/.github/actions/workbench"
         assert building[name]["with"]["selection"] == "plan/workbench.json"
         assert "env" not in building[name]
-    assert building["Build trusted native archive readers in Workbench"]["with"]["cache"] == "false"
+    assert building["Export trusted native archive readers from Workbench"]["with"]["cache"] == "false"
     assert "--materialize-only" in building["Fetch the exact private source and helper set without a compiler"]["run"]
     assert "--materialized" in building["Build the affected delta and test helpers once"]["with"]["run"]
     assert "artifact-cross" not in json.dumps(lanes["build"])
@@ -680,16 +680,13 @@ def check():
     assert 'continue-on-error' not in json.dumps(native)
     released = integration['workbench-release']
     assert released['needs'] == 'resolve'
-    include = released['strategy']['matrix']['include']
-    assert [(row['arch'], row['topic']) for row in include] == [
-        ('x86_64', 'offline preparation and isolation'), ('aarch64', 'archive and image identity')]
-    assert {(row['arch'], row['runner']) for row in include} == {(row['arch'], row['runner']) for row in native['strategy']['matrix']['include']}
-    assert all('group' not in row for row in include)
+    assert 'strategy' not in released
+    assert released['runs-on'] == 'ubuntu-24.04'
+    assert released['name'] == 'Workbench offline delivery and isolation (x86_64)'
     for filename in ('integration-tests.yml', 'aggregate-release.yml'):
         assert 'workbench_runtime_groups' not in json.dumps(load(filename))
-    assert released['strategy']['fail-fast'] is False
     release_script = next(step['run'] for step in released['steps'] if step.get('name', '').startswith('Qualify staged'))
-    assert "matrix.arch" in release_script and '--artifact-only' in release_script
+    assert "matrix.arch" not in release_script and '--artifact-only' not in release_script
     assert 'continue-on-error' not in json.dumps(released)
     assert 'KUASAR_CI_APP_PRIVATE_KEY' not in json.dumps(released)
     for step in released['steps']:

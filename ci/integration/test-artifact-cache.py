@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+from types import SimpleNamespace
 from pathlib import Path
 import socket
 import tempfile
@@ -209,6 +210,21 @@ class CacheTests(unittest.TestCase):
         path, _ = self.attempt(1)
         self.assertEqual(path.read_bytes(), b'verified artifact\n'*1000)
         self.assertFalse(list((self.root/'cache').glob('*.zip')))
+
+    def test_free_space_reserve_evicts_only_idle_archives(self):
+        paths = {name: self.root / 'cache' / (name + '.zip') for name in ('old', 'active', 'recent')}
+        for path in paths.values(): path.write_bytes(b'x' * 100)
+        for name in ('old', 'active'): os.utime(paths[name], (0, 0))
+        self.backend.entries['active'] = SimpleNamespace(running=True)
+        self.backend.capacity, self.backend.reserve = 1000, 100
+        def space(_):
+            return SimpleNamespace(free=350 - sum(p.stat().st_size for p in paths.values() if p.exists()))
+        with mock.patch.object(d.shutil, 'disk_usage', side_effect=space):
+            self.backend.make_room(20, paths['recent'])
+        self.assertFalse(paths['old'].exists())
+        self.assertTrue(paths['active'].exists())
+        self.assertTrue(paths['recent'].exists())
+        self.assertEqual(self.backend.reserved, 20)
 
     def test_retained_failed_downloads_consume_the_storage_budget(self):
         def expired(row, url, partial):

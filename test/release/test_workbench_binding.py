@@ -59,15 +59,22 @@ class BindingTests(unittest.TestCase):
         self.results = workbench_results(self.plan, self.receipts)
         self.validation = artifacts.collect_results(self.plan, {arch: architecture_result(self.plan, arch) for arch in artifacts.ARCHES})
 
-    def delivery_contract(self):
+    def delivery_contract(self, historical=False):
         requirements = {'schema': 1, 'cases': {case: {'sha256': 'a'*64, 'requires': []}
                         for cases in self.plan['case_files'].values() for case in cases}}
+        # Keep ordinary hosted ARM cases while one real KVM case uses its Workbench.
+        requirements['cases'][self.plan['case_files']['platform'][0]]['requires'] = ['kvm']
         capability_routing.apply(self.plan, requirements)
         capability_routing.bind_execution(self.plan,
             {'framework_sha': self.plan['framework_sha'], 'reference': 'ghcr.io/kuasar-sandbox/workbench:v1.1.9'},
             {'repository': 'kuasar-sandbox/kuasar-sandbox', 'run_id': '42', 'run_attempt': '1'}, self.root)
+        if historical:
+            self.plan.pop('workbench_qualification')
         self.results = workbench_results(self.plan, self.receipts)
-        self.results = self.artifact_only()
+        if historical:
+            self.results = self.artifact_only()
+        else:
+            self.results.pop('aarch64')
         record = self.results['x86_64']
         record.update(qualification_scope='delivery-contract', cases=[],
                       planned_cases=artifacts.workbench_cases(self.plan['case_files'], 'x86_64', native_full=True))
@@ -175,11 +182,43 @@ class BindingTests(unittest.TestCase):
         self.assertNotIn('timings', self.results['x86_64'])
         self.assertEqual(self.results['x86_64']['planned_cases'], self.validation['architectures']['x86_64']['selection']['cases'])
 
+    def test_historical_delivery_stage_keeps_its_original_arm_record(self):
+        self.delivery_contract(historical=True)
+        self.assertEqual(binder.verify_stage(self.root, self.plan, self.validation, self.results), self.results)
+        del self.results['aarch64']
+        with self.assertRaisesRegex(ValueError, 'architecture results'):
+            binder.verify_stage(self.root, self.plan, self.validation, self.results)
+
+    def test_arm_product_execution_replaces_the_archive_only_job_without_weakening_acceptance(self):
+        self.delivery_contract()
+        self.assertEqual(set(self.results), {'x86_64'})
+        self.assertEqual(binder.verify_stage(self.root, self.plan, self.validation, self.results), self.results)
+        for mutation in ('missing', 'failure', 'native', 'image', 'reference', 'source', 'environment'):
+            validation = copy.deepcopy(self.validation)
+            arch = validation['architectures']['aarch64']
+            name = next(name for name, row in arch['shards'].items()
+                        if row['execution']['executor'] == 'workbench-system')
+            row = arch['shards'][name]
+            if mutation == 'missing': arch['shards'].pop(name)
+            elif mutation == 'failure': row['timings'][0]['exit_code'] = 97
+            elif mutation == 'native': row['execution']['executor'] = 'native'
+            elif mutation == 'image': row['execution']['image_id'] = 'sha256:' + '9'*64
+            elif mutation == 'reference': row['execution']['reference'] = 'ghcr.io/kuasar-sandbox/workbench:v1.1.9'
+            elif mutation == 'source': arch['test_revisions']['platform']['sha'] = '9'*40
+            else: row['environment'] = {'kind': 'native-host'}
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                binder.verify_stage(self.root, self.plan, validation, self.results)
+        receipt = self.root / 'workbench/workbench-aarch64.json'
+        data = json.loads(receipt.read_text()); data['image_id'] = 'sha256:' + '9'*64
+        receipt.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, 'staged image receipt'):
+            binder.verify_stage(self.root, self.plan, self.validation, self.results)
+
     def test_delivery_contract_alone_cannot_authorize_product_acceptance(self):
         self.delivery_contract()
         with self.assertRaisesRegex(ValueError, 'requires exact product execution'):
             artifacts.check_workbench_results(self.version, self.sha, self.results,
-                expected_assets=self.results['x86_64']['input_assets'], case_files=self.plan['case_files'])
+                expected_assets=self.results['x86_64']['input_assets'], case_files=self.plan['case_files'], plan=self.plan)
 
     def test_delivery_contract_rejects_missing_failed_native_or_other_image_product_execution(self):
         self.delivery_contract()
@@ -267,7 +306,7 @@ class BindingTests(unittest.TestCase):
             broken['baseline']['assets'] = [row for row in broken['baseline']['assets'] if row['name'] != name]
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'complete declared assets'):
                 artifacts.check_plan(broken)
-        with self.assertRaisesRegex(ValueError, 'both workbench architecture'):
+        with self.assertRaisesRegex(ValueError, 'required workbench architecture'):
             binder.bind(self.root, self.plan, self.validation, {'x86_64': self.results['x86_64']})
 
     def test_administrator_execution_needs_no_host_policy_observation(self):

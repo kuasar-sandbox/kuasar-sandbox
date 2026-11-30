@@ -2439,7 +2439,7 @@ class StageTransportContracts(unittest.TestCase):
         for job, scope in ((integration['resolve'], 'full'), (integration['workbench-release'], 'workbench'),
                            (architecture['build'], 'core')):
             for fmt in ('full', 'partitioned-v1', 'unknown'):
-                for arch in subject.ARCHES:
+                for arch in (('x86_64',) if scope == 'workbench' else subject.ARCHES):
                     context = {'true': True, 'inputs': {'mode': 'exact-assets', 'stage_artifact': 'owned',
                                'stage_format': fmt, 'release_bundle_format': fmt, 'arch': arch},
                                'matrix': {'arch': arch}}
@@ -2513,7 +2513,7 @@ class StageTransportContracts(unittest.TestCase):
                        if s.get('name') == 'Qualify staged image isolation and the public offline selection')['run']
         self.assertIn('--cpus 2 --memory-gib 8', qualify)
         self.assertNotIn('--group', qualify)
-        self.assertIn('extra+=(--artifact-only)', qualify)
+        self.assertNotIn('--artifact-only', qualify)
 
 
 if __name__ == "__main__":

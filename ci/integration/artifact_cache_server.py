@@ -292,7 +292,11 @@ def main():
     parser.add_argument('--worker', action='store_true')
     parser.add_argument('--socket', default='/run/ci-artifact-cache/cache.sock')
     parser.add_argument('--root', default='/var/cache/ci-artifacts')
+    parser.add_argument('--capacity-gib', type=int, default=64)
+    parser.add_argument('--reserve-gib', type=int, default=16)
     args = parser.parse_args()
+    if args.capacity_gib < 1 or args.reserve_gib < 1:
+        parser.error('capacity and free-space reserve must be positive GiB values')
     os.umask(0o007)
     if args.worker:
         request = json.load(sys.stdin)
@@ -308,7 +312,8 @@ def main():
         return
     socket_path = Path(args.socket)
     socket_path.unlink(missing_ok=True)
-    with Server(str(socket_path), Cache(args.root)) as server:
+    with Server(str(socket_path), Cache(args.root, capacity=args.capacity_gib * 1024**3,
+                                          reserve=args.reserve_gib * 1024**3)) as server:
         socket_path.chmod(0o660)
         server.serve_forever()
 

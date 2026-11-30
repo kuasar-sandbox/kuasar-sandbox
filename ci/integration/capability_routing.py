@@ -229,6 +229,10 @@ def check_execution_inputs(plan):
     artifacts.require(set(images) == set(artifacts.ARCHES), 'missing executor version selection')
     for arch, image in images.items():
         execution_images.validate(plan, arch, image)
+    if 'workbench_qualification' in plan:
+        artifacts.require(plan['workbench_qualification'] == execution_images.QUALIFICATION
+                          and all(image.get('kind') == execution_images.STAGED for image in images.values()),
+                          'unsupported Workbench qualification policy')
 
 
 def bind_execution(plan, selection, run, stage=None):
@@ -237,6 +241,8 @@ def bind_execution(plan, selection, run, stage=None):
         plan['execution_run'] = run
         plan['execution_images'] = (execution_images.from_stage(plan, stage) if stage is not None else
                                     {arch: {'reference': selection['reference']} for arch in artifacts.ARCHES})
+        if stage is not None:
+            plan['workbench_qualification'] = execution_images.QUALIFICATION
         check_execution_inputs(plan)
         artifacts.check_plan(plan)
     return plan

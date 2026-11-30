@@ -236,11 +236,7 @@ in run. Release qualification also disconnects the owned bridge during prepare
 and reconnects it afterward. Keep every architecture, DAX and exit assertion.
 Credentialed OBS remains an explicit choice with its own network and credentials.
 
-New native release qualification records `qualification_scope=native-full`
-and binds the complete case list, exits, kernel/helper/product provenance and
-workbench identity. Historical `system` evidence keeps its original selection;
-it cannot be relabelled full. Hosted ARM without KVM retains non-KVM CI and
-`artifact-only` release qualification with no claimed system/offline execution.
+Native delivery qualification records offline preparation and isolation separately from product case execution. Historical `native-full`, `system` and ARM `artifact-only` evidence keeps its original scope; new releases do not schedule an ARM archive-only job.
 
 `--network none` removes external networking from the outer instance; private
 Guest, Registry, Store and Proxy traffic remains available. The image defaults
@@ -262,8 +258,9 @@ reuse a published image; aggregate qualification uses the staged image that
 will be delivered. The separate delivery task checks complete offline
 preparation, image/input identity, private daemons, isolation, lifecycle and
 cleanup. Publication combines those checks with successful product execution
-in the same staged image; it does not repeat the product cases. Hosted ARM
-retains artifact-only delivery checks and its native product capability subset.
+in the same staged image; it does not repeat the product cases. ARM image identity
+is proven by existing supplemental product execution, while hosted ARM retains
+its native capability subset.
 The [CI contract](../docs/ci.md#product-e2e-and-workbench-delivery-contracts)
 defines the evidence requirements. New workflows no longer schedule Workbench
 A/B groups; historical grouped results keep their original readers.

@@ -163,7 +163,7 @@ if __name__ == '__main__':
     parser.add_argument('--read-only', action='store_true', help='Verify already published images without registry writes')
     args = parser.parse_args()
     inputs = (json.loads(args.plan.read_text()), json.loads(args.validation.read_text()),
-              {arch: json.loads((args.workbench / f'{arch}.json').read_text()) for arch in PLATFORMS})
+              {arch: json.loads((args.workbench / f'{arch}.json').read_text()) for arch in PLATFORMS if (args.workbench / f'{arch}.json').is_file()})
     if args.validate_only:
         receipts = validate_stage(args.bundle, args.version, args.revision, *inputs)
         print(json.dumps({'mode': 'validation-only', 'conclusion': 'success', 'architectures': sorted(receipts)}))

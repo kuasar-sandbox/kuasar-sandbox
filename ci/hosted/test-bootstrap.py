@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline bootstrap tests: no installs, downloads, VM changes or native builds."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -172,14 +173,31 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f"1 {cpu}")
 
-    def test_only_erofs_readers_are_built(self):
-        source = BOOTSTRAP.read_text()
-        for tool in ("fsck", "dump"):
-            self.assertIn(f'make -C {tool} -j"$KUASAR_BUILD_JOBS"', source)
-            self.assertIn(f"{tool}/{tool}.erofs", source)
-
-        self.assertNotIn("make -C mkfs", source)
-        self.assertNotIn("mkfs/mkfs.erofs", source)
+    def test_native_readers_are_exported_only_with_the_trusted_source_pin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools, output = root / 'trusted', root / 'export'
+            tools.mkdir(); (output / 'bin').mkdir(parents=True)
+            pins = json.loads((BOOTSTRAP.parents[2] / 'workbench/toolchains.json').read_text())
+            (tools / 'toolchains.json').write_text(json.dumps(pins))
+            (tools / 'erofs-readers.COPYING').write_text('reader license\n')
+            for name, help_text in (('fsck', '--extract'), ('dump', '--path --cat')):
+                path = tools / (name + '.erofs')
+                path.write_text('#!/bin/sh\nprintf "%s\\n" "' + help_text + '"\n')
+                path.chmod(0o755)
+            script = root / 'bootstrap.sh'
+            script.write_text(BOOTSTRAP.read_text().replace('/usr/share/workbench', str(tools)).replace('/usr/local/bin', str(tools)))
+            command = ['bash', '-c', 'source "$1"; install_readers', 'export-reader-test', str(script)]
+            env = dict(os.environ, KUASAR_HOSTED_ROOT=str(output))
+            result = subprocess.run(command, env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name in ('fsck.erofs', 'dump.erofs'):
+                self.assertEqual((tools / name).read_bytes(), (output / 'bin' / name).read_bytes())
+            self.assertEqual((output / 'erofs-readers.COPYING').read_text(), 'reader license\n')
+            pins['erofs_readers']['sha256'] = '0' * 64
+            (tools / 'toolchains.json').write_text(json.dumps(pins))
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            self.assertNotIn('make -C', script.read_text())
 
     def test_transported_readers_do_not_include_mkfs(self):
         workflow = (BOOTSTRAP.parents[2] / ".github/workflows/integration-architecture.yml").read_text()

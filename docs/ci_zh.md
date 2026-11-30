@@ -279,13 +279,15 @@ CI 启动已选 prepared case 时直接提供 root 权限和可信工具路径�
 
 产品 E2E 按所选能力和测试主题执行一次。Hosted x86 与 ARM 补充主机使用本任务拥有的 Workbench system 实例；Hosted ARM 保持已声明的原生能力子集。源码 PR 复用所选已发布 Workbench 版本。聚合验收直接装载本轮 stage 的原始原生 Workbench 归档，在执行前绑定归档字节摘要、镜像 ID、架构与源码版本，不为执行器重建镜像。要求无源码、无编译器的用例仍在已校验的干净子环境中执行。
 
-独立的 `Workbench offline preparation and isolation (x86_64)` 任务负责交付环境本身：导入身份、从空私有 Docker/Podman 状态完成全部离线准备、原生 preflight、本任务网络、隔离、生命周期和清理。结果明确记录计划用例，不再声称第二遍执行产品用例。`Workbench archive and image identity (aarch64)` 保持 Hosted ARM 的明确产物级契约；原生 ARM 产品运行继续由按能力路由的 E2E 负责。
+独立的 `Workbench offline delivery and isolation (x86_64)` 任务负责交付环境本身：导入身份、从空私有 Docker/Podman 状态完成全部离线准备、原生 preflight、本任务网络、隔离、生命周期和清理。结果明确记录计划用例，不再声称第二遍执行产品用例。ARM 不再安排独立的归档与镜像身份任务；发布阶段将原有补充 ARM 产品执行结果绑定到同一 staged 镜像、归档及源码。Hosted ARM 非 KVM 用例保留原执行范围；历史产物级验收和已接受阶段保留原有读取与恢复规则。
 
 发布门禁联合核对这些交付记录与已有产品 E2E 结果：全部普通 x86 用例必须在同一个待发布 Workbench 镜像里恰好成功执行一次，绑定同一 plan、产品摘要和测试源码身份。产品准备与离线准备还必须记录每个所选外部依赖镜像的相同内容 ID；可变标签若解析成不同内容，即使引用名称相同也不能通过交付验收。缺失、失败、宿主原生执行或其他镜像的结果均不能替代交付运行证据。离线准备、隔离和清理仍独立必需。仅修改交付控制器 `workbench/test-release.py` 或 Workbench 双语使用说明不选择原生镜像重建；镜像输入、原生验收驱动和未知 Workbench 输入继续保留原门禁。
 
 新工作流不再提供或生成 Workbench A/B 分组。此前混合多个主题的字母桶会重复完整离线准备，没有独立验收主题。历史 `workbench-groups-v1` 和旧完整结果保留原读取语义与发布恢复校验。恢复只接受一套完整代际的任务名称，拒绝用新旧名称混合掩盖失败任务。
 
 需要在相同源码上重复验收时，聚合 dispatch 还接受 `validation_only=true`（默认 false）。它仍要求 main、精确当前选择及尚未发布的版本，并执行本次必要构建、包验收，以及 stage、正文上限和 registry 输入验证；仅在 registry/Release 写入前结束，并按原到期时间保留本轮产物供失败/重跑测试。它使用 `Validate aggregate <version> @<sha>` 标识和按 run 隔离的 `aggregate-validation` 并发键，使独立的验证运行可与普通发布并存。验证运行（包括旧的 `[validation only]` 后缀标题）不计入活动发布、发布重试、恢复候选或成功发布基线。普通发布与 delete-preview 继续共用 `aggregate-mutation` 锁。验证在归档、发布正文和 registry 输入消费者执行前后均检查版本尚未发布。第二次检查紧邻成功报告之前；如果此时 API 报告 Release 已发布，验证必须失败。这是最后一次 API 观察，并不原子排除该观察之后发生的发布。对照必须使用同一选择，且该选择仍为分支的精确当前 HEAD，发布前计时不能代替真实发布的端到端收益。最终通过正常发布模式完成所选版本；不得仅为取得基准数据而重跑已发布分组证据背后的生产任务。
+
+同一宿主、同一 Docker daemon 内的相同 staged Workbench image ID 只导入一次，首次导入由进程间锁协调。每组仍校验归档摘要、原生架构及源码标签，并拥有独立容器和输出；镜像消失时重新导入。可信 fsck/dump reader 从固定 Workbench 导出并校验工具链源码 pin、许可证和命令能力，不再重复编译；Runtime reader 仍使用原有固定下载。
 
 ### node-infra 交付与验收
 
@@ -301,7 +303,7 @@ CI 仅在聚合发布验收时运行 `basic.node-infra-*`，覆盖 Daily Preview
 部署描述绑定聚合版本、组件组合、原生 manifest/config 身份、归档摘要与多架构
 index digest。发布保留这些 OCI 字节，验证匿名 registry 回读，并拒绝覆盖冲突标签。
 原生 Workbench 验收使用独立且初始为空的 Podman 存储及委托的 Quadlet 服务；
-Hosted ARM 的 artifact-only 证据仍只代表原有产物范围。补充执行环境可在其所属的
+历史 Hosted ARM 的 artifact-only 证据仍只代表原有产物范围；新发布使用已有补充 ARM 产品执行证明镜像身份。补充执行环境可在其所属的
 旧 Workbench 内安装 Podman 后执行测试；这一步与待发布 Workbench 的离线验收
 门禁分开。交付接口见 [node-infra 部署指南](node-infra_zh.md)。
 
@@ -364,6 +366,8 @@ provenance 记录基线资产、产品来源/hash、精确源码/测试/框架�
 补充自托管 E2E 从可信 resolve 作业生成的小型同运行归档恢复固定范围的稀疏执行器。Git 将原始 commit、tree 和 blob 对象打包到新仓库，不复制远端配置或凭据；export 属性不能改写或遗漏受控文件。resolve 通过工作流输出传递归档 SHA-256 和预期 Git tree。在执行归档内任何代码之前，启动步骤核验该摘要和精确工作流 SHA；恢复步骤继续核验 commit/tree、全部 Git 对象、受控文件一致性及原有稀疏范围。符号链接、gitlink、特殊权限、超限归档和不安全路径立即失败。固定版本的官方下载 action 启动步骤限时五分钟，恢复限时三分钟；公共托管 E2E 保留原 checkout。这减少补充 runner 上重复的 Git 连接和延迟 fetch，prepared 产品仍使用下述有界本地下载器。
 
 架构作业通过本地 action 下载同一次运行的 artifact。每次尝试从解析元数据之前开始计时，600 秒硬时限覆盖响应头、传输、压缩归档 SHA-256 校验和解压；最多尝试三次，退避 15/30 秒，每次使用新的签名 URL、连接和独立临时目录。首次成功取得元数据后固定 artifact ID、生产作业、大小和 digest。认证、证书、身份、digest、归档及未知错误立即终止；仅明确分类的临时传输错误和硬超时可以重试。取消先终止并回收工作进程再清理，整个选择集校验成功后才原子移入目标目录。步骤上限为 35 分钟，现有作业总时限继续生效。日志仅记录阶段、尝试次数和耗时，不输出运行时令牌或签名 URL。Node 入口接收 runner 提供的同运行身份并调用 Python 标准库实现，不安装依赖，也不扩大工作流权限。
+
+ARM 八个 Runner 共用的 artifact cache 沿用现有 LRU 和活动下载保护。部署配置将 ZIP 上限设为 32 GiB，文件系统余量设为 64 GiB，为工作目录解包及两个 Docker store 的层和写入留出空间。参数是现有服务的 `--capacity-gib` / `--reserve-gib`，不增加清理服务；仅在无活动传输时重启应用。任务自己的容器、输入和输出继续由原有清理入口回收。
 
 ## 7. 首轮覆盖与切换
 

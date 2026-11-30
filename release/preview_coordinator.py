@@ -25,6 +25,9 @@ CONTROL_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PLATFORM_ROOT = pathlib.Path(os.environ.get("PLATFORM_ROOT", CONTROL_ROOT)).resolve()
 PLATFORM_REPOSITORY = "kuasar-sandbox/kuasar-sandbox"
 WORKBENCH_DELIVERY_JOBS = (
+    'release-asset-validation / Workbench offline delivery and isolation (x86_64)',
+)
+HISTORICAL_WORKBENCH_DELIVERY_JOBS = (
     'release-asset-validation / Workbench offline preparation and isolation (x86_64)',
     'release-asset-validation / Workbench archive and image identity (aarch64)',
 )
@@ -1271,12 +1274,15 @@ def resume_publish(repository: str, unit: str, version: str, exact: list[dict[st
             import workbench_groups
             workbench_groups.recovery_order(attempts)
             grouped = any(re.search(r'workbench-release \(x86_64, [AB]\)$', name) for name in latest)
-            current_delivery = any(name in latest for name in WORKBENCH_DELIVERY_JOBS)
+            native_delivery = any(name in latest for name in WORKBENCH_DELIVERY_JOBS)
+            current_delivery = any(name in latest for name in HISTORICAL_WORKBENCH_DELIVERY_JOBS)
             old_delivery = any(re.search(r'workbench-release \(.*\)$', name) for name in latest)
-            if current_delivery and old_delivery:
+            if sum((native_delivery, current_delivery, old_delivery)) > 1:
                 raise Deferred('mixed Workbench delivery task generations; retain the original stage')
-            if current_delivery:
+            if native_delivery:
                 required.extend(WORKBENCH_DELIVERY_JOBS)
+            elif current_delivery:
+                required.extend(HISTORICAL_WORKBENCH_DELIVERY_JOBS)
             else:
                 # Historical accepted stages retain their original producer names.
                 for arch in ('x86_64', 'aarch64'):
@@ -1286,10 +1292,10 @@ def resume_publish(repository: str, unit: str, version: str, exact: list[dict[st
             expected = [f'aggregate-stage-{version}-{state["id"]}',
                         f'integration-validation-{state["id"]}']
             # Grouped results are collected inside integration-validation. The
-            # ordinary publisher downloads the two original architecture results.
+            # ordinary publisher downloads the results required by that generation.
             if not grouped:
-                expected += [f'integration-workbench-result-{arch}-{state["id"]}'
-                             for arch in ('x86_64', 'aarch64')]
+                arches = ('x86_64',) if native_delivery else ('x86_64', 'aarch64')
+                expected += [f'integration-workbench-result-{arch}-{state["id"]}' for arch in arches]
         else:
             required = ['preflight']
             for arch in ('x86_64', 'aarch64'):

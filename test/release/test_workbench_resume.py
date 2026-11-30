@@ -50,8 +50,17 @@ class ResumeTests(unittest.TestCase):
             f'repos/{subject.PLATFORM_REPOSITORY}/actions/jobs/20/rerun', '--silent')])
 
     def test_named_delivery_contracts_resume_only_original_publication(self):
-        for row, name in zip(self.jobs[3:5], subject.WORKBENCH_DELIVERY_JOBS):
+        for row, name in zip(self.jobs[3:5], subject.HISTORICAL_WORKBENCH_DELIVERY_JOBS):
             row['name'] = name
+        self.assertIn('/actions/jobs/20/rerun', self.resume()[1][0].args[-2])
+        self.jobs[3]['conclusion'] = 'failure'
+        with self.assertRaisesRegex(subject.Deferred, 'without successful'):
+            self.resume()
+
+    def test_new_product_bound_stage_has_only_the_native_offline_delivery_artifact(self):
+        self.jobs[3]['name'] = subject.WORKBENCH_DELIVERY_JOBS[0]
+        self.jobs.pop(4)
+        self.artifacts = [row for row in self.artifacts if 'result-aarch64' not in row['name']]
         self.assertIn('/actions/jobs/20/rerun', self.resume()[1][0].args[-2])
         self.jobs[3]['conclusion'] = 'failure'
         with self.assertRaisesRegex(subject.Deferred, 'without successful'):

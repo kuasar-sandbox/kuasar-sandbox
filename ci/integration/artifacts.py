@@ -948,9 +948,20 @@ def external_image_identities(cases, arch, images):
     return selected
 
 
+def workbench_result_arches(plan):
+    """Saved plans keep both old records; new ARM evidence is its product run."""
+    if plan is None or 'workbench_qualification' not in plan:
+        return ARCHES
+    import execution_images
+    require(plan['workbench_qualification'] == execution_images.QUALIFICATION,
+            'unsupported Workbench qualification policy')
+    return ('x86_64',)
+
+
 def check_workbench_results(version, source_sha, results, *, expected_assets, case_files, plan=None, validation=None):
     """Bind system/offline evidence to each tested image and outer archive."""
-    require(isinstance(results, dict) and set(results) == set(ARCHES), 'both workbench architecture results are required')
+    required = workbench_result_arches(plan)
+    require(isinstance(results, dict) and set(results) == set(required), 'required workbench architecture results differ')
     for arch, record in results.items():
         if record.get('qualification_scope') == 'native-grouped':
             import workbench_groups
@@ -963,14 +974,18 @@ def check_workbench_results(version, source_sha, results, *, expected_assets, ca
             if record.get('qualification_scope') == 'delivery-contract':
                 check_workbench_product_execution(plan, validation, record, arch)
 
+    if required == ('x86_64',):
+        require(results['x86_64'].get('qualification_scope') == 'delivery-contract',
+                'new Workbench qualification requires native offline delivery')
+        check_workbench_product_identity(plan, validation, 'aarch64', all_cases=False)
     if results['x86_64'].get('qualification_scope') == 'native-grouped':
         require(results['x86_64']['authorization']['arm_result_sha256'] == identity(results['aarch64']),
                 'ARM runtime result differs from authenticated producer evidence')
     return results
 
 
-def check_workbench_product_execution(plan, validation, record, arch):
-    """Join environment checks to the existing product execution, never infer it."""
+def check_workbench_product_identity(plan, validation, arch, *, all_cases=True):
+    """Bind actual Workbench groups to the native staged image and all cases."""
     import execution_images
     require(isinstance(plan, dict) and isinstance(validation, dict) and
             plan.get('mode') == 'exact-assets' and plan['baseline'].get('staged'),
@@ -978,29 +993,44 @@ def check_workbench_product_execution(plan, validation, record, arch):
     require(validation == collect_results(plan, validation.get('architectures', {})),
             'product validation differs from the admitted plan')
     selected = plan.get('execution_images', {}).get(arch, {})
-    require(selected.get('kind') == execution_images.STAGED and
-            record['plan_id'] == identity(plan) and record['framework_sha'] == plan['framework_sha'] and
+    require(selected.get('kind') == execution_images.STAGED, 'product execution requires the staged image')
+    rows = expand_shards(plan, arch, validation['architectures'][arch])
+    cases = sorted(case for row in rows.values() for case in row['cases'])
+    require(cases == workbench_cases(plan['case_files'], arch, native_full=True),
+            'product execution must cover the complete Workbench case inventory exactly once')
+    tested = 0
+    for name, row in rows.items():
+        group = plan['lanes'][arch]['groups'][name]
+        profile = plan['runner_configuration']['value']['profiles'][group['profile']]
+        if profile['executor'] != 'workbench-system':
+            require(not all_cases, 'product cases did not execute in the tested delivery image')
+            continue  # Hosted ARM native cases retain their existing execution gate.
+        tested += 1
+        if group['runtime'] == 'system':
+            require(row.get('environment') == {'kind': 'workbench-system', 'image_id': selected['image_id']},
+                    'system product case claims another delivery environment')
+        execution = row.get('execution', {})
+        require(execution.get('executor') == 'workbench-system' and
+                execution.get('image_id') == selected['image_id'] and
+                execution.get('reference') == selected['reference'],
+                'product cases did not execute in the tested delivery image')
+    require(tested > 0, 'staged Workbench image has no actual product execution')
+    return selected, rows
+
+
+def check_workbench_product_execution(plan, validation, record, arch):
+    """Join native offline/isolation checks to the existing product execution."""
+    selected, rows = check_workbench_product_identity(plan, validation, arch)
+    require(record['plan_id'] == identity(plan) and record['framework_sha'] == plan['framework_sha'] and
             record['test_revisions'] == plan['test_revisions'] and
             selected['image_id'] == record['image_id'] and selected['sha256'] == record['sha256'],
             'delivery contract and product execution have different image/source identities')
     offline_images = record.get('external_images')
     require(offline_images == external_image_identities(record['planned_cases'], arch, offline_images),
             'delivery preparation has unexpected external image identities')
-    rows = expand_shards(plan, arch, validation['architectures'][arch])
-    cases = sorted(case for row in rows.values() for case in row['cases'])
-    require(cases == workbench_cases(plan['case_files'], arch, native_full=True),
-            'product execution must cover the complete Workbench case inventory exactly once')
-    for name, row in rows.items():
+    for row in rows.values():
         require(row.get('external_images') == offline_images,
                 'product execution and offline delivery preparation used different external images')
-        execution = row.get('execution', {})
-        if plan['lanes'][arch]['groups'][name]['runtime'] == 'system':
-            require(row.get('environment') == {'kind': 'workbench-system', 'image_id': record['image_id']},
-                    'system product case claims another delivery environment')
-        require(execution.get('executor') == 'workbench-system' and
-                execution.get('image_id') == record['image_id'] and
-                execution.get('reference') == selected['reference'],
-                'product cases did not execute in the tested delivery image')
 
 
 def check_workbench_record(version, source_sha, record, *, arch, expected_assets, case_files, selected_cases=None):

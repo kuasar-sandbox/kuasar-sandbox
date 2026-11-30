@@ -31,6 +31,8 @@ def verify_stage(bundle, plan, validation, workbench):
         workbench_groups.verify_live(result)
         artifacts.require(result['plan_id'] == artifacts.identity(plan) and result['framework_sha'] == plan['framework_sha']
                           and result['test_revisions'] == plan['test_revisions'], 'workbench executor provenance differs from plan')
+    for arch in artifacts.ARCHES:
+        result = results.get(arch, plan.get('execution_images', {}).get(arch, {}))
         receipt = json.loads((bundle / 'workbench' / f'workbench-{arch}.json').read_text())
         artifacts.require(result['image_id'] == receipt['image_id'] and result['sha256'] == receipt['sha256'] and result['size'] == receipt['size'],
                           'workbench result differs from staged image receipt')
@@ -55,6 +57,7 @@ if __name__ == "__main__":
     parser.add_argument("--workbench", type=Path, required=True)
     parser.add_argument("--platform", type=Path, default=Path("platform"), help="admitted platform checkout")
     args = parser.parse_args()
-    bind(args.bundle, json.loads(args.plan.read_text()), json.loads(args.validation.read_text()),
-         {arch: json.loads((args.workbench / f"{arch}.json").read_text()) for arch in artifacts.ARCHES},
+    plan = json.loads(args.plan.read_text())
+    bind(args.bundle, plan, json.loads(args.validation.read_text()),
+         {arch: json.loads((args.workbench / f"{arch}.json").read_text()) for arch in artifacts.workbench_result_arches(plan)},
          platform=args.platform)
