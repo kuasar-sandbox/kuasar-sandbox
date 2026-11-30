@@ -253,7 +253,7 @@ def require_stable(value: object, field: str, source: str) -> str:
 
 # New producers on the active 0.x lines. A later cut updates this ownership
 # without changing how historical releases or accepted stages are consumed.
-PUBLICATION_BRANCHES = {"0.1": "release/v0.1.x", "0.2": "main"}
+PUBLICATION_BRANCHES = {"0.1": "release/v0.1.x", "0.2": "release/v0.2.x", "0.3": "main"}
 
 
 def validate_publication_source(version: str, source_ref: str) -> None:
