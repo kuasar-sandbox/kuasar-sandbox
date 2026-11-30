@@ -46,7 +46,7 @@ def host_output(command):
     return subprocess.check_output([*prefix, *map(str, command)], text=True, timeout=30)
 
 
-def qualify(plan, stage, root, cpus, memory_gib, artifact_only=False):
+def qualify(plan, stage, root, cpus, memory_gib):
     artifacts.check_plan(plan)
     artifacts.require(plan['mode'] == 'exact-assets' and plan['baseline'].get('delivery') in selection.MODERN_DELIVERIES,
                       'workbench qualification requires the exact new-contract stage')
@@ -55,7 +55,7 @@ def qualify(plan, stage, root, cpus, memory_gib, artifact_only=False):
     for key in ('GH_TOKEN', 'GITHUB_TOKEN', 'CALLER_TOKEN', 'KUASAR_CI_APP_PRIVATE_KEY'):
         artifacts.require(not os.environ.get(key), f'workbench qualification must not receive {key}')
     arch = platform.machine()
-    artifacts.require(not artifact_only or arch == 'aarch64', 'artifact-only qualification is restricted to hosted ARM')
+    artifacts.require(arch == 'x86_64', 'offline delivery qualification requires native x86')
     version, revision = plan['baseline']['version'], plan['baseline']['sha']
     root.mkdir(parents=True, exist_ok=False)
     receipt = workbench_assets.validate(stage / 'assets', version, arch, revision, receipt_directory=stage / 'workbench')
@@ -106,17 +106,8 @@ def qualify(plan, stage, root, cpus, memory_gib, artifact_only=False):
             node_infra_assets.install_inputs(stage / 'assets', release, version, arch,
                                              revision=revision, components=plan['baseline']['units'])
         result['release_inputs_verified'] = True
-        cases = artifacts.workbench_cases(plan['case_files'], arch, native_full=not artifact_only)
+        cases = artifacts.workbench_cases(plan['case_files'], arch, native_full=True)
         result['cases'] = cases
-        if artifact_only:
-            # Hosted ARM runners do not expose KVM. Still qualify the exact
-            # staged archive, imported image identity and release inputs here;
-            # native ARM KVM/system execution is a separate environment gate.
-            result['qualification_scope'] = 'artifact-only'
-            result['planned_cases'] = result.pop('cases')
-            result['cases'] = []
-            result['conclusion'] = 'success'
-            return result
         # Product groups execute once in this same staged image. This job owns
         # the delivery environment contract, not a second product test run.
         result['qualification_scope'] = 'delivery-contract'
@@ -208,6 +199,5 @@ if __name__ == '__main__':
     parser.add_argument('--root', type=Path, required=True)
     parser.add_argument('--cpus', type=int, default=2)
     parser.add_argument('--memory-gib', type=int, default=8)
-    parser.add_argument('--artifact-only', action='store_true', help='validate staged archive/image/release bytes without starting a KVM system container')
     args = parser.parse_args()
-    qualify(json.loads(args.plan.read_text()), args.stage.resolve(), args.root.resolve(), args.cpus, args.memory_gib, args.artifact_only)
+    qualify(json.loads(args.plan.read_text()), args.stage.resolve(), args.root.resolve(), args.cpus, args.memory_gib)

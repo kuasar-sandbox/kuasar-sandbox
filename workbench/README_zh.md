@@ -199,10 +199,7 @@ Demo 的 run 则要求真实 Internet 出站。发布验收还会在 prepare 期
 bridge，准备完成后重新连接。保留全部架构、DAX 和退出码断言。
 需要凭据的 OBS 仍须显式选择，并提供相应网络和凭据。
 
-新的原生发布验收记录 `qualification_scope=native-full`，绑定完整用例列表、
-退出码、内核/helper/产品来源及 workbench 身份。历史 `system` 证据保留原有
-选择范围，不能改标为全量。没有 KVM 的托管 ARM 保留非 KVM CI 和
-`artifact-only` 发布验收，不声称完成系统或离线执行。
+原生交付验收分别记录离线准备、隔离与实际产品执行。历史 `native-full`、`system` 和 ARM `artifact-only` 证据保留原有范围；新发布不再单独安排 ARM 归档身份任务，而是将原有补充 ARM 产品执行绑定到 staged 镜像及归档。Hosted ARM 保留其原生能力子集。
 
 `--network none` 移除外层实例的外部网络，私有 Guest、Registry、Store 和 Proxy
 通信仍然可用。镜像默认设置 `E2E_DEPS_DIR=/opt/workbench/deps` 和 `E2E_OFFLINE=1`。

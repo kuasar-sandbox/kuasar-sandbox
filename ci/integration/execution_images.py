@@ -1,5 +1,10 @@
 """Bind product execution to published Workbench versions or exact staged bytes."""
+import contextlib
+import fcntl
+import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -7,6 +12,7 @@ import subprocess
 import artifacts
 
 STAGED = 'staged-workbench-v1'
+QUALIFICATION = 'native-offline-and-product-v1'
 REGISTRY = 'ghcr.io/kuasar-sandbox/workbench'
 
 
@@ -54,6 +60,46 @@ def from_stage(plan, stage):
     return images
 
 
+# Shared across runner users on this Linux host; the Docker daemon ID also
+# separates contexts/endpoints. A lock is coordination only, never image proof.
+LOCK_ROOT = Path('/tmp')
+
+
+@contextlib.contextmanager
+def import_lock(daemon, image_id):
+    key = hashlib.sha256((daemon + '\0' + image_id).encode()).hexdigest()
+    path = LOCK_ROOT / ('kuasar-workbench-import-' + key + '.lock')
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        # Opening an existing file without O_CREAT also supports Linux's
+        # protected_regular policy when different runner users share /tmp.
+        mask = os.umask(0)
+        try:
+            try:
+                fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o666)
+            except FileExistsError:
+                fd = os.open(path, flags)
+        finally:
+            os.umask(mask)
+    with os.fdopen(fd, 'r+') as lock:
+        info = os.fstat(lock.fileno())
+        artifacts.require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1,
+                          'invalid Workbench import lock')
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def image_present(image_id):
+    result = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image_id],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode:
+        return False
+    artifacts.require(result.stdout.strip() == image_id, 'Docker returned another Workbench image ID')
+    return True
+
+
 def load_staged(plan, arch, image, directory):
     validate(plan, arch, image)
     artifacts.require(image.get('kind') == STAGED and directory is not None,
@@ -62,7 +108,16 @@ def load_staged(plan, arch, image, directory):
     artifacts.require(archive.is_file() and not archive.is_symlink() and
                       archive.stat().st_size == image['size'] and artifacts.digest(archive) == image['sha256'],
                       'staged Workbench transport bytes differ from the immutable plan')
-    # The stage already validated archive structure. Recheck immutable bytes,
-    # then let Docker import exactly those bytes; do not repeat product builds.
-    subprocess.run(['docker', 'load', '-i', str(archive)], check=True, timeout=900)
-    return image['image_id']
+    image_id = image['image_id']
+    if image_present(image_id):
+        return image_id
+    daemon = subprocess.run(['docker', 'info', '--format', '{{.ID}}'], check=True,
+                            capture_output=True, text=True, timeout=30).stdout.strip()
+    artifacts.require(daemon and len(daemon) < 256, 'missing Docker daemon identity')
+    with import_lock(daemon, image_id):
+        if not image_present(image_id):
+            subprocess.run(['docker', 'load', '-i', str(archive)], check=True, timeout=900)
+            artifacts.require(image_present(image_id), 'Workbench archive did not import its selected image')
+    # The caller still checks native architecture and source/version labels,
+    # then starts its own isolated container and private output directories.
+    return image_id

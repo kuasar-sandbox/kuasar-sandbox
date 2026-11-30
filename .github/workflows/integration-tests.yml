@@ -627,20 +627,10 @@ jobs:
           retention-days: 7
 
   workbench-release:
-    name: Workbench ${{ matrix.topic }} (${{ matrix.arch }})
+    name: Workbench offline delivery and isolation (x86_64)
     if: inputs.mode == 'exact-assets' && github.event.repository.visibility == 'public' && github.event.repository.full_name == github.repository
     needs: resolve
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-            topic: offline preparation and isolation
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-            topic: archive and image identity
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -684,7 +674,7 @@ jobs:
         env:
           STAGE_ARTIFACT: ${{ inputs.release_bundle_artifact }}
           FRAMEWORK_SHA: ${{ needs.resolve.outputs.framework_sha }}
-          TARGET_ARCH: ${{ matrix.arch }}
+          TARGET_ARCH: x86_64
         run: >-
           python3 -B framework/ci/integration/stage_transport.py requests --metadata stage-parts/metadata --output stage-requests
           --scope workbench --arch "$TARGET_ARCH" --artifact "$STAGE_ARTIFACT" --framework-sha "$FRAMEWORK_SHA" --plan plan/plan.json
@@ -697,57 +687,39 @@ jobs:
           expected-identity: stage-requests/common.json
           path: stage-parts/common
       - name: Download core-x86_64 stage part
-        if: inputs.release_bundle_format == 'partitioned-v1' && matrix.arch == 'x86_64'
+        if: inputs.release_bundle_format == 'partitioned-v1'
         uses: ./framework/.github/actions/download-artifact
         timeout-minutes: 35
         with:
           name: ${{ steps.stage_parts.outputs.core_x86_64 }}
           expected-identity: stage-requests/core-x86_64.json
           path: stage-parts/core-x86_64
-      - name: Download core-aarch64 stage part
-        if: inputs.release_bundle_format == 'partitioned-v1' && matrix.arch == 'aarch64'
-        uses: ./framework/.github/actions/download-artifact
-        timeout-minutes: 35
-        with:
-          name: ${{ steps.stage_parts.outputs.core_aarch64 }}
-          expected-identity: stage-requests/core-aarch64.json
-          path: stage-parts/core-aarch64
       - name: Download workbench-x86_64 stage part
-        if: inputs.release_bundle_format == 'partitioned-v1' && matrix.arch == 'x86_64'
+        if: inputs.release_bundle_format == 'partitioned-v1'
         uses: ./framework/.github/actions/download-artifact
         timeout-minutes: 35
         with:
           name: ${{ steps.stage_parts.outputs.workbench_x86_64 }}
           expected-identity: stage-requests/workbench-x86_64.json
           path: stage-parts/workbench-x86_64
-      - name: Download workbench-aarch64 stage part
-        if: inputs.release_bundle_format == 'partitioned-v1' && matrix.arch == 'aarch64'
-        uses: ./framework/.github/actions/download-artifact
-        timeout-minutes: 35
-        with:
-          name: ${{ steps.stage_parts.outputs.workbench_aarch64 }}
-          expected-identity: stage-requests/workbench-aarch64.json
-          path: stage-parts/workbench-aarch64
       - name: Reconstruct the existing stage layout
         if: inputs.release_bundle_format == 'partitioned-v1'
         env:
           STAGE_ARTIFACT: ${{ inputs.release_bundle_artifact }}
           FRAMEWORK_SHA: ${{ needs.resolve.outputs.framework_sha }}
-          TARGET_ARCH: ${{ matrix.arch }}
+          TARGET_ARCH: x86_64
         run: >-
           python3 -B framework/ci/integration/stage_transport.py restore --parts stage-parts --output aggregate-stage
           --scope workbench --arch "$TARGET_ARCH" --artifact "$STAGE_ARTIFACT" --framework-sha "$FRAMEWORK_SHA" --plan plan/plan.json
       - name: Qualify staged image isolation and the public offline selection
         run: |
-          extra=()
-          if [ '${{ matrix.arch }}' = aarch64 ]; then extra+=(--artifact-only); fi
           python3 -B framework/workbench/test-release.py --plan plan/plan.json --stage aggregate-stage \
-            --root "$RUNNER_TEMP/workbench-release" --cpus 2 --memory-gib 8 "${extra[@]}"
-          cp "$RUNNER_TEMP/workbench-release/result.json" '${{ matrix.arch }}.json'
+            --root "$RUNNER_TEMP/workbench-release" --cpus 2 --memory-gib 8
+          cp "$RUNNER_TEMP/workbench-release/result.json" 'x86_64.json'
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-workbench-result-${{ matrix.arch }}-${{ github.run_id }}
-          path: ${{ matrix.arch }}.json
+          name: integration-workbench-result-x86_64-${{ github.run_id }}
+          path: x86_64.json
           if-no-files-found: error
           retention-days: 7
       - name: Collect bounded owned workbench diagnostics
@@ -760,7 +732,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: integration-workbench-diagnostics-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: integration-workbench-diagnostics-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
           path: workbench-diagnostics.tar.gz
           if-no-files-found: error
           retention-days: 7

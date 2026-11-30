@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Requirements, allocation and complete-result boundary regressions."""
+import concurrent.futures
+import threading
+import time
 import copy
 import argparse
 import importlib.util
@@ -93,13 +96,53 @@ class StagedExecutionImages(unittest.TestCase):
             (self.root / 'workbench' / f'workbench-{arch}.json').write_text(json.dumps(receipt))
             self.plan['baseline']['assets'].append(dict(name=name, size=receipt['size'], digest='sha256:' + receipt['sha256']))
 
-    def test_stage_selection_reuses_original_native_archive(self):
+    def test_same_daemon_imports_once_and_still_checks_original_archive(self):
         images = execution_images.from_stage(self.plan, self.root)
         for arch, image in images.items():
-            self.assertEqual(image['artifact'], f'workbench-image-{arch}-42')
-            with patch.object(execution_images.subprocess, 'run') as docker:
-                self.assertEqual(execution_images.load_staged(self.plan, arch, image, self.root / 'assets'), image['image_id'])
-                docker.assert_called_once_with(['docker', 'load', '-i', str(self.root / 'assets' / image['archive'])], check=True, timeout=900)
+            loaded, loads = set(), []
+            def docker(command, **kwargs):
+                if command[1] == 'info': return subprocess.CompletedProcess(command, 0, 'daemon-one')
+                if command[1] == 'load':
+                    loads.append(command)
+                    loaded.add(image['image_id'])
+                    return subprocess.CompletedProcess(command, 0)
+                present = image['image_id'] in loaded
+                return subprocess.CompletedProcess(command, 0 if present else 1, image['image_id'] if present else '')
+            with patch.object(execution_images, 'LOCK_ROOT', self.root), \
+                 patch.object(execution_images.subprocess, 'run', side_effect=docker):
+                for _ in range(2):
+                    self.assertEqual(execution_images.load_staged(self.plan, arch, image, self.root / 'assets'), image['image_id'])
+            self.assertEqual(loads, [['docker', 'load', '-i', str(self.root / 'assets' / image['archive'])]])
+
+    def test_eight_groups_share_only_the_first_import_and_retry_after_image_removal(self):
+        arch = 'aarch64'
+        image = execution_images.from_stage(self.plan, self.root)[arch]
+        loaded, loads = threading.Event(), []
+        barrier = threading.Barrier(8)
+        def docker(command, **kwargs):
+            if command[1] == 'info': return subprocess.CompletedProcess(command, 0, 'shared-daemon')
+            if command[1] == 'load':
+                loads.append(command)
+                time.sleep(.03)
+                loaded.set()
+                return subprocess.CompletedProcess(command, 0)
+            present = loaded.is_set()
+            return subprocess.CompletedProcess(command, 0 if present else 1, image['image_id'] if present else '')
+        def group(_):
+            barrier.wait(5)
+            return execution_images.load_staged(self.plan, arch, image, self.root / 'assets')
+        with patch.object(execution_images, 'LOCK_ROOT', self.root), \
+             patch.object(execution_images.subprocess, 'run', side_effect=docker):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as workers:
+                self.assertEqual(list(workers.map(group, range(8))), [image['image_id']] * 8)
+            self.assertEqual(len(loads), 1)
+            loaded.clear()
+            execution_images.load_staged(self.plan, arch, image, self.root / 'assets')
+            self.assertEqual(len(loads), 2)
+        # Another daemon has its own lock even for the same immutable image.
+        with patch.object(execution_images, 'LOCK_ROOT', self.root):
+            with execution_images.import_lock('other-daemon', image['image_id']): pass
+        self.assertEqual(len(list(self.root.glob('kuasar-workbench-import-*.lock'))), 2)
 
     def test_altered_transport_is_rejected_before_docker(self):
         image = execution_images.from_stage(self.plan, self.root)['x86_64']

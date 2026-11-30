@@ -9,7 +9,9 @@ StartLimitIntervalSec=0
 Type=simple
 User=ci-artifact-cache
 Group=ci-artifact-cache-clients
-ExecStart=/usr/bin/python3 -B /usr/local/lib/ci-artifact-cache/artifact_cache_server.py
+# Eight runner workspaces and two Docker stores share this filesystem.
+# Keep room for extracted inputs and image layers outside the retained ZIPs.
+ExecStart=/usr/bin/python3 -B /usr/local/lib/ci-artifact-cache/artifact_cache_server.py --capacity-gib 32 --reserve-gib 64
 NetworkNamespacePath=/run/netns/intl
 BindReadOnlyPaths=/etc/netns/intl/resolv.conf:/etc/resolv.conf
 RuntimeDirectory=ci-artifact-cache

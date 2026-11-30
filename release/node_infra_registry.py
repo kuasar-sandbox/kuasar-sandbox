@@ -118,7 +118,7 @@ if __name__ == '__main__':
     parser.add_argument('--read-only', action='store_true')
     args = parser.parse_args()
     inputs = (json.loads(args.plan.read_text()), json.loads(args.validation.read_text()),
-              {arch: json.loads((args.workbench / f'{arch}.json').read_text()) for arch in node.ARCHES})
+              {arch: json.loads((args.workbench / f'{arch}.json').read_text()) for arch in node.ARCHES if (args.workbench / f'{arch}.json').is_file()})
     if args.validate_only:
         result = validate_stage(args.bundle, args.version, args.revision, *inputs)
         print(json.dumps({'mode': 'validation-only', 'conclusion': 'success', 'index_digest': result['index_digest']}))

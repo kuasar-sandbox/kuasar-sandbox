@@ -423,13 +423,14 @@ from this stage and verify its byte digest, image ID, architecture and source
 revision before execution. They do not rebuild an execution image. Groups that
 require a source/compiler-free runtime still use the verified clean child image.
 
-The separate `Workbench offline preparation and isolation (x86_64)` task tests
+The separate `Workbench offline delivery and isolation (x86_64)` task tests
 the delivery environment: import identity, complete offline preparation from
 empty private Docker/Podman state, native preflight, owned networking, isolation,
 lifecycle and cleanup. It records planned cases without claiming to run product
-cases a second time. `Workbench archive and image identity (aarch64)` keeps the
-explicit hosted ARM artifact-only contract; native ARM product execution remains
-in the capability-routed E2E tasks.
+cases a second time. ARM no longer schedules a separate archive/image-identity job. Publication binds
+the existing supplemental ARM product results to the same staged image, archive
+and source. Hosted ARM native cases retain their capability subset; historical
+artifact-only results and accepted stages keep their original recovery rules.
 
 Publication joins these delivery records with the existing product E2E results.
 Every ordinary x86 case must occur exactly once in successful product evidence,
@@ -471,6 +472,8 @@ these pre-publication timings for real publication end-to-end benefit. Finish th
 publication mode, and never rerun producers behind already published grouped
 evidence merely to obtain a benchmark.
 
+Groups sharing a host and Docker daemon import the same staged Workbench image ID only once, with a process lock around the first import. Every group still verifies archive bytes, native architecture and source labels, owns its container and outputs, and imports again if the image disappears. The Runtime reader retains its existing pinned download.
+
 ### node-infra delivery and acceptance
 
 The `node-infra-v1` aggregate contract adds two native OCI archives and one
@@ -489,8 +492,9 @@ The deployment document binds the aggregate version, component tuple, native
 manifest/config identities, archive hashes and multi-architecture index digest.
 Publication preserves those OCI bytes, verifies anonymous registry readback and
 rejects conflicting existing tags. Native Workbench qualification uses private,
-initially empty Podman storage and delegated Quadlet services; hosted ARM
-artifact-only evidence retains its original scope. Supplemental execution may
+initially empty Podman storage and delegated Quadlet services. Historical hosted
+ARM artifact-only evidence retains its original scope; new releases use the
+existing supplemental ARM product execution to verify image identity. Supplemental execution may
 install Podman into its owned older Workbench before testing. This compatibility
 preparation is separate from the staged Workbench's offline release gate.
 See [node-infra deployment](node-infra.md) for the delivered interface.
@@ -523,7 +527,7 @@ Component `pull_request_target` jobs have read-only cache access. An attempted s
 
 Native keys cover recipe, patch/configuration, upstream content, architecture, actual compiler/linker/ABI and meaningful flags. Workbench image and framework identities remain in provenance without treating a daily image label as a compiler input. Synthetic import and kernel build defaults use reproducible identities/dates; explicit overrides remain significant. Fixed container paths retain meaningful Cargo source and linker identities. Random task directories do not enter the Actions cache path version. Entries are published with checksums and atomic rename, then validated again before restore. A miss builds using the original recipe; a matching damaged entry fails instead of silently rebuilding or repairing itself.
 
-EROFS writing uses the Go generator; project patches, mkfs builds and their native-cache component are retired. Runtime bundle packing uses the host mkfs preinstalled in Workbench. Trusted reader tooling builds only fsck/dump and does not export mkfs. Existing artifacts remain readable.
+EROFS writing uses the Go generator; project patches, mkfs builds and their native-cache component are retired. Runtime bundle packing uses the host mkfs preinstalled in Workbench. Trusted reader tooling exports the pinned Workbench fsck/dump binaries and license, verifies their source pin and CLI capabilities, and does not rebuild or export mkfs. Existing artifacts remain readable.
 
 Envd retains its matching Go workspace source context. Cloud Hypervisor retains the patched source tree, original build report, linker map, Cargo lock/metadata/source manifests and license inputs; Cargo registry/Git and verified release-material downloads are restored alongside native entries. A restored package is validated against those exact materials without substituting old evidence or silently recompiling. Incomplete legacy cache schemas miss. Repository patch files remain from the admitted source set, and standalone package validators retain access to the exact selected Git objects.
 
@@ -535,7 +539,7 @@ make -C kuasar-sandbox test-ci-tools
 
 ## 6. Hosted prerequisites and evidence
 
-Ordinary component/helper compilation, build-time tests and release packaging use the selected Workbench. Host orchestration supplies source admission, artifact transport and publication. Trusted EROFS/runtime readers are exported from a separate Workbench build to compiler-free prepare/E2E jobs; those jobs retain their existing runtime dependencies and architecture/capability declarations.
+Ordinary component/helper compilation, build-time tests and release packaging use the selected Workbench. Host orchestration supplies source admission, artifact transport and publication. Trusted EROFS/runtime readers are exported from the pinned trusted Workbench without recompilation to compiler-free prepare/E2E jobs; those jobs retain their existing runtime dependencies and architecture/capability declarations.
 
 `artifact-x86` supplies Docker/systemd/cgroup v2/KVM/UFFD/netns/BPF; `artifact-arm` supplies the declared non-KVM execution profile. The x86 VM bootstrap keeps its existing per-job KVM udev/group setup and verifies actual KVM/UFFD access. Missing required capabilities and failed assertions fail the job. Workbench receipts bind image acquisition, resources, commands, exits, cache scope and cleanup; GitHub job/step timings provide restore/save and transport costs. Only owned instances are stopped. Diagnostics reject escaping symlinks and special files before host artifact upload; cache/output state is removed after evidence is retained.
 
@@ -550,6 +554,8 @@ Local contract checks: `make test-ci-tools test-release-tools test-perf-tools` w
 Supplemental self-hosted E2E restores its fixed sparse executor from a small same-run capsule produced by the trusted resolve job. Git packs the original commit, tree and blob objects into a fresh repository with no copied remote configuration or credentials; export attributes cannot rewrite or omit tracked bytes. The resolver passes the archive SHA-256 and expected Git tree through workflow outputs. Before any capsule code runs, bootstrap verifies that hash and the exact workflow SHA; restoration then checks the commit/tree, all Git objects, clean tracked files and unchanged sparse scope. Symlinks, gitlinks, special modes, oversized archives and unsafe paths fail closed. The pinned official download action has a five-minute bootstrap limit and restoration has three minutes. Hosted E2E retains its normal checkout. This avoids repeated Git connections and lazy fetches on supplemental runners; prepared products still use the bounded local downloader below.
 
 Artifact acquisition in the architecture jobs uses the local same-run download action. Each attempt has a 600-second wall-clock deadline starting before metadata resolution and covering response headers, transfer, compressed SHA-256 verification and extraction. At most three attempts use fresh signed URLs, connections and private directories, with 15/30-second backoff. Artifact IDs, producing jobs, sizes and digests are frozen after the first successful metadata response. Authentication, certificate, identity, digest, archive and unknown errors stop immediately; only typed transient transport failures and deadlines retry. Cancellation kills and reaps the worker before cleanup, and a verified directory is promoted only after the complete selection succeeds. The step limit is 35 minutes; existing overall job deadlines still apply. Logs contain phase, attempt and elapsed time, never runtime tokens or signed URLs. The Node entry receives the runner-provided same-run identity and invokes Python standard-library code, without installing packages or widening workflow permissions.
+
+The eight-runner ARM host keeps the existing artifact-cache LRU and active-transfer protection. Its service configuration caps retained ZIPs at 32 GiB and reserves 64 GiB of filesystem space for extracted workspaces and two Docker stores. The existing service accepts `--capacity-gib` and `--reserve-gib`; apply changes while transfers are idle. No second cleanup service is added. Existing task cleanup continues to reclaim each group's own containers, inputs and outputs.
 
 ## 7. Initial coverage and rollout evidence
 

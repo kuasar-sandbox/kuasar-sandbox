@@ -77,24 +77,17 @@ PY
 }
 
 install_readers() (
-    # Build only independent readers. Runtime packing uses the host package.
-    # Do not build or export mkfs.erofs here.
-    local archive="$KUASAR_HOSTED_ROOT/erofs-readers.tar.gz"
-    local source="$KUASAR_HOSTED_ROOT/erofs-readers"
-    download "https://codeload.github.com/erofs/erofs-utils/tar.gz/refs/tags/v${EROFS_VERSION}" "$archive" "$EROFS_SHA256"
-    mkdir -p "$source"
-    tar -xzf "$archive" --strip-components=1 -C "$source"
-    cd "$source"
-    ./autogen.sh
-    ./configure --disable-lz4 --disable-lzma --without-zlib \
-        --without-libzstd --without-libdeflate --without-xxhash \
-        --without-libcurl --without-openssl --without-libxml2 \
-        --without-json-c --without-libnl3 --disable-multithreading
-    make -C lib -j"$KUASAR_BUILD_JOBS"
-    make -C fsck -j"$KUASAR_BUILD_JOBS"
-    make -C dump -j"$KUASAR_BUILD_JOBS"
-    install -m 0755 fsck/fsck.erofs dump/dump.erofs "$KUASAR_HOSTED_ROOT/bin/"
-    install -m 0644 COPYING "$KUASAR_HOSTED_ROOT/erofs-readers.COPYING"
+    # The pinned trusted Workbench already built these exact native readers.
+    # Export them; never obtain verifier executables from a candidate image.
+    python3 - "$EROFS_VERSION" "$EROFS_SHA256" <<'PY'
+import json, sys
+from pathlib import Path
+pins = json.loads(Path('/usr/share/workbench/toolchains.json').read_text())['erofs_readers']
+assert pins == {'url': 'https://codeload.github.com/erofs/erofs-utils/tar.gz/refs/tags/v' + sys.argv[1],
+                'sha256': sys.argv[2]}, 'trusted Workbench reader source pin differs'
+PY
+    install -m 0755 /usr/local/bin/{fsck,dump}.erofs "$KUASAR_HOSTED_ROOT/bin/"
+    install -m 0644 /usr/share/workbench/erofs-readers.COPYING "$KUASAR_HOSTED_ROOT/erofs-readers.COPYING"
     local fsck_help dump_help
     fsck_help=$("$KUASAR_HOSTED_ROOT/bin/fsck.erofs" --help 2>&1)
     dump_help=$("$KUASAR_HOSTED_ROOT/bin/dump.erofs" --help 2>&1)
