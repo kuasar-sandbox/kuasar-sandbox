@@ -13,6 +13,9 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'ci/integration'))
 import go_module_policy as policy
+import checksums_lane
+import go_workspace
+import tag_sources
 
 TITLE = 'release: align internal Go module versions'
 CHECK = 'go-selection-check.yml'
@@ -343,12 +346,65 @@ def preflight_stable(c, plans, unstarted):
     print(f'==> checked Go alignment writer {actor} for {len(repositories)} consumer repositories')
 
 
+def complete_stable_graph(root, unit, expected):
+    """Resolve only the shipped pure-Go entry points; never compile or tidy all."""
+    owner = policy.UNITS[unit]
+    packages = list(checksums_lane.PACKAGES[owner])
+    if unit == 'runtime' and not (root / 'cmd/sandbox-init/main.go').is_file():
+        packages.remove('./cmd/sandbox-init')
+    env = checksums_lane.public_environment(root.parent)
+    # Reuse the caller's ordinary Go caches across immutable consumers/rescans.
+    # All registry/workspace settings still come from the public-only policy.
+    for name in ('GOMODCACHE', 'GOCACHE'):
+        env.pop(name)
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    env.update(GOTOOLCHAIN='local', GOOS='linux')
+    before = (root / 'go.mod').read_text()
+    document = json.loads(policy._edit('go', before, ['-json']))
+    if any(not row['New'].get('Version') for row in document.get('Replace') or []):
+        raise ValueError('Stable preparation cannot use local module replacements')
+    for arch in ('amd64', 'arm64'):
+        env['GOARCH'] = arch
+        subprocess.run(['go', 'list', '-mod=mod', '-deps', *packages], cwd=root,
+                       env=env, check=True, stdout=subprocess.DEVNULL, timeout=300)
+    validate(unit, (root / 'go.mod').read_text(), expected)
+    go_workspace.validate_build_list(root, expected, {}, env, 'go')
+    for arch in ('amd64', 'arm64'):
+        env['GOARCH'] = arch
+        subprocess.run(['go', 'list', '-mod=readonly', '-deps', *packages], cwd=root,
+                       env=env, check=True, stdout=subprocess.DEVNULL, timeout=180)
+
+
+@functools.lru_cache(maxsize=64)
+def stable_graph_files(unit, source_ref, sha, source, checksums, expected_items):
+    """Cache only this process's resolution of an exact immutable consumer."""
+    with tempfile.TemporaryDirectory(prefix='release-go-graph-') as temporary:
+        root = Path(temporary) / policy.UNITS[unit]
+        subprocess.run(['git', 'init', '-q', '--template=', str(root)], check=True)
+        tag_sources.git(root, 'config', 'core.hooksPath', '/dev/null')
+        tag_sources.git(root, 'remote', 'add', 'origin',
+                        'https://github.com/' + tag_sources.repository(unit) + '.git')
+        tag_sources.git(root, 'fetch', '-q', '--depth=1', '--no-tags', 'origin', 'refs/heads/' + source_ref)
+        if tag_sources.git(root, 'rev-parse', 'FETCH_HEAD') != sha:
+            raise ValueError('Stable consumer branch moved before graph preparation')
+        tag_sources.git(root, 'checkout', '-q', '--detach', 'FETCH_HEAD')
+        old = {'go.mod': source, 'go.sum': checksums}
+        for name, value in old.items():
+            path = root / name
+            if path.is_symlink() or (path.read_text() if path.exists() else '') != value:
+                raise ValueError('Stable consumer source changed: ' + name)
+        complete_stable_graph(root, unit, dict(expected_items))
+        return {name: (root / name).read_text() for name, value in old.items()
+                if (root / name).is_file() and (root / name).read_text() != value}
+
+
 def prepare_stable(c, plan, plans, confirm_unstarted):
     """Prepare one unpublished consumer after its actual Stable inputs exist.
 
-    Stable declarations were reviewed in the selection already. Only missing
-    checksums are added here; the caller retains the returned squash SHA before
-    starting this producer. No other consumer's provisional HEAD is frozen.
+    Stable declarations were reviewed in the selection already. Resolve their
+    actual CLI dependency graph before opening one complete candidate; the
+    caller retains its squash SHA before starting this producer.
     """
     if plan.unit.name == 'vmlinux':
         return plan.source_sha
@@ -382,15 +438,18 @@ def prepare_stable(c, plan, plans, confirm_unstarted):
     confirm()
     stable = stable_requirements(managed, dependencies)
     old_sum = read_file(c, plan.unit.repository, plan.source_sha, 'go.sum', optional=True)
-    new_sum = update_sums(old_sum, stable)
-    if new_sum == old_sum:
+    if not stable:
         return plan.source_sha
     if plan.action != 'publish' or plan.source_ref is None:
-        raise c.Deferred(f'{plan.unit.name} {plan.selected} needs a new source version for its Go checksums')
+        raise c.Deferred(f'{plan.unit.name} {plan.selected} needs an unpublished source for Go preparation')
     if c.branch_sha(plan.unit.repository, plan.source_ref) != plan.source_sha:
         raise c.Deferred(f'{plan.unit.name}: source moved before Stable Go preparation; rescan')
+    files = stable_graph_files(plan.unit.name, plan.source_ref, plan.source_sha,
+                               source, old_sum, tuple(sorted(expected.items())))
     confirm()
-    return ensure_pr(c, plan, plan.source_sha, {'go.sum': new_sum}, plan.selected,
+    if not files:
+        return plan.source_sha
+    return ensure_pr(c, plan, plan.source_sha, files, plan.selected,
                      dependencies, confirm, return_merged=True)
 
 
