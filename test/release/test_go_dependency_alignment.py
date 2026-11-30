@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -295,11 +296,25 @@ class StablePreparationTests(unittest.TestCase):
                          Mock(status=lambda tag: self.status)),
             patch.object(alignment, 'module_checksums', side_effect=sums),
             patch.object(alignment, 'ensure_pr', return_value='d' * 40),
+            patch.object(alignment, 'stable_graph_files', side_effect=self.graph_files),
         ]
         mocks = []
         for patcher in patchers:
             mocks.append(patcher.start()); self.addCleanup(patcher.stop)
-        self.download, self.submit = mocks[-2:]
+        self.download, self.submit, self.graph = mocks[-3:]
+
+    def graph_files(self, unit, ref, sha, source, checksums, expected):
+        updated = alignment.update_sums(checksums, {ACC: CORE})
+        return {'go.sum': updated} if updated != checksums else {}
+
+    def test_indirect_version_and_sums_are_submitted_together(self):
+        prepared = {'go.mod': self.manifest + '// indirect graph updated\n',
+                    'go.sum': 'complete graph sums\n'}
+        self.graph.side_effect = None
+        self.graph.return_value = prepared
+        alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
+        self.assertEqual(self.submit.call_args.args[3], prepared)
+        self.submit.assert_called_once()
 
     def test_no_checksum_request_or_pr_until_public_dependency_is_complete(self):
         self.status = coordinator.ReleaseStatus(None, None, False)
@@ -344,7 +359,7 @@ class StablePreparationTests(unittest.TestCase):
         self.download.assert_not_called()
         self.submit.assert_not_called()
 
-    def test_producer_start_during_checksum_download_prevents_pr_mutation(self):
+    def test_producer_start_during_graph_preparation_prevents_pr_mutation(self):
         self.guard.side_effect = [None, coordinator.Pending('producer started')]
         with self.assertRaisesRegex(coordinator.Pending, 'producer started'):
             alignment.prepare_stable(coordinator, self.consumer, self.plans, self.guard)
@@ -386,6 +401,46 @@ class StablePreparationTests(unittest.TestCase):
         self.checksums = '\n'.join(sorted(sums(ACC, CORE))) + '\n'
         with patch.object(alignment, 'writer_read', side_effect=AssertionError('unneeded writer lookup')):
             alignment.preflight_stable(coordinator, self.plans, ['runtime'])
+
+class StableGraphTests(unittest.TestCase):
+    def test_minimal_cli_graph_updates_indirect_version_and_is_readonly_afterward(self):
+        # A real Go file proxy reproduces the v0.2.0 indirect dependency failure,
+        # without compiling products or downloading real external dependencies.
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            proxy, root = base / 'proxy', base / 'guest-runtime'
+            root.mkdir()
+            dep = 'example.test/dbus'
+            def module(name, version, imports='', requires=''):
+                target = proxy / name / '@v'
+                target.mkdir(parents=True, exist_ok=True)
+                mod = f'module {name}\ngo 1.22\n' + requires
+                (target / (version + '.mod')).write_text(mod)
+                (target / (version + '.info')).write_text(json.dumps({'Version': version, 'Time': '2026-11-01T00:00:00Z'}))
+                with zipfile.ZipFile(target / (version + '.zip'), 'w') as archive:
+                    archive.writestr(name + '@' + version + '/go.mod', mod)
+                    archive.writestr(name + '@' + version + '/lib.go', 'package lib\n' + imports)
+            module(dep, 'v1.0.0')
+            module(dep, 'v1.1.0')
+            module(ACC, CORE, 'import _ "' + dep + '"\n', 'require ' + dep + ' v1.1.0\n')
+            (root / 'go.mod').write_text('module github.com/kuasar-sandbox/guest-runtime\ngo 1.22\n'
+                + f'require {ACC} {CORE}\nrequire {dep} v1.0.0 // indirect\n')
+            entry = root / 'cmd/flatten-ctl'
+            entry.mkdir(parents=True)
+            (entry / 'main.go').write_text('package main\nimport _ "' + ACC + '"\nfunc main() {}\n')
+            caches = {'GOMODCACHE': str(base / 'modules'), 'GOCACHE': str(base / 'build-cache')}
+            env = alignment.checksums_lane.public_environment(base)
+            env.update(GOPROXY=proxy.as_uri(), GOSUMDB='off')
+            with patch.object(alignment.checksums_lane, 'public_environment', return_value=env), patch.dict(os.environ, caches):
+                alignment.complete_stable_graph(root, 'runtime', {ACC: CORE})
+                mod, sums_text = (root / 'go.mod').read_text(), (root / 'go.sum').read_text()
+                self.assertIn(dep + ' v1.1.0 // indirect', mod)
+                self.assertIn(dep + ' v1.1.0 h1:', sums_text)
+                self.assertNotIn(dep + ' v1.0.0 h1:', sums_text)
+                alignment.complete_stable_graph(root, 'runtime', {ACC: CORE})
+                self.assertEqual((mod, sums_text), ((root / 'go.mod').read_text(), (root / 'go.sum').read_text()))
+                self.assertFalse((root / 'flatten-ctl').exists())
+
 
 if __name__ == '__main__':
     unittest.main()
