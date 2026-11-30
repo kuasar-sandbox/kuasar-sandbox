@@ -16,7 +16,7 @@ import preview_coordinator as coordinator
 
 ACC = 'github.com/kuasar-sandbox/accelerator'
 CON = 'github.com/kuasar-sandbox/connector'
-CORE, OLD = 'v0.2.0', 'v0.1.1'
+CORE, OLD = 'v0.3.0', 'v0.1.1'
 PRE = CORE + '-preview.20261112.2'
 BASE, HEAD, TRUSTED = 'b' * 40, 'a' * 40, 'c' * 40
 CHECKSUM = 'h1:' + 'A' * 43 + '='
@@ -59,7 +59,7 @@ class AlignmentTests(unittest.TestCase):
                 (root / unit).mkdir()
                 (root / unit / 'go.mod').write_text('module github.com/kuasar-sandbox/' + unit + '\n')
             (root / 'sandboxer' / 'go.mod').write_text('module example.test/consumer\nrequire ' + CON + ' ' + OLD + ' // indirect\n')
-            with self.assertRaisesRegex(ValueError, 'sandboxer.*connector.*v0.1.1 -> v0.2.0'):
+            with self.assertRaisesRegex(ValueError, 'sandboxer.*connector.*v0.1.1 -> v0.3.0'):
                 alignment.selected_files(root, {'sandboxer': PRE, 'connector': CORE})
             alignment.selected_files(root, {'sandboxer': PRE, 'connector': OLD})
 
