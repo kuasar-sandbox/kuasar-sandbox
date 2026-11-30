@@ -38,6 +38,55 @@ sys.modules[FORMAL_SPEC.name] = formal
 FORMAL_SPEC.loader.exec_module(formal)
 
 
+class PlatformDeliveryChanges(unittest.TestCase):
+    def setUp(self):
+        self.repository = selection_fixtures.Repository()
+        self.addCleanup(self.repository.close)
+        self.components = {name: ('runtime-v0.2.0' if name == 'runtime' else
+                                 'vmlinux-v0.1.7' if name == 'vmlinux' else 'v0.2.0')
+                           for name in coordinator.selection.UNITS}
+        self.manifest = 'version: release-v0.2.0\ndelivery: node-infra-v2\ncomponents:\n' + ''.join(
+            f'  {name}: {version}\n' for name, version in self.components.items())
+        self.before = self.repository.commit_files('published Stable', {
+            'releases/release.yaml': self.manifest,
+            'releases/daily-preview.yaml': self.manifest,
+            'release/inputs/guide-inputs.yaml': '["docs/quickstart.md"]\n',
+            'docs/release.md': 'Release maintenance\n', 'docs/release_zh.md': 'Release maintenance zh\n',
+        })
+
+    def changed(self, files, components=None):
+        head = self.repository.commit_files('next selection', files)
+        status = coordinator.ReleaseStatus({}, self.before, True)
+        with mock.patch.object(coordinator, 'PLATFORM_ROOT', self.repository.root), \
+             mock.patch.object(coordinator, 'PLATFORM_SHA', head):
+            return coordinator.platform_changed_since('release-v0.2.0',
+                self.components if components is None else components, status=status)
+
+    def test_version_floor_and_unshipped_release_guides_do_not_publish(self):
+        self.assertFalse(self.changed({
+            'releases/daily-preview.yaml': self.manifest.replace('version: release-v0.2.0', 'version: release-v0.3.0') +
+                'component_next_versions:\n  sandboxer: v0.3.0\n',
+            'docs/release.md': 'main targets 0.3.0\n',
+            'docs/release_zh.md': 'maintenance targets 0.2.1\n',
+        }))
+
+    def test_component_selection_and_delivery_changes_still_publish(self):
+        selected = dict(self.components, sandboxer='v0.2.1')
+        self.assertTrue(self.changed({'releases/daily-preview.yaml': self.manifest.replace('sandboxer: v0.2.0', 'sandboxer: v0.2.1')}, selected))
+        self.assertTrue(self.changed({'releases/daily-preview.yaml': self.manifest.replace('node-infra-v2', 'node-infra-v1')}))
+
+    def test_delivered_guide_recipe_test_and_unknown_paths_still_publish(self):
+        for name in ('docs/quickstart.md', 'workbench/Dockerfile', 'test/e2e/new-case.sh', 'new-input'):
+            with self.subTest(name=name):
+                self.assertTrue(self.changed({name: 'changed\n'}))
+
+    def test_release_guide_exclusion_respects_the_delivery_declaration(self):
+        self.assertTrue(self.changed({
+            'release/inputs/guide-inputs.yaml': '["docs/quickstart.md", "docs/release.md"]\n',
+            'docs/release.md': 'now delivered\n',
+        }))
+
+
 class PreviewCoordinatorTest(unittest.TestCase):
     def setUp(self):
         coordinator._cleanup_dispatches.clear()
@@ -233,7 +282,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
                     ),
                     mock.patch.object(
                         coordinator, "platform_release",
-                        side_effect=[empty, published if complete else empty],
+                        side_effect=[empty, published if complete else empty, empty],
                     ),
                     mock.patch.object(coordinator, "active_aggregate_run", return_value=None),
                     mock.patch.object(coordinator, "active_delete_run", return_value=None),
@@ -247,6 +296,58 @@ class PreviewCoordinatorTest(unittest.TestCase):
                 render.assert_called_once_with(
                     base, "release-v1.2.2", "20260909", current if complete else prior, {}, {}
                 )
+
+    def next_line(self, source_ref, base, *, recover=False, component_changed=False):
+        configured = {'accelerator': 'v0.2.0'}
+        plan = coordinator.Plan(coordinator.UNIT_BY_NAME['accelerator'], 'v0.2.0', 'main',
+                                'a' * 40, 'v0.2.0', 'v0.3.0-preview.20261130' if component_changed else 'v0.2.0',
+                                'publish' if component_changed else 'reuse')
+        empty = coordinator.ReleaseStatus(None, None, False)
+        stable = coordinator.ReleaseStatus({}, 'a' * 40, True)
+        changed = mock.Mock(return_value=False)
+        persist = mock.Mock(return_value='c' * 40)
+        converge = mock.Mock(return_value='published')
+        with (
+            mock.patch.multiple(coordinator,
+                PLATFORM_REF=source_ref, PLATFORM_SHA='b' * 40, TODAY='20261130',
+                validate_environment=mock.Mock(), manifest_next_versions=mock.Mock(return_value={}),
+                manifest_values=mock.Mock(return_value=(base, 'release-v0.2.0', 'preview.20261130', None, configured)),
+                release_version=mock.Mock(return_value='release-v0.2.0'),
+                platform_release=mock.Mock(side_effect=[stable, empty]),
+                active_aggregate_run=mock.Mock(return_value=None), active_release_run=mock.Mock(return_value=None),
+                plan_units=mock.Mock(return_value={'accelerator': plan}), confirm_producer=mock.Mock(),
+                platform_changed_since=changed, aggregate_runs=mock.Mock(return_value=[]),
+                resume_publish=mock.Mock(return_value=recover), aggregate_completed=mock.Mock(return_value=True),
+                persist_manifest=persist, render_manifest=mock.Mock(return_value='manifest'),
+                converge_until_deadline=converge),
+            mock.patch.object(coordinator.go_dependency_alignment, 'check_plans'),
+            mock.patch.object(coordinator.go_dependency_alignment, 'confirm_inputs'),
+        ):
+            if recover:
+                with self.assertRaisesRegex(coordinator.Pending, 'recover the original'):
+                    coordinator.main()
+            else:
+                self.assertEqual(coordinator.main(), 'published' if component_changed else 'unchanged')
+            if component_changed:
+                changed.assert_not_called()
+                persist.assert_called_once()
+                converge.assert_called_once()
+            else:
+                changed.assert_called_once_with('release-v0.2.0', configured, status=stable)
+                persist.assert_not_called()
+                converge.assert_not_called()
+
+    def test_new_mainline_uses_complete_predecessor_without_bootstrap_preview(self):
+        self.next_line('main', 'release-v0.3.0')
+
+    def test_new_maintenance_line_uses_complete_predecessor_without_bootstrap_preview(self):
+        self.next_line('release/v0.2.x', 'release-v0.2.1')
+
+    def test_accepted_publication_is_recovered_before_reporting_unchanged(self):
+        self.next_line('main', 'release-v0.3.0', recover=True)
+
+    def test_changed_component_still_selects_a_new_preview(self):
+        self.next_line('main', 'release-v0.3.0', component_changed=True)
 
     def test_formal_coordinator_polls_after_pending_api_convergence(self) -> None:
         plans: dict[str, coordinator.Plan] = {}
@@ -551,7 +652,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
 
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_aggregate_lookup_is_exact_for_selected_source(self, live_head) -> None:
-        version = "release-v0.2.2-preview.20260831"
+        version = "release-v0.3.2-preview.20260831"
         sha = "d" * 40
         empty = coordinator.ReleaseStatus(None, None, False)
         other = {
@@ -584,7 +685,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
 
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_failed_aggregate_redispatches_a_fresh_exact_stage(self, live_head) -> None:
-        version = "release-v0.2.2-preview.20260831"
+        version = "release-v0.3.2-preview.20260831"
         sha = "d" * 40
         empty = coordinator.ReleaseStatus(None, None, False)
         failed = {
@@ -620,7 +721,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
 
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_aggregate_history_does_not_spend_current_invocation_budget(self, live_head):
-        version, sha = "release-v0.2.2-preview.20260831", "d" * 40
+        version, sha = "release-v0.3.2-preview.20260831", "d" * 40
         failed = dict(id=20, status="completed", conclusion="failure", run_attempt=99,
                       display_title=coordinator.aggregate_run_title(version, sha))
         with mock.patch.object(coordinator, "platform_release", return_value=coordinator.ReleaseStatus(None, None, False)), \
@@ -963,7 +1064,7 @@ components:
 
     def test_aggregate_cli_enforces_branch_ownership_for_stable_and_preview(self):
         for suffix in ("", "-preview.20261113"):
-            for core, owner, other in (("0.1.15", "release/v0.1.x", "main"), ("0.2.0", "main", "release/v0.2.x")):
+            for core, owner, other in (("0.1.15", "release/v0.1.x", "main"), ("0.2.1", "release/v0.2.x", "main"), ("0.3.0", "main", "release/v0.3.x")):
                 command = [sys.executable, str(coordinator.CONTROL_ROOT / "release/selection.py"),
                            "--validate-publication-source", "release-v" + core + suffix]
                 with self.subTest(core=core, suffix=suffix):
@@ -2053,8 +2154,8 @@ class StableComponentPreparationTest(unittest.TestCase):
         self.heads = {name: digit * 40 for name, digit in
                       [('accelerator', '1'), ('connector', '2'), ('runtime', '3'), ('sandboxer', '4')]}
         self.plans = {name: coordinator.Plan(coordinator.UNIT_BY_NAME[name],
-                      'runtime-v0.2.0' if name == 'runtime' else 'v0.2.0', 'main', sha,
-                      'v0.2.0', 'runtime-v0.2.0' if name == 'runtime' else 'v0.2.0', 'publish')
+                      'runtime-v0.3.0' if name == 'runtime' else 'v0.3.0', 'main', sha,
+                      'v0.3.0', 'runtime-v0.3.0' if name == 'runtime' else 'v0.3.0', 'publish')
                       for name, sha in self.heads.items()}
         self.statuses = {name: coordinator.ReleaseStatus(None, None, False) for name in self.plans}
         self.runs = {name: [] for name in self.plans}
@@ -2093,7 +2194,7 @@ class StableComponentPreparationTest(unittest.TestCase):
             self.statuses[name] = coordinator.ReleaseStatus({}, self.plans[name].source_sha, True)
 
     def step(self):
-        return formal.converge_components(self.plans, 'release-v0.2.0', self.platform)
+        return formal.converge_components(self.plans, 'release-v0.3.0', self.platform)
 
     def test_dependency_order_uses_each_checksum_merge_before_producer_dispatch(self):
         self.assertFalse(self.step())
@@ -2122,7 +2223,7 @@ class StableComponentPreparationTest(unittest.TestCase):
     def test_changed_dependency_tuple_cannot_replace_started_producer(self):
         self.finish('accelerator', 'connector')
         title = coordinator.release_run_title(self.plans['runtime'], self.plans)
-        self.runs['runtime'] = [{'display_title': title.replace('accelerator=v0.2.0', 'accelerator=v0.1.12'), 'status': 'in_progress'}]
+        self.runs['runtime'] = [{'display_title': title.replace('accelerator=v0.3.0', 'accelerator=v0.1.12'), 'status': 'in_progress'}]
         with self.assertRaisesRegex(coordinator.Deferred, 'another dependency selection'):
             self.step()
         self.assertFalse(any(row[1] == 'runtime' for row in self.events))
@@ -2132,16 +2233,16 @@ class StableComponentPreparationTest(unittest.TestCase):
         old = self.plans['runtime'].source_sha
         status = coordinator.ReleaseStatus({'draft': True}, old, False)
         self.runs['runtime'] = [{'display_title': coordinator.release_run_title(self.plans['runtime'], self.plans), 'status': 'in_progress'}]
-        self.assertEqual(formal.producer_state(unit, 'runtime-v0.2.0', status)[1], old)
-        self.runs['runtime'].append({'display_title': 'Release runtime-v0.2.0 @' + 'b' * 40 + ' [accelerator=v0.2.0]', 'status': 'in_progress'})
+        self.assertEqual(formal.producer_state(unit, 'runtime-v0.3.0', status)[1], old)
+        self.runs['runtime'].append({'display_title': 'Release runtime-v0.3.0 @' + 'b' * 40 + ' [accelerator=v0.3.0]', 'status': 'in_progress'})
         with self.assertRaisesRegex(coordinator.Deferred, 'conflicting producer sources'):
-            formal.producer_state(unit, 'runtime-v0.2.0', status)
+            formal.producer_state(unit, 'runtime-v0.3.0', status)
 
     def test_completed_release_does_not_reaudit_old_attempts(self):
         unit = coordinator.UNIT_BY_NAME['runtime']
         status = coordinator.ReleaseStatus({}, self.plans['runtime'].source_sha, True)
         with mock.patch.object(coordinator, 'release_runs', side_effect=AssertionError('historical audit')):
-            self.assertEqual(formal.producer_state(unit, 'runtime-v0.2.0', status), (status, status.tag_sha, []))
+            self.assertEqual(formal.producer_state(unit, 'runtime-v0.3.0', status), (status, status.tag_sha, []))
 
     def test_pending_checksum_pr_does_not_dispatch_its_consumer(self):
         self.finish('accelerator', 'connector')
@@ -2154,7 +2255,7 @@ class StableComponentPreparationTest(unittest.TestCase):
     def test_old_unaccepted_failure_does_not_lock_source_or_skip_sum_preparation(self):
         self.finish('accelerator', 'connector')
         self.runs['runtime'] = [{'id': 7, 'status': 'completed', 'conclusion': 'failure',
-                                'display_title': 'Release runtime-v0.2.0 @' + 'a' * 40 + ' [accelerator=v0.2.0]'}]
+                                'display_title': 'Release runtime-v0.3.0 @' + 'a' * 40 + ' [accelerator=v0.3.0]'}]
         with mock.patch.object(coordinator, 'paginated', return_value=[
                 {'id': 1, 'name': 'preflight', 'status': 'completed', 'conclusion': 'failure'},
                 {'id': 2, 'name': 'publish', 'status': 'completed', 'conclusion': 'skipped'}]):
@@ -2169,14 +2270,14 @@ class StableComponentPreparationTest(unittest.TestCase):
                 ['preflight', 'build (x86_64, ubuntu-24.04)', 'build (aarch64, ubuntu-24.04-arm)'])]
         jobs.append(dict(id=4, name='publish', status='completed', conclusion='failure'))
         artifacts = [dict(name=name, expired=False) for name in ['runtime-workbench-7',
-                     'runtime-release-runtime-v0.2.0-x86_64-7', 'runtime-release-runtime-v0.2.0-aarch64-7']]
+                     'runtime-release-runtime-v0.3.0-x86_64-7', 'runtime-release-runtime-v0.3.0-aarch64-7']]
         with mock.patch.object(coordinator, 'paginated', side_effect=lambda endpoint, key: jobs if key == 'jobs' else artifacts):
-            self.assertTrue(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+            self.assertTrue(formal.retained_producer(unit, 'runtime-v0.3.0', run))
             artifacts[-1]['expired'] = True
-            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.3.0', run))
             artifacts[-1]['expired'] = False
             jobs[1]['conclusion'] = 'failure'
-            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.2.0', run))
+            self.assertFalse(formal.retained_producer(unit, 'runtime-v0.3.0', run))
 
     def test_known_checksum_merge_waits_across_polls_then_uses_exact_merge(self):
         self.finish('accelerator', 'connector')
@@ -2206,8 +2307,8 @@ class StableComponentPreparationTest(unittest.TestCase):
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
         components = '\n'.join(f'  {unit.name}: ' + ('runtime-' if unit.name == 'runtime' else 'vmlinux-' if unit.name == 'vmlinux' else '')
-                               + ('v0.1.7' if unit.name == 'vmlinux' else 'v0.2.0') for unit in coordinator.UNITS)
-        manifest = ('delivery: node-infra-v2\nversion: release-v0.2.0\ncomponents:\n' + components +
+                               + ('v0.1.7' if unit.name == 'vmlinux' else 'v0.3.0') for unit in coordinator.UNITS)
+        manifest = ('delivery: node-infra-v2\nversion: release-v0.3.0\ncomponents:\n' + components +
                     '\nnotes:\n  mode: fixed\n  body: |\n    # Reviewed release\n')
         preview = manifest.replace('components:\n', 'preview_version: preview.20261128\ncomponents:\n')
         source = repository.commit_files('planned Stable', {'releases/release.yaml': manifest,
@@ -2224,7 +2325,7 @@ class StableComponentPreparationTest(unittest.TestCase):
             self.assertEqual(kwargs['source_shas']['sandboxer'], self.merges['sandboxer'])
             return 'f' * 40
         with (mock.patch.object(formal, 'ROOT', repository.root),
-              mock.patch.dict(formal.os.environ, RELEASE_VERSION='release-v0.2.0', PLATFORM_REF='main', PLATFORM_SHA=source),
+              mock.patch.dict(formal.os.environ, RELEASE_VERSION='release-v0.3.0', PLATFORM_REF='main', PLATFORM_SHA=source),
               mock.patch.object(formal, 'existing_publication', return_value=formal.PublicationState.NEW),
               mock.patch.object(coordinator, 'branch_sha', side_effect=lambda repo, ref:
                                 source if repo == coordinator.PLATFORM_REPOSITORY else 'a' * 40),

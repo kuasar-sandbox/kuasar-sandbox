@@ -244,7 +244,8 @@ class FixedInputs(unittest.TestCase):
         for suffix in ('', '-preview.20261113'):
             for unit, version, source_ref in (
                 ('connector', 'v0.1.16', 'main'),
-                ('runtime', 'runtime-v0.2.0', 'release/v0.2.x'),
+                ('runtime', 'runtime-v0.2.1', 'main'),
+                ('connector', 'v0.3.0', 'release/v0.3.x'),
                 ('vmlinux', 'vmlinux-v0.1.7', 'release/v0.1.x'),
             ):
                 with self.subTest(unit=unit, suffix=suffix), self.assertRaisesRegex(ValueError, 'must be published from'):
@@ -252,7 +253,8 @@ class FixedInputs(unittest.TestCase):
                                    subject.tag_sources.repository(unit), self.root / 'denied.tar')
             for unit, version, source_ref in (
                 ('connector', 'v0.1.16', 'release/v0.1.x'),
-                ('runtime', 'runtime-v0.2.0', 'main'),
+                ('runtime', 'runtime-v0.2.1', 'release/v0.2.x'),
+                ('connector', 'v0.3.0', 'main'),
                 ('vmlinux', 'vmlinux-v0.1.7', 'main'),
             ):
                 subject.tag_sources.selection.validate_publication_source(version + suffix, source_ref)
