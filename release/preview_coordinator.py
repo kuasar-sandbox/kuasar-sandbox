@@ -990,8 +990,10 @@ def platform_release(tag: str) -> ReleaseStatus:
     return ReleaseStatus(release, sha, complete)
 
 
-def platform_changed_since(tag: str) -> bool:
-    status = platform_release(tag)
+def platform_changed_since(tag: str, components: dict[str, str],
+                           *, status: ReleaseStatus | None = None) -> bool:
+    """Version planning and unshipped release guides do not create products."""
+    status = platform_release(tag) if status is None else status
     if not status.complete or status.tag_sha is None:
         return True
     result = run(
@@ -1001,7 +1003,32 @@ def platform_changed_since(tag: str) -> bool:
     )
     if result.returncode != 0:
         raise Deferred(f"{tag} is not on the first-parent platform source line")
-    return status.tag_sha != PLATFORM_SHA
+    relative = 'releases/daily-preview.yaml' if '-preview.' in tag else 'releases/release.yaml'
+    before = selection.read_simple_yaml(
+        run(['git', 'show', f'{status.tag_sha}:{relative}'], cwd=PLATFORM_ROOT).stdout, relative)
+    current = selection.read_simple_yaml(
+        (PLATFORM_ROOT / 'releases/daily-preview.yaml').read_text(), 'releases/daily-preview.yaml')
+    if before['components'] != components or selection.delivery(before, relative) != selection.delivery(current, relative):
+        return True
+    paths = set(run(['git', 'diff', '--name-only', '-z', status.tag_sha, PLATFORM_SHA],
+                    cwd=PLATFORM_ROOT).stdout.split('\0')) - {''}
+    paths -= {'releases/release.yaml', 'releases/daily-preview.yaml'}
+    guides = {'docs/release.md', 'docs/release_zh.md'}
+    if paths & guides:
+        # Keep this exclusion narrow. Delivered guides, recipes, tests and
+        # unknown paths still select a new aggregate. Old layouts fail closed.
+        declared = set()
+        for revision in (status.tag_sha, PLATFORM_SHA):
+            result = run(['git', 'show', f'{revision}:release/inputs/guide-inputs.yaml'],
+                         cwd=PLATFORM_ROOT, check=False)
+            if result.returncode:
+                return True
+            values = json.loads(result.stdout)
+            if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+                return True
+            declared.update(values)
+        paths -= guides - declared
+    return bool(paths)
 
 
 def render_manifest(
@@ -1515,12 +1542,20 @@ def main(deadline: float | None = None) -> str:
     go_dependency_alignment.check_plans(sys.modules[__name__], plans, next_versions,
                                        date=date, before_alignment=retain_existing_publishers)
     changed = any(plans[name].selected != configured[name] for name in configured)
-    if current_status.complete:
-        changed = changed or platform_changed_since(current_aggregate)
-        if not changed:
-            if not aggregate_completed(current_aggregate, current_status.tag_sha):
-                raise Pending(f"finish the original {current_aggregate} before reporting unchanged")
-            print(f"==> no source changes since {current_aggregate}; keep maintained preview")
+    if not changed:
+        # A new version line can use its explicit complete predecessor, just
+        # like the read-only CI baseline resolver. No bootstrap Preview needed.
+        baseline = current_aggregate if current_status.complete else (
+            f'{base}-{previous_preview}' if previous_preview else previous)
+        status = current_status if current_status.complete else (
+            formal_status if baseline == formal else platform_release(baseline) if baseline else None)
+        selected = {name: plan.selected for name, plan in plans.items()}
+        if baseline and status is not None and status.complete and not platform_changed_since(
+                baseline, selected, status=status):
+            retain_existing_publishers()
+            if not aggregate_completed(baseline, status.tag_sha):
+                raise Pending(f"finish the original {baseline} before reporting unchanged")
+            print(f"==> no delivery changes since {baseline}; keep the next version target without publishing")
             return "unchanged"
 
     if time.monotonic() >= deadline:
