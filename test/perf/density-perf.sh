@@ -348,6 +348,7 @@ boot:
     base: ${BLK0_REF}
     overlay:
       diff: file://${WORK}/${sid}.diff
+      diff_template: file://${WORK}/diff.template
 launch:
   exec: /usr/local/bin/python3
   env:
@@ -540,6 +541,13 @@ done
 host_baseline_avail=$(read_avail)
 host_oom_base=$(awk '$1=="oom_kill" {print $2}' /proc/vmstat); host_oom_base=${host_oom_base:-0}
 
+# ---- prepare shared immutable ext4 template for active v3 diffstore upper layers ----
+DIFF_TEMPLATE="$WORK/diff.template"
+if ! [ -f "$DIFF_TEMPLATE" ]; then
+    truncate -s 1G "$DIFF_TEMPLATE"
+    mkfs.ext4 -q -F -O ^has_journal "$DIFF_TEMPLATE"
+fi
+
 # ---- launch sandboxes ----
 say " BOOT"
 launch_t0=$(date +%s.%N)
@@ -555,8 +563,7 @@ for i in $(seq 1 "$N"); do
     mkdir -p "/sys/fs/cgroup/sandboxes/$sid"
     ip tuntap add "${sid}-tap" mode tap 2>/dev/null || true
     ip link set "${sid}-tap" up
-    truncate -s 1G "$WORK/${sid}.diff"
-    mkfs.ext4 -q -F -O ^has_journal "$WORK/${sid}.diff"
+    rm -f -- "$WORK/${sid}.diff"
     emit_yaml "$sid" "$sb_cap" "$sb_floor" "$sb_burst" "$sb_rmin" "$sb_rmax"
     "$BIN/sandbox-ctl" run \
         --config "$WORK/$sid.yaml" \
