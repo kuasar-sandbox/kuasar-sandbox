@@ -5,7 +5,7 @@ preview_version: preview.20261203
 components:
   accelerator: v0.2.1-preview.20261203
   connector: v0.2.0
-  sandboxer: v0.2.0
+  sandboxer: v0.2.1-preview.20261203
   orchestrator: v0.2.0
   runtime: runtime-v0.2.1-preview.20261203
   vmlinux: vmlinux-v0.1.7
@@ -32,7 +32,7 @@ notes:
     |---|---|
     | `accelerator` | `v0.2.1-preview.20261203` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.0` |
+    | `sandboxer` | `v0.2.1-preview.20261203` |
     | `orchestrator` | `v0.2.0` |
     | `runtime` | `runtime-v0.2.1-preview.20261203` |
     | `vmlinux` | `vmlinux-v0.1.7` |
@@ -53,7 +53,9 @@ notes:
 
     ### sandboxer
 
-    Selected version unchanged: `v0.2.0`.
+    Updated from `v0.2.0` to `v0.2.1-preview.20261203`.
+
+    Preserve historical Runtime filenames when capturing and restoring snapshots. Optional `resources.network.bandwidth` and `resources.network.pps` control each direction of virtio-net traffic independently, with current host policy applied at cold start or memory restore. See [Sandboxer #505](https://github.com/kuasar-sandbox/sandboxer/pull/505) and [#508](https://github.com/kuasar-sandbox/sandboxer/pull/508).
 
     ### orchestrator
 
