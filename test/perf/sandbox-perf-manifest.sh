@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # sandbox-perf-manifest.sh — comprehensive perf matrix for the manifest://
-# data path: cold-start + snapshot --upload + restore manifest:// in
+# data path: cold-start + snapshot + publish + restore manifest:// in
 # both cold-L1 and hot-L1 cache states.
 #
 # Daemon model:
@@ -14,8 +14,8 @@
 # Scenarios driven (each runs N iterations, median + min/max reported):
 #   1. cold-start manifest://  (cold L1)   — first VM ever
 #   2. cold-start manifest://  (hot L1)    — chunks cached from prior runs
-#   3. snapshot --upload       (no dedup)  — first upload of a fresh sandbox
-#   4. snapshot --upload       (dedup)     — same sandbox, same content, second upload
+#   3. snapshot + publish       (no dedup)  — first upload of a fresh sandbox
+#   4. snapshot + publish       (dedup)     — same frozen snapshot, second publication
 #   5. restore manifest://     (cold L1)   — first restore after upload (cache cold)
 #   6. restore manifest://     (hot L1)    — second+ restore (cache warm)
 #
@@ -529,71 +529,15 @@ start_long_sandbox() {
     return 1
 }
 
-run_upload_iter() {
-    local tag="$1"; local i="$2"; local sbpid="$3"; local d="$4"
-    local snap_log="$d/snap-$tag-$i.log"
-    local t0
-    t0=$(date +%s%N)
-    local key
-    if ! key=$("$BIN/sandbox-ctl" snapshot \
-        --sandbox-id "$(basename "$d" | sed 's/long-//')" \
-        --upload \
-        --run-root "$d/runtime" \
-        --resume=true 2>"$snap_log"); then
-        echo "snapshot upload $tag iter $i failed" >&2
-        sed -n '1,120p' "$snap_log" >&2
-        return 1
-    fi
-    if [[ ! "$key" =~ ^[0-9a-f]{64}$ ]]; then
-        echo "snapshot upload $tag iter $i returned invalid manifest key: $key" >&2
-        sed -n '1,120p' "$snap_log" >&2
-        return 1
-    fi
-    local t_end
-    t_end=$(date +%s%N)
-    local wall_ms
-    wall_ms=$(awk "BEGIN{printf \"%.1f\", ($t_end - $t0) / 1000000.0}")
-    local upload_line snapshot_line
-    upload_line=$(grep -m1 'upload OK; Sandbox E stored=' "$snap_log") || {
-        echo "snapshot upload $tag iter $i did not report chunk statistics" >&2
-        sed -n '1,120p' "$snap_log" >&2
-        return 1
-    }
-    if [[ ! "$upload_line" =~ Sandbox[[:space:]]E[[:space:]]stored=([0-9]+)[[:space:]]dedup=([0-9]+),[[:space:]]Snapshot[[:space:]]S[[:space:]]stored=([0-9]+)[[:space:]]dedup=([0-9]+)$ ]]; then
-        echo "snapshot upload $tag iter $i returned malformed chunk statistics: $upload_line" >&2
-        return 1
-    fi
-    local sandbox_stored="${BASH_REMATCH[1]}"
-    local sandbox_dedup="${BASH_REMATCH[2]}"
-    local snap_stored="${BASH_REMATCH[3]}"
-    local snap_dedup="${BASH_REMATCH[4]}"
-    local sandbox_total snap_total
-    sandbox_total=$((sandbox_stored + sandbox_dedup))
-    snap_total=$((snap_stored + snap_dedup))
-
-    snapshot_line=$(grep -m1 '^snapshot upload done:' "$snap_log") || {
-        echo "snapshot upload $tag iter $i did not report memory statistics" >&2
-        return 1
-    }
-    if [[ ! "$snapshot_line" =~ resident=([0-9]+) ]]; then
-        echo "snapshot upload $tag iter $i returned malformed memory statistics: $snapshot_line" >&2
-        return 1
-    fi
-    local mem_resident="${BASH_REMATCH[1]}"
-    python3 - <<PY
-import json
-print(json.dumps({
-    "tag": "$tag",
-    "iter": $i,
-    "wall_ms": float("$wall_ms"),
-    "snap_key": "$key",
-    "snap_total": int("${snap_total:-0}"),
-    "snap_dedup": int("${snap_dedup:-0}"),
-    "sandbox_total": int("${sandbox_total:-0}"),
-    "sandbox_dedup": int("${sandbox_dedup:-0}"),
-    "memory_resident_bytes": int("${mem_resident:-0}"),
-}))
-PY
+run_publish_iter() {
+    local tag="$1" i="$2" sbpid="$3" d="$4"
+    # --reuse fixes the frozen input for dedup iterations. Fresh sandboxes use
+    # fresh directories, so their first publication includes capture cost.
+    python3 "$(dirname "$0")/capture_publish.py" \
+        --binary "$BIN/sandbox-ctl" --owner-pid "$sbpid" --sid "$(basename "$d" | sed 's/long-//')" \
+        --run-root "$d/runtime" --directory "$d/capture-publish" \
+        --manifest-config "$WORK/accelerator.yaml" --label "$tag-$i" --reuse --resume \
+      | python3 -c 'import json,sys; r=json.load(sys.stdin); r.update(tag=sys.argv[1],iter=int(sys.argv[2])); print(json.dumps(r))' "$tag" "$i"
 }
 
 run_restore_iter() {
@@ -710,7 +654,11 @@ if "wall_exit_ms" in keys:
     print(f"  blk0 read:            reqs={int(med('blk0_reqs') or 0)} p50={fmt(med('blk0_p50_us'),'µs')} p99={fmt(med('blk0_p99_us'),'µs')} load_coverage={fmt(med('blk0_load_pct'),'%')}")
     print(f"  go runtime:           numGC={int(med('go_num_gc') or 0)} pause={fmt(med('go_gc_pause_ms'),'ms')} total_alloc={fmt(med('go_total_alloc_mb'),'MiB')}")
 elif "snap_total" in keys:
-    print(f"  upload wallclock:     median={fmt(med('wall_ms'),'ms')}  min={min(r.get('wall_ms',0) for r in rows):.0f}ms  max={max(r.get('wall_ms',0) for r in rows):.0f}ms")
+    for key in ('capture_ms', 'pause_ms', 'publish_ms', 'total_ms'):
+        print(f"  {key}: median={fmt(med(key), 'ms')}")
+    for key in ('source_read_bytes', 'local_temporary_written_bytes', 'store_wire_written_bytes', 'capture_source_read_bytes', 'publish_source_read_bytes', 'capture_file_written_bytes', 'capture_artifact_bytes'):
+        print(f"  {key}: median={fmt(med(key))}")
+    print("  I/O: successful syscall bytes; mmap loads excluded; capture and publish tracing overhead included")
     print(f"  snapshot chunks:      total={int(med('snap_total') or 0)} dedup={int(med('snap_dedup') or 0)}")
     print(f"  Sandbox E chunks:     total={int(med('sandbox_total') or 0)} dedup={int(med('sandbox_dedup') or 0)}")
     print(f"  memory resident:      median={(med('memory_resident_bytes') or 0)/1024/1024:.1f} MiB")
@@ -737,8 +685,8 @@ if "wall_exit_ms" in r:
         (r.get("lazy_load_ratio") or 0)*100, r.get("blk0_p50_us",0),
         r.get("go_total_alloc_mb",0)))
 elif "snap_total" in r:
-    print("    upload={:.0f}ms total={} dedup={} resident={}MiB".format(
-        r["wall_ms"], r["snap_total"], r["snap_dedup"], r["memory_resident_bytes"]//1024//1024))
+    print("    publish={:.0f}ms total={} dedup={} resident={}MiB".format(
+        r["publish_ms"], r["snap_total"], r["snap_dedup"], r["memory_resident_bytes"]//1024//1024))
 ' >&2
     done
     aggregate_kv "$tag" "${rows[@]}"
@@ -768,8 +716,8 @@ run_matrix() {
     sleep 1   # settle TAP from scenario 1
     run_iters run_cold_iter "cold-start-hot-L1"
 
-    # Scenario 3: snapshot --upload — first/no-dedup.
-    echo "==> scenario 3: snapshot --upload (no dedup, fresh sandboxes)" >&2
+    # Scenario 3: snapshot + publish — first/no-dedup.
+    echo "==> scenario 3: snapshot + publish (no dedup, fresh sandboxes)" >&2
     sleep 1
     rows=()
     for i in $(seq 1 "$ITERS"); do
@@ -777,7 +725,7 @@ run_matrix() {
         info=$(start_long_sandbox "snap-nodedup-$i") || continue
         sbpid="${info%%|*}"
         d="${info##*|}"
-        row=$(run_upload_iter "upload-no-dedup" "$i" "$sbpid" "$d") || true
+        row=$(run_publish_iter "publish-first" "$i" "$sbpid" "$d") || true
         # Tear down sandbox so the next iter starts fresh. kill_and_wait
         # polls until the PID actually exits — `wait` doesn't work here
         # because the process was started inside a $() subshell and is
@@ -789,14 +737,14 @@ run_matrix() {
             echo "$row" | python3 -c '
 import json, sys
 r = json.loads(sys.stdin.read())
-print("    upload={}ms total={} dedup={}".format(int(r["wall_ms"]), r["snap_total"], r["snap_dedup"]))
+print("    publish={}ms total={} dedup={}".format(int(r["publish_ms"]), r["snap_total"], r["snap_dedup"]))
 ' >&2
         fi
     done
-    aggregate_kv "snapshot --upload (no dedup baseline)" "${rows[@]}"
+    aggregate_kv "snapshot + publish (no dedup baseline)" "${rows[@]}"
 
-    # Scenario 4: snapshot --upload — same sandbox, repeat for dedup measurement.
-    echo "==> scenario 4: snapshot --upload (max dedup, same sandbox repeat)" >&2
+    # Scenario 4: snapshot + publish — same sandbox, repeat for dedup measurement.
+    echo "==> scenario 4: snapshot + publish (max dedup, same frozen input)" >&2
     sleep 1   # let TAP / kernel state settle from prior scenario teardown
     info=$(start_long_sandbox "snap-dedup")
     sbpid="${info%%|*}"
@@ -805,16 +753,16 @@ print("    upload={}ms total={} dedup={}".format(int(r["wall_ms"]), r["snap_tota
     SNAP_KEY=""
     for i in $(seq 1 "$ITERS"); do
         echo "==> [upload-max-dedup] iter $i/$ITERS" >&2
-        row=$(run_upload_iter "upload-max-dedup" "$i" "$sbpid" "$d") || continue
+        row=$(run_publish_iter "publish-frozen-dedup" "$i" "$sbpid" "$d") || continue
         rows+=("$row")
         echo "$row" | python3 -c '
 import json, sys
 r = json.loads(sys.stdin.read())
-print("    upload={}ms total={} dedup={}".format(int(r["wall_ms"]), r["snap_total"], r["snap_dedup"]))
+print("    publish={}ms total={} dedup={}".format(int(r["publish_ms"]), r["snap_total"], r["snap_dedup"]))
 ' >&2
         SNAP_KEY=$(echo "$row" | python3 -c 'import json,sys;print(json.loads(sys.stdin.read()).get("snap_key",""))')
     done
-    aggregate_kv "snapshot --upload (max dedup, same sandbox)" "${rows[@]}"
+    aggregate_kv "snapshot + publish (max dedup, same frozen input)" "${rows[@]}"
     # Keep the snapshot key for restore; tear down sandbox.
     kill_and_wait "$sbpid"
 
