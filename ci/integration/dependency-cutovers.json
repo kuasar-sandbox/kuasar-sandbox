@@ -758,12 +758,12 @@
     },
     {
       "candidate": {
-        "repository": "kuasar-sandbox/guest-runtime",
-        "pull_request_number": 159,
+        "repository": "kuasar-sandbox/sandboxer",
+        "pull_request_number": 508,
         "base_ref": "release/v0.2.x",
-        "base_sha": "2ee9a4bc178b5a2607499419a60e397c15d29f84",
-        "head_sha": "cafe8c447848cfca92a384e1c9546373ea468099",
-        "candidate_sha": "2b8c27e3ead379778f0e7d8232be0f8917d7cc73"
+        "base_sha": "6626566bc182b7174e033403dc8f099b704d16a1",
+        "head_sha": "a0ba893a01579c514b427c8a1eb5b018415e1dba",
+        "candidate_sha": "d4d96e1d08fe8fc6d91fbc1e4683cf2d7b2f8499"
       },
       "units": {
         "accelerator": {
@@ -782,6 +782,25 @@
               "id": 824731483,
               "size": 40295694,
               "digest": "sha256:3b5f06da0904f859fd4a9c50d35c37a80cdd7d1c69452be28c0c077bea68c353"
+            }
+          ]
+        },
+        "runtime": {
+          "tag": "runtime-v0.2.1-preview.20261203",
+          "sha": "c7883d927cd272a5b272573cf854bce9048261fa",
+          "release_id": 467153326,
+          "assets": [
+            {
+              "name": "sandbox-runtime-aarch64-v0.2.1-preview.20261203.tar.gz",
+              "id": 825064844,
+              "size": 50370917,
+              "digest": "sha256:c007bc06c5632121c9f79e1feecaa22d3167920cce6d8422155cc3160924be4c"
+            },
+            {
+              "name": "sandbox-runtime-x86_64-v0.2.1-preview.20261203.tar.gz",
+              "id": 825065062,
+              "size": 54623064,
+              "digest": "sha256:5716b2699740489ea1fddcbe7b1ce3f0a8a625e90712d872e61b6e44caf4b79d"
             }
           ]
         }
