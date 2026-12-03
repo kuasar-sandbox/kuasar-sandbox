@@ -58,18 +58,42 @@ def trace_owner(pid, trace):
 def syscall_bytes(trace):
     pattern = re.compile(r"(read|pread64|readv|write|pwrite64|writev|sendto|sendmsg)\(\d+<(.+?)>,.*?= (\d+)$")
     pending = {}
-    for line in trace.open():
-        line = line.rstrip()
-        tid = line.split(None, 1)[0]
-        if "<unfinished ...>" in line:
-            pending[tid] = line.split("<unfinished ...>", 1)[0]
+    with trace.open() as stream:
+        for line in stream:
+            line = line.rstrip()
+            tid = line.split(None, 1)[0]
+            if "<unfinished ...>" in line:
+                pending[tid] = line.split("<unfinished ...>", 1)[0]
+                continue
+            if re.search(r"<\.\.\. \w+ resumed>", line):
+                before = pending.pop(tid, "")
+                line = before + re.split(r"<\.\.\. \w+ resumed>", line, maxsplit=1)[-1]
+            match = pattern.search(line)
+            if match:
+                yield match[1] in ("read", "pread64", "readv"), match[2], int(match[3])
+
+def capture_timing(text):
+    rows = re.findall(r"^capture: pause_ms=(\d+) dump_ms=(\d+) memory_resident=(\d+) frozen_ms=(\d+)$", text, re.M)
+    if len(rows) != 1:
+        raise ValueError("paired sandbox-ctl must report exactly one complete capture timing")
+    return tuple(map(int, rows[0]))
+
+
+def publication_chunks(text):
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith("publish:"):
             continue
-        if re.search(r"<\.\.\. \w+ resumed>", line):
-            before = pending.pop(tid, "")
-            line = before + re.split(r"<\.\.\. \w+ resumed>", line, maxsplit=1)[-1]
-        match = pattern.search(line)
-        if match:
-            yield match[1] in ("read", "pread64", "readv"), match[2], int(match[3])
+        match = re.fullmatch(r"publish: (\S+) -> manifest://[^\s]+ \(stored=(\d+) dedup=(\d+)\)", line)
+        if not match:
+            raise ValueError("malformed publication chunk statistics")
+        rows.append((match[1], int(match[2]), int(match[3])))
+    for role in ("sandbox", "snapshot"):
+        if sum(row[0] == role for row in rows) != 1:
+            raise ValueError("publication must report exactly one " + role)
+    total = lambda selected: (sum(row[1] + row[2] for row in selected), sum(row[2] for row in selected))
+    return total([row for row in rows if row[0] != "snapshot"]), total([row for row in rows if row[0] == "snapshot"])
+
 
 def run(args):
     directory = Path(args.directory).resolve()
@@ -101,9 +125,7 @@ def run(args):
     publish_ms = measure([args.binary, "publish", "--manifest-config", args.manifest_config,
         "--source-dir", str(source_dir), "--json", source], result, log, trace)
     report = json.loads(result.read_text())
-    pause = re.search(r"capture: pause_ms=(\d+) dump_ms=(\d+) memory_resident=(\d+) frozen_ms=(\d+)", capture_log.read_text())
-    if not pause:
-        raise RuntimeError("paired sandbox-ctl did not report capture timing")
+    pause_call_ms, _, memory_resident, frozen_ms = capture_timing(capture_log.read_text())
     stats = {"source_read_bytes": 0, "local_temporary_written_bytes": 0,
              "store_wire_written_bytes": 0, "network_received_bytes": 0}
     # -s 0 prevents plaintext buffers and credentials appearing in the trace.
@@ -117,16 +139,11 @@ def run(args):
             stats["store_wire_written_bytes"] += count
         if not reading and path.startswith(("/tmp/", "/var/tmp/")) and not path.startswith(str(directory) + "/"):
             stats["local_temporary_written_bytes"] += count
-    chunks = re.findall(r"publish: (.*?) -> .*? \(stored=(\d+) dedup=(\d+)\)", log.read_text())
-    snap = [v for v in chunks if v[0] == "snapshot"]
-    disk = [v for v in chunks if v[0] != "snapshot"]
-    totals = lambda rows: (sum(int(v[1]) + int(v[2]) for v in rows), sum(int(v[2]) for v in rows))
-    st, sd = totals(snap)
-    et, ed = totals(disk)
+    (et, ed), (st, sd) = publication_chunks(log.read_text())
     stats["publish_source_read_bytes"] = stats["source_read_bytes"]
     stats["source_read_bytes"] += capture_reads
-    return {**stats, "capture_ms": capture_ms, "pause_ms": int(pause[4]) if captured else 0,
-            "pause_call_ms": int(pause[1]) if captured else 0,
+    return {**stats, "capture_ms": capture_ms, "pause_ms": frozen_ms if captured else 0,
+            "pause_call_ms": pause_call_ms if captured else 0,
             "publish_ms": publish_ms, "total_ms": capture_ms + publish_ms,
             "capture_source_read_bytes": capture_reads, "capture_file_written_bytes": capture_writes,
             "capture_artifact_bytes": sum(p.stat().st_size for p in source_dir.iterdir() if p.is_file() and not p.is_symlink()),
@@ -134,7 +151,7 @@ def run(args):
             "snap_key": report["snapshotRef"].removeprefix("manifest://").split("@", 1)[0],
             "sandbox_key": report["sandboxRef"].removeprefix("manifest://").split("@", 1)[0],
             "snap_total": st, "snap_dedup": sd, "sandbox_total": et, "sandbox_dedup": ed,
-            "memory_resident_bytes": int(pause[3])}
+            "memory_resident_bytes": memory_resident}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

@@ -106,29 +106,10 @@ for sample, expected in (
     if expected is not None:
         assert result.stdout.strip() == expected, result
 
-upload = re.search(r'    local upload_line snapshot_line\n.*?    local mem_resident="\$\{BASH_REMATCH\[1\]\}"', perf, re.S)
-assert upload, 'upload statistics parser missing'
-parse = ('parse() {\n local snap_log="$1" tag=regression i=1\n' + upload[0] +
-         '\n printf "%s %s %s %s %s\\n" "$sandbox_total" "$sandbox_dedup" "$snap_total" "$snap_dedup" "$mem_resident"\n}\nparse "$1"')
-valid = ('snapshot upload done: memory_size=8192 resident=4096 pause_ms=1 dump_ms=2\n'
-         '  upload OK; Sandbox E stored=2 dedup=3, Snapshot S stored=5 dedup=7\n')
-with tempfile.TemporaryDirectory(prefix='manifest-stats-') as directory:
-    sample_path = pathlib.Path(directory) / 'snapshot.log'
-    for sample, expected in (
-        (valid, '5 3 12 7 4096'),
-        (valid.replace('Sandbox E', 'overlay').replace('Snapshot S', 'snapshot'), None),
-        (valid.replace('dedup=7', 'dedup=bad'), None),
-        (valid.replace(' resident=4096', ''), None),
-        ('', None),
-    ):
-        sample_path.write_text(sample)
-        result = subprocess.run(['bash', '-eu', '-c', parse, 'test-upload-parser', str(sample_path)],
-                                text=True, capture_output=True)
-        assert (result.returncode == 0) == (expected is not None), (sample, result)
-        if expected is not None:
-            assert result.stdout.strip() == expected, result
-print('test-ci-tools: manifest upload and nonzero-entry accounting parsers PASS')
+print('test-ci-tools: nonzero-entry accounting parser PASS')
 PY
+
+python3 -B "$SCRIPT_DIR/../../test/perf/test_capture_publish.py"
 
 # Exercise both repository and visibility branches; literal workflow lines no
 # longer describe the staged guest-runtime exception to the existing pools.
