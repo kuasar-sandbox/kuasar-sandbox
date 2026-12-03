@@ -1,12 +1,12 @@
 version: release-v0.2.1
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261203
+preview_version: preview.20261204
 components:
   accelerator: v0.2.1-preview.20261203
   connector: v0.2.0
   sandboxer: v0.2.1-preview.20261203
-  orchestrator: v0.2.0
+  orchestrator: v0.2.1-preview.20261204
   runtime: runtime-v0.2.1-preview.20261203
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -18,13 +18,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.1-preview.20261203
+    # Kuasar Sandbox release-v0.2.1-preview.20261204
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.2.0`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261203/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -33,7 +33,7 @@ notes:
     | `accelerator` | `v0.2.1-preview.20261203` |
     | `connector` | `v0.2.0` |
     | `sandboxer` | `v0.2.1-preview.20261203` |
-    | `orchestrator` | `v0.2.0` |
+    | `orchestrator` | `v0.2.1-preview.20261204` |
     | `runtime` | `runtime-v0.2.1-preview.20261203` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -43,9 +43,11 @@ notes:
 
     ### accelerator
 
-    Updated from `v0.2.0` to `v0.2.1-preview.20261203`.
+    Selected version: `v0.2.0` → `v0.2.1-preview.20261203`.
 
-    Preserve historical Runtime filenames and physical references containing literal `@runtime` text, while retaining snapshot annotation validation and content checks. See [Accelerator #256](https://github.com/kuasar-sandbox/accelerator/pull/256).
+    - fix(manifest): backport legacy runtime compatibility to v0.2.x ([#256](https://github.com/kuasar-sandbox/accelerator/pull/256), [commit 6bf1678d4a80](https://github.com/kuasar-sandbox/accelerator/commit/6bf1678d4a80518a912416cc527019bcdca675b7)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/f4c63c6de666ca81bac71bd39cd2663671fce401...6bf1678d4a80518a912416cc527019bcdca675b7)
 
     ### connector
 
@@ -53,19 +55,31 @@ notes:
 
     ### sandboxer
 
-    Updated from `v0.2.0` to `v0.2.1-preview.20261203`.
+    Selected version: `v0.2.0` → `v0.2.1-preview.20261203`.
 
-    Preserve historical Runtime filenames when capturing and restoring snapshots. Optional `resources.network.bandwidth` and `resources.network.pps` control each direction of virtio-net traffic independently, with current host policy applied at cold start or memory restore. See [Sandboxer #505](https://github.com/kuasar-sandbox/sandboxer/pull/505) and [#508](https://github.com/kuasar-sandbox/sandboxer/pull/508).
+    - fix(snapshot): backport legacy runtime compatibility to v0.2.x ([#505](https://github.com/kuasar-sandbox/sandboxer/pull/505), [commit 6626566bc182](https://github.com/kuasar-sandbox/sandboxer/commit/6626566bc182b7174e033403dc8f099b704d16a1)).
+    - feat: backport sandbox network QoS to v0.2.x ([#508](https://github.com/kuasar-sandbox/sandboxer/pull/508), [commit 6b7ef22e6326](https://github.com/kuasar-sandbox/sandboxer/commit/6b7ef22e6326c01fb61858727db5838ad078c243)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/d155eee59f5cb8a6c4bea70b40fee9d7e5210bb3...6b7ef22e6326c01fb61858727db5838ad078c243)
 
     ### orchestrator
 
-    Selected version unchanged: `v0.2.0`.
+    Selected version: `v0.2.0` → `v0.2.1-preview.20261204`.
+
+    - fix(runtime): backport configurable discovery and filename compatibility to v0.2.x ([#604](https://github.com/kuasar-sandbox/orchestrator/pull/604), [commit 356cb5d92ed6](https://github.com/kuasar-sandbox/orchestrator/commit/356cb5d92ed671466a961d5a32ee68e81e383d14)).
+    - feat(network): backport bandwidth and PPS policy to v0.2.x ([#605](https://github.com/kuasar-sandbox/orchestrator/pull/605), [commit 754e8998fbf6](https://github.com/kuasar-sandbox/orchestrator/commit/754e8998fbf6b7a503af62ae414a924e1581bc0c)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/016c9f70cfe849566b1481d4696be5151c48d6f5...754e8998fbf6b7a503af62ae414a924e1581bc0c)
 
     ### runtime
 
-    Updated from `runtime-v0.2.0` to `runtime-v0.2.1-preview.20261203`.
+    Selected version: `runtime-v0.2.0` → `runtime-v0.2.1-preview.20261203`.
 
-    Guest Runtime now uses the matching Accelerator maintenance SDK.
+    The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
+
+    - release: align Runtime dependency for the v0.2.1 Preview ([commit c7883d927cd2](https://github.com/kuasar-sandbox/guest-runtime/commit/c7883d927cd272a5b272573cf854bce9048261fa)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/2ee9a4bc178b5a2607499419a60e397c15d29f84...c7883d927cd272a5b272573cf854bce9048261fa)
 
     ### vmlinux
 
@@ -77,7 +91,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261203/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261203/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
