@@ -755,6 +755,37 @@
           ]
         }
       }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/sandboxer",
+        "pull_request_number": 511,
+        "base_ref": "main",
+        "base_sha": "b99db5ab8cd722f66886b38323d6ce9e92c82f56",
+        "head_sha": "4a40bd2e47163d1718dddfb238c1d3258dabdda6",
+        "candidate_sha": "df1c6e3a4c260f09f60623ded3e9f552c1aaa12c"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.2.1-preview.20261203",
+          "sha": "6bf1678d4a80518a912416cc527019bcdca675b7",
+          "release_id": 467073503,
+          "assets": [
+            {
+              "name": "accelerator-v0.2.1-preview.20261203-linux-aarch64.tar.gz",
+              "id": 824731371,
+              "size": 36796171,
+              "digest": "sha256:e7a8ecbe56cfff458356883f0e092c60a6293d695d61986cdeabcbffd3a4e4a5"
+            },
+            {
+              "name": "accelerator-v0.2.1-preview.20261203-linux-x86_64.tar.gz",
+              "id": 824731483,
+              "size": 40295694,
+              "digest": "sha256:3b5f06da0904f859fd4a9c50d35c37a80cdd7d1c69452be28c0c077bea68c353"
+            }
+          ]
+        }
+      }
     }
   ]
 }
