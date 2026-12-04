@@ -56,6 +56,8 @@ notes:
 
     - feat: separate capture, checkpoints and frozen publication ([#510](https://github.com/kuasar-sandbox/sandboxer/pull/510), [commit 961edbe9031d](https://github.com/kuasar-sandbox/sandboxer/commit/961edbe9031d3c6d8db355b76e565026c21d84cd)).
 
+    - Preserve the disk upper, bound slots and layer limits when capturing or publishing selected-disk checkpoints ([#515](https://github.com/kuasar-sandbox/sandboxer/pull/515)).
+
     - Select a file format only for newly generated payloads; preserve each existing artifact's actual carrier during publication ([#516](https://github.com/kuasar-sandbox/sandboxer/pull/516)).
 
     [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/v0.3.0-preview.20261203...v0.3.0-preview.20261204.1)
