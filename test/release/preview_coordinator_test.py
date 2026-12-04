@@ -1035,8 +1035,11 @@ components:
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
         source = coordinator.CONTROL_ROOT / "releases/release.yaml"
-        manifest = '\n'.join('version: release-v0.1.15' if line.startswith('version: ') else line
-                             for line in source.read_text().splitlines()) + '\n'
+        manifest = '\n'.join(
+            'version: release-v0.1.15' if line.startswith('version: ') else
+            'previous_version: release-v0.1.14' if line.startswith('previous_version: ') else line
+            for line in source.read_text().splitlines()
+        ) + '\n'
         sha = repository.commit_files("maintenance selection", {
             "releases/release.yaml": manifest,
             "releases/daily-preview.yaml": (coordinator.CONTROL_ROOT / "releases/daily-preview.yaml").read_text(),
