@@ -17,7 +17,7 @@ component_next_versions:
   orchestrator: v0.3.0
   runtime: runtime-v0.3.0
 notes:
-  mode: fixed
+  mode: auto
   body: |
     # Kuasar Sandbox release-v0.3.0-preview.20261204.1
 
