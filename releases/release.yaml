@@ -1,162 +1,68 @@
 delivery: node-infra-v2
-version: release-v0.2.0
-previous_version: release-v0.1.13
+version: release-v0.2.1
+previous_version: release-v0.2.0
 components:
-  accelerator: v0.2.0
+  accelerator: v0.2.1
   connector: v0.2.0
-  sandboxer: v0.2.0
-  orchestrator: v0.2.0
-  runtime: runtime-v0.2.0
+  sandboxer: v0.2.1
+  orchestrator: v0.2.1
+  runtime: runtime-v0.2.1
   vmlinux: vmlinux-v0.1.7
 notes:
   mode: fixed
   body: |
-    # Kuasar Sandbox v0.2.0
+    # Kuasar Sandbox v0.2.1
 
-    Kuasar Sandbox v0.2.0 strengthens multi-node deployment, resource management, and stateful sandbox workloads. Compared with Kuasar Sandbox v0.1.X, this release rebuilds cluster control, adds a built-in Egress gateway, and upgrades node resource pools, disk storage, sandbox lifecycle management, and telemetry.
+    Kuasar Sandbox v0.2.1 is a maintenance release for the 0.2.x series. It improves compatibility with historical Runtime and artifact filenames, adds optional sandbox network rate limits, and fixes named disk publication used by Workspace handoff.
 
-    Workspace enables working data to be reused across sandboxes. Fast pause and memory checkpoint improvements reduce foreground waits when saving execution state. Optional systemd support and the node-infra system container simplify application operation and node deployment.
+    ## Changes
 
-    ## Highlights
+    ### Historical Runtime and artifact compatibility
 
-    ### Rebuilt cluster control
+    - Preserve historical Runtime basenames, including `.erofs` and `.bundle-*`, through capture, preparation, staging and export. Physical artifact filenames containing `@runtime` retain their literal filename meaning; actual Snapshot Runtime declarations remain validated.
+    - Add `cluster.runtime_bundle.glob` to configure the filenames used for cluster Runtime discovery. The default remains `["*.bundle"]`; deployments retaining older Runtime filenames can explicitly include their patterns. Discovery controls node capability advertisements and does not restrict single-node Runtime use.
 
-    The redesigned control plane simplifies deployment across multiple nodes and improves placement according to workload requirements. Nodes own the complete configuration and execution context of their Groups; Registry handles authentication, node selection, and execution ownership. Placer is optional, reducing dependencies in sandbox creation and build workflows.
+    Implemented in [Accelerator #256](https://github.com/kuasar-sandbox/accelerator/pull/256), [Sandboxer #505](https://github.com/kuasar-sandbox/sandboxer/pull/505), and [Orchestrator #604](https://github.com/kuasar-sandbox/orchestrator/pull/604).
 
-    Cluster metadata supports SQLite, PostgreSQL, and FoundationDB through a common storage layer. A single Registry using SQLite can serve multiple compute Nodes. Deployments with multiple Registry instances can share metadata through PostgreSQL or FoundationDB.
+    ### Sandbox network bandwidth and PPS limits
 
-    Placement considers the Group, node labels, and resource state, with constraints supplied per request. Snapshots that declare their required Runtime can be matched to suitable nodes during placement. Query and maintenance paths for large numbers of sandboxes, Groups, and authentication records also reduce repeated work as deployments grow.
+    Sandboxer exposes `resources.network.bandwidth` and `resources.network.pps` for sandbox virtio-net traffic; Conductor defaults use `sandbox.resources.network`. Node defaults and request overrides are resolved independently for each field; an explicit zero removes that field's limit. Existing configurations without a network policy retain unlimited behavior.
 
-    See [Cluster control](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/cluster.md) and [Cluster metadata storage](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/cluster-storage.md).
+    RX and TX have independent budgets. Bandwidth values denote bytes per second, and PPS counts virtio-net frame operations.
 
-    ### Built-in Egress gateway
+    The resolved host policy applies to image starts, artifact cold starts, memory restore, and build execution and targets. Restored memory snapshots use the current policy. The BuildTask version and portable Sandbox schema are unchanged.
 
-    The new VPP-based IPv4 Geneve Egress gateway provides outbound access to package registries, source repositories, external APIs, and business networks. The same configuration and forwarding model supports a gateway on the local node or a separate remote gateway.
+    Implemented in [Sandboxer #508](https://github.com/kuasar-sandbox/sandboxer/pull/508) and [Orchestrator #605](https://github.com/kuasar-sandbox/orchestrator/pull/605).
 
-    Egress provides access control, DNAT/SNAT, multiple exit pools, destination-based routing, and connection quotas for each access identity within a pool. Valid traffic creates forwarding state automatically, and idle state is reclaimed automatically. Policy and exit configuration support atomic reload.
+    ### Named disk publication and Workspace handoff
 
-    Connector packages and node-infra include the fully static `connector-vpp` executable, configuration examples, and service templates, reducing deployment and runtime dependencies.
+    Named single-disk publication now uses the existing shared-directory bundle writer. This removes the `RENAME_NOREPLACE` requirement from that path, including publication used by Workspace export. Published parent-layer references are retained, and the Workspace response format is unchanged. Newly encoded layers are encoded twice, first to determine bundle identity and then to write the output; no complete temporary bundle is staged.
 
-    See [Egress deployment and operations](https://github.com/kuasar-sandbox/connector/blob/v0.2.0/docs/egress.md).
+    Use the selected Orchestrator and Sandboxer versions together: Workspace publication uses the Sandboxer SDK compiled into the Orchestrator node tools, so replacing only the standalone `sandbox-ctl` binary does not update that path.
 
-    ### Node resource pools and utilization
+    Implemented in [Sandboxer #512](https://github.com/kuasar-sandbox/sandboxer/pull/512).
 
-    Nodes organize capacity, admission, placement, and recovery by resource pool. This supports a mix of builds, interactive tasks, and intermittently active sandboxes on the same node. Placement uses each pool's capacity, runtime budget, and available execution units; recovery and balancing account for both resource pressure and the capacity of a destination pool.
+    ## Upgrade notes
 
-    Guest memory and host disk caches are measured and managed separately. Caches can have independent budgets, grow with demand, and participate in coordinated reclamation of idle memory.
+    Upgrade using the matching component selection below. For retained memory snapshots, keep the compatible Runtime and execution inputs required by those snapshots. Historical filename compatibility does not remove these restore requirements. See the [upgrade guide](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/upgrading.md).
 
-    Resource accounting is recovered after a node service restart. Resources still held by running instances or background checkpoint saves remain accounted for, preserving budget constraints throughout creation, pause, and restore.
-
-    See [Node resources and admission](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/node-resource.md).
-
-    ### Disk caching and storage efficiency
-
-    Disk improvements cover caching, I/O control, space reclamation, and data export, improving resource control when multiple sandboxes share a node.
-
-    - **Elastic disk caches:** caches grow on demand and release reclaimable physical memory when idle, reducing the resident cache cost of intermittent workloads.
-    - **I/O quotas and background writeback:** configure read/write bandwidth, IOPS, and dirty data limits for the sandbox and individual logical disks. Each disk has independent writeback, reducing waits between disks.
-    - **Space reclamation and sparse data:** managed writable ext4 mounts support automatic DISCARD and a manual policy. Sparse data and metadata processing reduce unnecessary storage and repeated work while respecting data retained by checkpoints.
-    - **Shared content caching:** improvements to reads, writes, and cache aging reduce duplicate refill work and waiting caused by slow peer connection initialization.
-    - **Data preparation and export:** create empty writable ext4 volumes directly and reuse existing data layers during export. Publication and uploaded exports provide reference reports, including whether the dependency graph is known, to support subsequent artifact management.
-
-    See [Disk cache and I/O policy](https://github.com/kuasar-sandbox/sandboxer/blob/v0.2.0/docs/configuration.md#diff-cow-policy), [Block storage](https://github.com/kuasar-sandbox/sandboxer/blob/v0.2.0/docs/block-storage.md), and [Shared caches](https://github.com/kuasar-sandbox/accelerator/blob/v0.2.0/docs/cache.md).
-
-    ### Sandbox lifecycle improvements
-
-    Automatic pause after continuous inactivity uses observed proxy traffic to determine idle periods. Applications can use `hold` to indicate unfinished background work, preventing a lack of network traffic alone from making that work eligible for an idle pause. Pause coordinates with proxy request handling: new requests can wait for pause to complete and trigger Wake, helping intermittent workloads release idle resources while retaining their state.
-
-    After normal or abnormal termination, a sandbox can retain its working disks and related state. Reset moves it to a paused state that is ready for a cold start; a subsequent Wake starts new processes from the retained disks. Applications can continue processing that data, delete it explicitly, or apply expiration policies.
-
-    See [Sandbox lifecycle](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md).
-
-    ### Telemetry architecture and short-lived workloads
-
-    Host components now report their own authoritative metrics directly, building on the existing independent Telemetry service and standard OpenTelemetry Collector. Coverage includes sandbox usage, resource reservations and lifecycle, proxy traffic, and operational metrics from Connector, Cache, and Store.
-
-    On sandbox exit, Runner also attempts to report the last available usage snapshot, reducing gaps when a short task finishes between periodic samples. Operators can correlate task usage, resource pool and cache occupancy, network traffic, and shared service behavior.
-
-    Host metrics enter Collector through a common, permission-protected local OTLP endpoint and use standard processing and export pipelines. Guest OTLP and envd retain their own ingestion paths and identity checks.
-
-    See [Observability](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/observability.md).
-
-    ### Workspace data reuse and handoff
-
-    Workspace organizes working data as disks that can be attached and exported independently, allowing application environments and working directories to be prepared and reused separately. It supports reserved disk slots, attachment while running, and mounts of different subdirectories from the same disk.
-
-    After a sandbox is paused, its Workspace can be exported separately for another sandbox to continue processing. The receiving sandbox has its own writable layer and can choose different mount locations. This supports multi-stage tasks, working-directory reuse, and changes to the execution environment.
-
-    Workspace follows the sandbox lifecycle and is saved with checkpoints. Attaching disks at runtime uses slots declared in advance; an existing memory snapshot cannot gain devices that were not declared when it was captured.
-
-    See [Workspace storage](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md#workspace-storage).
-
-    ### Fast pause and memory checkpoints
-
-    For managed sandboxes using named local checkpoints, Pause can return after freezing the state and stopping the current run while memory continues to be saved in the background. Restore can use that checkpoint before the memory save finishes, and a subsequent pause can overlap the previous save, reducing foreground waits for workloads that pause and resume frequently.
-
-    Memory and disk checkpoints share naming and lifecycle rules, making execution state and working data easier to manage together. Memory change tracking and local history compaction reduce repeatedly saved pages. Retained checkpoints remain available for restore and publication.
-
-    A successful Pause return does not mean that the background memory dump has finished. Memory that has not yet been released remains charged to the node resource budget.
-
-    See [Named checkpoint memory saving](https://github.com/kuasar-sandbox/sandboxer/blob/v0.2.0/docs/runtime.md#checkpoint-memory-save) and [Memory changes and checkpoint history](https://github.com/kuasar-sandbox/sandboxer/blob/v0.2.0/docs/memory.md#checkpoint-changes).
-
-    ### Guest execution environments and systemd
-
-    Guest Runtime adds an optional systemd execution mode, allowing applications to use standard Linux service dependencies, service management, and cgroup delegation. Initialization and communication protocols are delivered with the Runtime. Platform management and user execution environments are further separated, while the main application, plugins, and exec sessions share a consistent user environment.
-
-    After memory restore, applications can subscribe to a restore signal or use `sandbox-restore.target` to refresh credentials, rebuild connections, or perform other initialization.
-
-    Runtime also improves restore handling for addresses, routes, and dynamic network state associated with platform network interfaces, helping applications adapt to the external network after restore.
-
-    See [Guest ABI and restore notifications](https://github.com/kuasar-sandbox/guest-runtime/blob/runtime-v0.2.0/docs/guest-abi.md) and [Network state on restore](https://github.com/kuasar-sandbox/guest-runtime/blob/runtime-v0.2.0/docs/network-restore.md).
-
-    ### node-infra system container and deployment
-
-    node-infra packages matching node components and the default boot environment in a system container. Developers can start by pulling and running the Docker image, then use the supplied command to create a sandbox and execute commands in the Guest.
-
-    Long-running nodes can use the Podman/Quadlet service templates. Native x86_64 and aarch64 images and offline archives are provided. Layered component configuration supports integration with the deployment's networking, storage, and cluster.
-
-    The deployment tool can download a selected deployment package and optional offline image archives, verifying their published size and SHA-256 digest. `node-infra-run` provides `--help` and progress messages while waiting for initialization, capacity, or proxy readiness, keeping progress output separate from Guest standard output.
-
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/quickstart.md), [Installation and verified downloads](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/installation.md), and [node-infra operations](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/node-infra.md).
-
-    ## Other improvements
-
-    - **Secret Plugin:** unified references let host components obtain encryption keys, TLS private keys, and static S3 credentials from a deployment-provided secret service. A plugin development package, runnable source example, and developer guides support custom integrations. See [Secret plugins](https://github.com/kuasar-sandbox/accelerator/blob/v0.2.0/docs/secret-plugins.md).
-    - **Data service maintenance:** Cache and Store can drain admitted requests before stopping and retain systemd-owned listeners across service restarts through socket activation, reducing disruption to request admission during planned maintenance. See [Request draining](https://github.com/kuasar-sandbox/accelerator/pull/199) and [Socket activation](https://github.com/kuasar-sandbox/accelerator/pull/200).
-    - **Consistent tools and configuration:** released Go tools use `--version` for version information. Node services and Connector support layered configuration, and Cache supports configuration validation before startup. See [Configuration composition](https://github.com/kuasar-sandbox/orchestrator/pull/536) and [Version reporting](https://github.com/kuasar-sandbox/sandboxer/pull/487).
-
-    ## Upgrade and compatibility
-
-    Use the matching components selected by this aggregate release. Validate new sandbox creation, memory restore, and cold start from retained disks according to the workloads you operate.
-
-    Existing memory snapshots retain the Guest environment captured with them and still require their compatible Runtime and execution inputs. To use new Guest capabilities such as systemd or restore notifications, cold-start with the new Runtime and create new templates or snapshots. See the [Upgrade guide](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/upgrading.md).
-
-    | Area | Upgrade action |
-    | --- | --- |
-    | [Cluster state](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/cluster-storage.md#storage-restore-boundary) | Cluster protocols and metadata structures have changed; deploy matching components. Older experimental FoundationDB metadata has no automatic in-place migration. Follow the guide when handling existing state. |
-    | [Sandbox lists](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md#public-api) | Continue pagination using the `x-next-token` response header until the header is absent. A short or empty page does not end traversal while a continuation token is present. |
-    | [Checkpoint configuration](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md#request-checkpoint) | Set the checkpoint quota through `checkpoint.max_checkpoints`. Sandbox creation no longer accepts the top-level `max_checkpoints` field. |
-    | [Workspace export](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md#workspace-storage) | The JSON field carrying the migration token changes from `token` to `result`. Update clients that read this field. The default single-line CLI token output is unchanged. |
-    | [Disk resource policy](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/node-resource.md) | Review QoS and cache configuration. Omitting `max_dirty_size` or setting it to zero adds no separate dirty data limit; the effective cache budget still applies. |
-    | [Host telemetry](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/observability.md#host-otlp-receiver) | Add `otlp/host` to custom Collector configurations and update metric consumers to avoid counting old and new cumulative metrics twice. |
-    | [MMDS sessions](https://github.com/kuasar-sandbox/orchestrator/pull/591) | Token derivation has changed. Obtain new MMDS session tokens after upgrading. |
+    Connector, the selected Linux kernel, and Cloud Hypervisor inputs remain at the v0.2.0 aggregate baseline. Guest Runtime is rebuilt with the selected Accelerator dependency; this release adds no Guest Runtime implementation changes.
 
     ## Component versions
 
     | Release unit | Version |
     | --- | --- |
-    | `accelerator` | `v0.2.0` |
+    | `accelerator` | `v0.2.1` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.0` |
-    | `orchestrator` | `v0.2.0` |
-    | `runtime` | `runtime-v0.2.0` |
+    | `sandboxer` | `v0.2.1` |
+    | `orchestrator` | `v0.2.1` |
+    | `runtime` | `runtime-v0.2.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
-    Runtime and VMLinux are independently versioned release units from the guest-runtime repository. The complete selection and these release notes are maintained in the [release manifest](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/releases/release.yaml).
+    Runtime and VMLinux are independently versioned release units from the guest-runtime repository. The complete selection and release notes are maintained in the [release manifest](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/releases/release.yaml).
 
-    ## Get started
+    ## Download and use
 
-    - Run your first sandbox: [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/quickstart.md).
-    - Deploy a node and its network exit: [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.0/docs/deployment.md) and [Egress](https://github.com/kuasar-sandbox/connector/blob/v0.2.0/docs/egress.md).
-    - Build a cluster: [Cluster control](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/cluster.md).
-    - Use stateful applications and working data: [Sandbox lifecycle and Workspace](https://github.com/kuasar-sandbox/orchestrator/blob/v0.2.0/docs/sandbox-lifecycle.md) and [Guest Runtime](https://github.com/kuasar-sandbox/guest-runtime/blob/runtime-v0.2.0/docs/using-guest-runtime.md).
+    Native Linux x86_64 and aarch64 packages, Workbench images, and node-infra images and deployment files are available from this release. Verify downloaded assets using their published size and SHA-256 digest.
+
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/quickstart.md), [Installation](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/installation.md), and [node-infra](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/node-infra.md).
