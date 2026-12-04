@@ -1,13 +1,13 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261204
+preview_version: preview.20261204.1
 previous_preview_version: preview.20261203
 components:
   accelerator: v0.3.0-preview.20261203
   connector: v0.2.0
-  sandboxer: v0.3.0-preview.20261204
-  orchestrator: v0.3.0-preview.20261204
+  sandboxer: v0.3.0-preview.20261204.1
+  orchestrator: v0.3.0-preview.20261204.1
   runtime: runtime-v0.3.0-preview.20261203
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -17,15 +17,15 @@ component_next_versions:
   orchestrator: v0.3.0
   runtime: runtime-v0.3.0
 notes:
-  mode: auto
+  mode: fixed
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261204
+    # Kuasar Sandbox release-v0.3.0-preview.20261204.1
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.3.0-preview.20261203`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204.1/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -33,8 +33,8 @@ notes:
     |---|---|
     | `accelerator` | `v0.3.0-preview.20261203` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.0-preview.20261204` |
-    | `orchestrator` | `v0.3.0-preview.20261204` |
+    | `sandboxer` | `v0.3.0-preview.20261204.1` |
+    | `orchestrator` | `v0.3.0-preview.20261204.1` |
     | `runtime` | `runtime-v0.3.0-preview.20261203` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -52,19 +52,22 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.3.0-preview.20261203` → `v0.3.0-preview.20261204`.
+    Selected version: `v0.3.0-preview.20261203` → `v0.3.0-preview.20261204.1`.
 
     - feat: separate capture, checkpoints and frozen publication ([#510](https://github.com/kuasar-sandbox/sandboxer/pull/510), [commit 961edbe9031d](https://github.com/kuasar-sandbox/sandboxer/commit/961edbe9031d3c6d8db355b76e565026c21d84cd)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/a56b367870019a5f5f1cef0bf3526a5f71d77f4e...961edbe9031d3c6d8db355b76e565026c21d84cd)
+    - Select a file format only for newly generated payloads; preserve each existing artifact's actual carrier during publication ([#516](https://github.com/kuasar-sandbox/sandboxer/pull/516)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/v0.3.0-preview.20261203...v0.3.0-preview.20261204.1)
 
     ### orchestrator
 
-    Selected version: `v0.3.0-preview.20261203` → `v0.3.0-preview.20261204`.
+    Selected version: `v0.3.0-preview.20261203` → `v0.3.0-preview.20261204.1`.
 
-    The version changed without additional repository commits.
+    - Integrate the capture, checkpoint and publication command split ([#606](https://github.com/kuasar-sandbox/orchestrator/pull/606)).
+    - Forward checkpoint publication mode through node, Builder and Workspace workflows while preserving existing carrier and ImageClass policies ([#610](https://github.com/kuasar-sandbox/orchestrator/pull/610)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/f5a07f7b803895ec158de7329c19b4daf1b45beb...f5a07f7b803895ec158de7329c19b4daf1b45beb)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/v0.3.0-preview.20261203...v0.3.0-preview.20261204.1)
 
     ### runtime
 
@@ -80,7 +83,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261204.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
