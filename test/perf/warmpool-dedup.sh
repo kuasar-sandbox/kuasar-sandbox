@@ -306,25 +306,18 @@ EOF
     fi
     echo "    reached TICK $TICKS, taking snapshot"
 
-    # snapshot --upload returns the 64-hex manifest key on stdout.
-    # --output and --upload are mutually exclusive; we only need the key,
-    # so --upload only. --resume=false destroys the sandbox after the
-    # snapshot (sandbox-ctl run exits on its own; the kill below is a no-op
-    # backstop).
+    # Keep complete capture/publication reports; pair E/S through JSON.
     SNAP_LOG="$WORK/snap-$i.log"
-    SNAP_MKEY=$("$BIN/sandbox-ctl" snapshot \
-        --sandbox-id "$SID" \
-        --upload \
-        --run-root "$WORK/runtime" \
-        --resume=false 2>"$SNAP_LOG")
-    [ ${#SNAP_MKEY} -eq 64 ] || { echo "FAIL: bad SNAP_MKEY for sandbox $i: '$SNAP_MKEY'"; cat "$SNAP_LOG"; exit 1; }
+    python3 "$(dirname "$0")/capture_publish.py" \
+        --binary "$BIN/sandbox-ctl" --owner-pid "$SBPID" --sid "$SID" --run-root "$WORK/runtime" \
+        --directory "$WORK/capture-publish-$i" --manifest-config "$WORK/accelerator.yaml" \
+        --label "workspace-$i" >"$WORK/capture-publish-$i.json" 2>"$SNAP_LOG"
+    SNAP_MKEY=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["snap_key"])' "$WORK/capture-publish-$i.json")
+    SANDBOX_MKEY=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sandbox_key"])' "$WORK/capture-publish-$i.json")
+    [[ "$SNAP_MKEY" =~ ^[0-9a-f]{64}$ && "$SANDBOX_MKEY" =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: invalid publication pair"; exit 1; }
     SNAP_MKEYS[i]="$SNAP_MKEY"
-    echo "    snapshot manifest: $SNAP_MKEY"
-    # Upload also creates Sandbox E (root disk plus runtime configuration).
-    # Include it in aggregate accounting, and check the S -> E dependency.
-    SANDBOX_MKEY=$(sed -n 's/^  Sandbox E manifest key: \([0-9a-f]\{64\}\)$/\1/p' "$SNAP_LOG")
-    [[ "$SANDBOX_MKEY" =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: missing or ambiguous Sandbox E key for sandbox $i"; cat "$SNAP_LOG"; exit 1; }
     SANDBOX_MKEYS[i]="$SANDBOX_MKEY"
+    echo "    snapshot manifest: $SNAP_MKEY"
     SNAP_SANDBOX_REF=$("$BIN/sandbox-ctl" info --json \
         --manifest-config "$WORK/accelerator.yaml" "manifest://$SNAP_MKEY" \
         | python3 -c 'import json, sys; print(json.load(sys.stdin)["SandboxRef"])')
