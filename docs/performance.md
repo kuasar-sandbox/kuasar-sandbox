@@ -142,7 +142,7 @@ Snapshot layering, data carrier and cache state are three independent variables.
 
 `test/perf/workload.py` provides three workload classes: `idle`, deterministic grow/rest cycles and heavy-tailed active/idle activity. When running `test/perf/density-perf.sh`, explicitly record concurrency, memory zone, resource floor/startup/capacity, workload parameters, observation window and random seed.
 
-The current density harness is not compatible as-is with the current conductor configuration: it still emits removed `proxy.mode`, `resource_listen.audit_path` and `resource_listen.dampening` fields. Its default `$WORK/run` also needs to satisfy the current maximum-ID Unix-socket path budget. Do not treat `make perf-density` as current-conductor qualification until the harness has been updated and validated against the exact component revisions.
+`test/perf/density-perf.sh` launches `node-ctl conductor serve` with a short dedicated `run_root` (`/run/dp-$$` by default) to satisfy the maximum-ID Unix-socket path budget, and initializes each sandbox's active upper layer from an immutable ext4 `diff_template`. Validate any `make perf-density` run against the exact component revisions before citing it.
 
 The script's text report samples host `MemAvailable`, log-derived controller counters and cgroup `memory.events.local` (`high` and `oom`, not `oom_kill`). It does not establish guest business completion or collect the full per-pool and placement evidence below. Its printed `PASS` and projected ceiling are not a production capacity result; the final printed verdict is not itself propagated as a failing exit status. Retain stderr and work logs as well as the report (`PERF_KEEP=1` preserves the work directory).
 
