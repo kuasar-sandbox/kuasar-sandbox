@@ -1,41 +1,40 @@
-version: release-v0.2.1
+version: release-v0.2.2
 delivery: node-infra-v2
-previous_version: release-v0.2.0
-preview_version: preview.20261204.1
-previous_preview_version: preview.20261204
+previous_version: release-v0.2.1
+preview_version: preview.20261205
 components:
-  accelerator: v0.2.1-preview.20261203
+  accelerator: v0.2.1
   connector: v0.2.0
-  sandboxer: v0.2.1-preview.20261204.1
-  orchestrator: v0.2.1-preview.20261204.1
-  runtime: runtime-v0.2.1-preview.20261203
+  sandboxer: v0.2.2
+  orchestrator: v0.2.2
+  runtime: runtime-v0.2.1
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
   accelerator: v0.2.1
   connector: v0.2.1
-  sandboxer: v0.2.1
-  orchestrator: v0.2.1
+  sandboxer: v0.2.2
+  orchestrator: v0.2.2
   runtime: runtime-v0.2.1
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.1-preview.20261204.1
+    # Kuasar Sandbox release-v0.2.2-preview.20261205
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.2.1-preview.20261204`.
+    Previous aggregate selection: `release-v0.2.1`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204.1/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2-preview.20261205/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.2.1-preview.20261203` |
+    | `accelerator` | `v0.2.1` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.1-preview.20261204.1` |
-    | `orchestrator` | `v0.2.1-preview.20261204.1` |
-    | `runtime` | `runtime-v0.2.1-preview.20261203` |
+    | `sandboxer` | `v0.2.2` |
+    | `orchestrator` | `v0.2.2` |
+    | `runtime` | `runtime-v0.2.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,7 +43,7 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.2.1-preview.20261203`.
+    Selected version unchanged: `v0.2.1`.
 
     ### connector
 
@@ -52,23 +51,27 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.2.1-preview.20261203` → `v0.2.1-preview.20261204.1`.
+    Selected version: `v0.2.1` → `v0.2.2`.
 
-    - fix(artifact): publish named disk bundles through shared writer ([#512](https://github.com/kuasar-sandbox/sandboxer/pull/512), [commit 0ad84eeedf45](https://github.com/kuasar-sandbox/sandboxer/commit/0ad84eeedf453df948322a84320512b3015bbdb9)).
+    - fix: apply artifact mode and inherited carrier semantics on 0.2.x ([commit 11e1155a9c54](https://github.com/kuasar-sandbox/sandboxer/commit/11e1155a9c54268a14b9e78e78c050b8b8ab024f)).
+    - test: inspect outer assembly carrier instead of nested config ZIP ([commit 307c0310c26d](https://github.com/kuasar-sandbox/sandboxer/commit/307c0310c26d20439f86db380820b04a219617ec)).
+    - test: read checkpoint GNU sparse carriers at their physical boundaries ([commit 325c1c0ce559](https://github.com/kuasar-sandbox/sandboxer/commit/325c1c0ce5593b4ab0b8d0fe9d8dddbd154c59be)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/6b7ef22e6326c01fb61858727db5838ad078c243...0ad84eeedf453df948322a84320512b3015bbdb9)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/d0a669133ba22458afb1d8fcd1aba8cf03f56348...325c1c0ce5593b4ab0b8d0fe9d8dddbd154c59be)
 
     ### orchestrator
 
-    Selected version: `v0.2.1-preview.20261204` → `v0.2.1-preview.20261204.1`.
+    Selected version: `v0.2.1` → `v0.2.2`.
 
-    The version changed without additional repository commits.
+    - test: repair maintenance cluster observation and recovery fixtures ([#613](https://github.com/kuasar-sandbox/orchestrator/pull/613), [commit eb29a353af5f](https://github.com/kuasar-sandbox/orchestrator/commit/eb29a353af5fd317963cc492d21e2db01f3f7cb0)).
+    - fix: forward artifact mode through maintenance publication paths ([commit 2a59452a3418](https://github.com/kuasar-sandbox/orchestrator/commit/2a59452a3418464326574c884b42d48b51e2040f)).
+    - test: exclude private local roots from export removals ([commit 50471a75f171](https://github.com/kuasar-sandbox/orchestrator/commit/50471a75f171bd939ed51321b22e9e49d7e7a053)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/754e8998fbf6b7a503af62ae414a924e1581bc0c...754e8998fbf6b7a503af62ae414a924e1581bc0c)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/66361881cb603641ceb774f7faad53ecf35a8b7c...50471a75f171bd939ed51321b22e9e49d7e7a053)
 
     ### runtime
 
-    Selected version unchanged: `runtime-v0.2.1-preview.20261203`.
+    Selected version unchanged: `runtime-v0.2.1`.
 
     ### vmlinux
 
@@ -80,7 +83,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1-preview.20261204.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2-preview.20261205/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2-preview.20261205/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 

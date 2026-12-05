@@ -1,52 +1,35 @@
 delivery: node-infra-v2
-version: release-v0.2.1
-previous_version: release-v0.2.0
+version: release-v0.2.2
+previous_version: release-v0.2.1
 components:
   accelerator: v0.2.1
   connector: v0.2.0
-  sandboxer: v0.2.1
-  orchestrator: v0.2.1
+  sandboxer: v0.2.2
+  orchestrator: v0.2.2
   runtime: runtime-v0.2.1
   vmlinux: vmlinux-v0.1.7
 notes:
   mode: fixed
   body: |
-    # Kuasar Sandbox v0.2.1
+    # Kuasar Sandbox v0.2.2
 
-    Kuasar Sandbox v0.2.1 is a maintenance release for the 0.2.x series. It improves compatibility with historical Runtime and artifact filenames, adds optional sandbox network rate limits, and fixes named disk publication used by Workspace handoff.
+    Kuasar Sandbox v0.2.2 corrects artifact format selection and node mode propagation on the 0.2.x maintenance line.
 
-    ## Changes
+    ## Artifact formats
 
-    ### Historical Runtime and artifact compatibility
+    `local` and `bundle` select the file format for newly generated payloads. Copies and metadata or reference edits preserve each source artifact's carrier. E and S may use different carriers, and publishing a memory checkpoint preserves its stored memory format. New disk payloads use the requested mode; Manifest Store destinations continue to use Manifest/Chunks.
 
-    - Preserve historical Runtime basenames, including `.erofs` and `.bundle-*`, through capture, preparation, staging and export. Physical artifact filenames containing `@runtime` retain their literal filename meaning; actual Snapshot Runtime declarations remain validated.
-    - Add `cluster.runtime_bundle.glob` to configure the filenames used for cluster Runtime discovery. The default remains `["*.bundle"]`; deployments retaining older Runtime filenames can explicitly include their patterns. Discovery controls node capability advertisements and does not restrict single-node Runtime use.
+    Workspace disk publication supports both modes through the existing shared-directory writers, retains published parent references, and avoids initializing a target when all layers can be retained. Local file references are excluded from `removedRefs`.
 
-    Implemented in [Accelerator #256](https://github.com/kuasar-sandbox/accelerator/pull/256), [Sandboxer #505](https://github.com/kuasar-sandbox/sandboxer/pull/505), and [Orchestrator #604](https://github.com/kuasar-sandbox/orchestrator/pull/604).
+    The node passes `checkpoint.mode` to applicable capture and publication operations. Disk checkpoint creation only fixes versions and omits mode. Builder ImageClass retains its separate Manifest Store/Bundle location policy.
 
-    ### Sandbox network bandwidth and PPS limits
-
-    Sandboxer exposes `resources.network.bandwidth` and `resources.network.pps` for sandbox virtio-net traffic; Conductor defaults use `sandbox.resources.network`. Node defaults and request overrides are resolved independently for each field; an explicit zero removes that field's limit. Existing configurations without a network policy retain unlimited behavior.
-
-    RX and TX have independent budgets. Bandwidth values denote bytes per second, and PPS counts virtio-net frame operations.
-
-    The resolved host policy applies to image starts, artifact cold starts, memory restore, and build execution and targets. Restored memory snapshots use the current policy. The BuildTask version and portable Sandbox schema are unchanged.
-
-    Implemented in [Sandboxer #508](https://github.com/kuasar-sandbox/sandboxer/pull/508) and [Orchestrator #605](https://github.com/kuasar-sandbox/orchestrator/pull/605).
-
-    ### Named disk publication and Workspace handoff
-
-    Named single-disk publication now uses the existing shared-directory bundle writer. This removes the `RENAME_NOREPLACE` requirement from that path, including publication used by Workspace export. Published parent-layer references are retained, and the Workspace response format is unchanged. Newly encoded layers are encoded twice, first to determine bundle identity and then to write the output; no complete temporary bundle is staged.
-
-    Use the selected Orchestrator and Sandboxer versions together: Workspace publication uses the Sandboxer SDK compiled into the Orchestrator node tools, so replacing only the standalone `sandbox-ctl` binary does not update that path.
-
-    Implemented in [Sandboxer #512](https://github.com/kuasar-sandbox/sandboxer/pull/512).
+    These changes implement [Sandboxer #514](https://github.com/kuasar-sandbox/sandboxer/issues/514) and [Orchestrator #609](https://github.com/kuasar-sandbox/orchestrator/issues/609).
 
     ## Upgrade notes
 
-    Upgrade using the matching component selection below. For retained memory snapshots, keep the compatible Runtime and execution inputs required by those snapshots. Historical filename compatibility does not remove these restore requirements. See the [upgrade guide](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/upgrading.md).
+    Upgrade `node-ctl` and `sandbox-ctl` together using this component selection. Workspace publication uses the Sandboxer SDK compiled into the node tools, so replacing only the standalone Sandboxer binary does not update that path.
 
-    Connector, the selected Linux kernel, and Cloud Hypervisor inputs remain at the v0.2.0 aggregate baseline. Guest Runtime is rebuilt with the selected Accelerator dependency; this release adds no Guest Runtime implementation changes.
+    The maintenance line keeps its existing snapshot/export upload and checkpoint commands, DiskV1 and report formats, migration tokens, encryption policy, and checkpoint ownership and cleanup semantics. Existing artifact and checkpoint formats remain readable. Retained memory snapshots still require their compatible Runtime and execution inputs.
 
     ## Component versions
 
@@ -54,15 +37,13 @@ notes:
     | --- | --- |
     | `accelerator` | `v0.2.1` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.1` |
-    | `orchestrator` | `v0.2.1` |
+    | `sandboxer` | `v0.2.2` |
+    | `orchestrator` | `v0.2.2` |
     | `runtime` | `runtime-v0.2.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
-    Runtime and VMLinux are independently versioned release units from the guest-runtime repository. The complete selection and release notes are maintained in the [release manifest](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/releases/release.yaml).
-
     ## Download and use
 
-    Native Linux x86_64 and aarch64 packages, Workbench images, and node-infra images and deployment files are available from this release. Verify downloaded assets using their published size and SHA-256 digest.
+    Use the native Linux x86_64 or aarch64 packages and verify their published sizes and SHA-256 digests. Workbench and node-infra images and deployment files are included in the aggregate selection.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/quickstart.md), [Installation](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/installation.md), and [node-infra](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.1/docs/node-infra.md).
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/quickstart.md), [Installation](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/installation.md), [Upgrading](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/upgrading.md), and [node-infra](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/node-infra.md).
