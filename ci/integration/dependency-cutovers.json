@@ -879,6 +879,37 @@
           ]
         }
       }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/orchestrator",
+        "pull_request_number": 610,
+        "base_ref": "main",
+        "base_sha": "bd7d64707b6fc484e19fc55365eaad3c67d16b77",
+        "head_sha": "d872c1ce0aa0b44b43c5d36aec1094a22ab012cf",
+        "candidate_sha": "7d0a59655fb82def6f55cd552be3fbea8ff9a945"
+      },
+      "units": {
+        "sandboxer": {
+          "tag": "v0.3.0-preview.20261205.2",
+          "sha": "e0677e008088dbe7ba47b237e86aa6e36414283f",
+          "release_id": 470069636,
+          "assets": [
+            {
+              "name": "sandboxer-v0.3.0-preview.20261205.2-linux-aarch64.tar.gz",
+              "id": 835489022,
+              "size": 15573510,
+              "digest": "sha256:0e2038c5dea96c072b2cad8ebb41104c97f60ec8151998363c574a93d977b131"
+            },
+            {
+              "name": "sandboxer-v0.3.0-preview.20261205.2-linux-x86_64.tar.gz",
+              "id": 835489103,
+              "size": 16751838,
+              "digest": "sha256:08929eeb28ed9d8dae346b7fae0c9bfec9c1a0b2f46cd2c1cc6cae0dfe873d1a"
+            }
+          ]
+        }
+      }
     }
   ]
 }
