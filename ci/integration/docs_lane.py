@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -25,6 +26,7 @@ COMMON = {'README.md', 'README_zh.md', 'test/e2e/README.md', 'test/e2e/README_zh
 RELEASE_NOTICES = {repository: {'scripts/release-notices/rootless-containers-proto/NOTICE'}
                    for repository in ('kuasar-sandbox/orchestrator', 'kuasar-sandbox/guest-runtime')}
 MANIFESTS = {'releases/release.yaml', 'releases/daily-preview.yaml'}
+CUTOVER_POLICY_PATH = Path(__file__).with_name('dependency-cutovers.json')
 PLATFORM = {f'{base}{suffix}.md' for base in ('workbench/README', 'ci/runner/README', 'test/demo/DEMO')
             for suffix in ('', '_zh')}
 
@@ -191,10 +193,33 @@ def check_tree(repository, head, changed):
         return {'checked_files': [p.relative_to(root).as_posix() for p in sorted(selected)], 'findings': findings}
 
 
+def requires_product_qualification(records):
+    # Only the checked-out trusted policy supplies dependency admission. A
+    # request for this primary PR requires full validation even when its exact
+    # tuple is stale: the resolver must reject it, never take a light lane.
+    path = CUTOVER_POLICY_PATH
+    if not path.exists() and not path.is_symlink():
+        return False
+    require(path.is_file() and not path.is_symlink(), 'cutover policy must be a regular file')
+    raw = path.read_bytes()
+    # Tests may isolate the policy file; the schema executor remains trusted.
+    spec = importlib.util.spec_from_file_location('qualification_cutover', Path(__file__).with_name('resolve-artifacts.py'))
+    resolver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(resolver)
+    resolver.cutover_request(raw.decode('utf-8'), [dict(repository=tooling_lane.PLATFORM, pull_request_number=0)])
+    if not records:
+        return False
+    primary = records[0]
+    identity = (primary['repository'], primary.get('pull_request_number'))
+    return any((row['candidate']['repository'], row['candidate']['pull_request_number']) == identity
+               for row in json.loads(raw)['requests'])
+
+
 def qualify(records, policy_sha):
     result = {'schema': 1, 'lane': 'full', 'conclusion': 'failure', 'sources': records,
               'policy_sha': sha(policy_sha), 'run_id': os.environ['GITHUB_RUN_ID'],
               'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'repositories': []}
+    force_full = requires_product_qualification(records)
     light = True
     trees = []
     for row in records:
@@ -204,7 +229,7 @@ def qualify(records, policy_sha):
         before = tree(repository, row['base_sha'])
         after = tree(repository, row['candidate_sha'])
         head = tree(repository, row['head_sha'])
-        if len(records) == 1:
+        if len(records) == 1 and not force_full:
             checked = checksums_lane.classify(repository, before, head, after, blob)
             if checked is not None:
                 result.update(lane='checksums', conclusion='success', repositories=[checked])
@@ -221,7 +246,7 @@ def qualify(records, policy_sha):
                                        'candidate_tree': after['sha'], 'head_tree': head['sha'], 'changed': changed,
                                        'head_changed': head_changed})
         trees.append((head, after))
-    if not light or not any(row['changed'] for row in result['repositories']):
+    if force_full or not light or not any(row['changed'] for row in result['repositories']):
         result['conclusion'] = 'success'
         return result
     has_manifests = any(manifest(row['repository'], path) for row in result['repositories']
@@ -271,6 +296,7 @@ def qualify(records, policy_sha):
 def verify(result, records, policy_sha):
     require(result.get('schema') == 1 and result.get('lane') in ('docs', 'manifest', 'tooling', 'source', 'checksums') and result.get('conclusion') == 'success',
             'missing successful light qualification evidence')
+    require(not requires_product_qualification(records), 'dependency cutovers require product qualification')
     require(result.get('sources') == records and result.get('policy_sha') == sha(policy_sha) and
             result.get('run_id') == os.environ['GITHUB_RUN_ID'] and
             result.get('run_attempt') == os.environ['GITHUB_RUN_ATTEMPT'], 'stale light qualification identity')

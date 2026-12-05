@@ -199,5 +199,91 @@ class DocsLaneTests(unittest.TestCase):
                       [s.get('name') for s in jobs['results']['steps']])
 
 
+class CutoverLaneTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.policy = Path(self.temp.name) / 'dependency-cutovers.json'
+        self.record = dict(repository='kuasar-sandbox/orchestrator', pull_request_number=611,
+                           base_ref='main', base_sha='b' * 40, head_sha='c' * 40, candidate_sha='d' * 40)
+        tag = 'v0.3.0-preview.20261204'
+        pin = dict(tag=tag, sha='a' * 40, release_id=7, assets=[
+            dict(name=f'sandboxer-{tag}-linux-{arch}.tar.gz', id=i, size=1, digest='sha256:' + 'a' * 64)
+            for i, arch in enumerate(('aarch64', 'x86_64'), 1)])
+        self.request = dict(candidate=copy.deepcopy(self.record), units=dict(sandboxer=pin))
+        self.write_policy(self.request)
+        self.environment = patch.dict(os.environ, GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='1')
+        self.environment.start(); self.addCleanup(self.environment.stop)
+        self.path_patch = patch.object(subject, 'CUTOVER_POLICY_PATH', self.policy, create=True)
+        self.path_patch.start(); self.addCleanup(self.path_patch.stop)
+
+    def write_policy(self, request):
+        self.policy.write_text(json.dumps(dict(schema=1, requests=[request])))
+
+    def qualify(self, path='internal/orch/fixture_test.go', checksum=False):
+        def tree(repository, revision):
+            entries = {} if revision == self.record['base_sha'] else {
+                path: dict(mode='100644', type='blob', sha=hashlib.sha1(b'fixture').hexdigest())}
+            return dict(sha='f' * 40, entries=entries, truncated=False)
+        with patch.object(subject, 'tree', side_effect=tree) as trees, \
+             patch.object(subject, 'check_tree', return_value=dict(checked_files=[path], findings=[])), \
+             patch.object(subject.checksums_lane, 'classify', return_value={} if checksum else None) as checksums, \
+             patch.object(subject.source_lane, 'supported', return_value=True), \
+             patch.object(subject.source_lane, 'check_tree', return_value=dict(findings=[])):
+            result = subject.qualify([self.record], 'e' * 40)
+            self.assertEqual(trees.call_count, 3)
+            return result, checksums.call_count
+
+    def test_matching_reviewed_cutover_requires_full_for_tests_docs_and_checksums(self):
+        for path, checksum in [('internal/orch/fixture_test.go', False), ('README.md', False), ('go.sum', True)]:
+            with self.subTest(path=path):
+                result, checksum_calls = self.qualify(path, checksum)
+                self.assertEqual(result['lane'], 'full')
+                self.assertEqual(result['conclusion'], 'success')
+                self.assertEqual(result['sources'], [self.record])
+                self.assertEqual(checksum_calls, 0)
+
+    def test_unrelated_request_preserves_light_qualification(self):
+        self.request['candidate']['pull_request_number'] += 1
+        self.write_policy(self.request)
+        result, _ = self.qualify('README.md')
+        self.assertEqual(result['lane'], 'docs')
+
+    def test_stale_target_stays_full_and_resolver_rejects_exact_identity(self):
+        self.request['candidate']['head_sha'] = 'f' * 40
+        self.write_policy(self.request)
+        result, _ = self.qualify()
+        self.assertEqual(result['lane'], 'full')
+        spec = importlib.util.spec_from_file_location('cutover_resolver_test', Path(subject.__file__).with_name('resolve-artifacts.py'))
+        resolver = importlib.util.module_from_spec(spec); spec.loader.exec_module(resolver)
+        with self.assertRaisesRegex(ValueError, 'candidate identity changed'):
+            resolver.cutover_request(self.policy.read_text(), [self.record])
+
+    def test_light_evidence_cannot_bypass_reviewed_cutover(self):
+        other = copy.deepcopy(self.request)
+        other['candidate']['pull_request_number'] += 1
+        self.write_policy(other)
+        result, _ = self.qualify('README.md')
+        self.write_policy(self.request)
+        with self.assertRaisesRegex(ValueError, 'product qualification'):
+            subject.verify(result, [self.record], 'e' * 40)
+
+    def test_invalid_and_symlink_policies_fail_closed(self):
+        self.policy.write_text('{"schema":1,"requests":[],"requests":[]}')
+        with self.assertRaises(ValueError):
+            self.qualify()
+        self.policy.unlink()
+        target = self.policy.with_name('target.json')
+        target.write_text(json.dumps(dict(schema=1, requests=[])))
+        self.policy.symlink_to(target)
+        with self.assertRaises(ValueError):
+            self.qualify()
+
+    def test_missing_historical_policy_preserves_light_qualification(self):
+        self.policy.unlink()
+        result, _ = self.qualify('README.md')
+        self.assertEqual(result['lane'], 'docs')
+
+
 if __name__ == '__main__':
     unittest.main()
