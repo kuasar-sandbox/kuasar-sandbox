@@ -1,14 +1,14 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261207.1
-previous_preview_version: preview.20261207
+preview_version: preview.20261207.2
+previous_preview_version: preview.20261207.1
 components:
-  accelerator: v0.3.0-preview.20261203
+  accelerator: v0.3.0-preview.20261207.2
   connector: v0.2.0
-  sandboxer: v0.3.0-preview.20261207.1
-  orchestrator: v0.3.0-preview.20261207.1
-  runtime: runtime-v0.3.0-preview.20261207.1
+  sandboxer: v0.3.0-preview.20261207.2
+  orchestrator: v0.3.0-preview.20261207.2
+  runtime: runtime-v0.3.0-preview.20261207.2
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
   accelerator: v0.3.0
@@ -19,23 +19,23 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261207.1
+    # Kuasar Sandbox release-v0.3.0-preview.20261207.2
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.3.0-preview.20261207`.
+    Previous aggregate selection: `release-v0.3.0-preview.20261207.1`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.2/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.3.0-preview.20261203` |
+    | `accelerator` | `v0.3.0-preview.20261207.2` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.0-preview.20261207.1` |
-    | `orchestrator` | `v0.3.0-preview.20261207.1` |
-    | `runtime` | `runtime-v0.3.0-preview.20261207.1` |
+    | `sandboxer` | `v0.3.0-preview.20261207.2` |
+    | `orchestrator` | `v0.3.0-preview.20261207.2` |
+    | `runtime` | `runtime-v0.3.0-preview.20261207.2` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,7 +44,11 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.3.0-preview.20261203`.
+    Selected version: `v0.3.0-preview.20261203` → `v0.3.0-preview.20261207.2`.
+
+    - Add canonical Live references and single-pass logical digest checks ([#257](https://github.com/kuasar-sandbox/accelerator/pull/257), [commit c36f3253b5da](https://github.com/kuasar-sandbox/accelerator/commit/c36f3253b5da3382a7df4c5465cdb16f03616bd8)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/1e5efd8c660698e01965da9b6926dc12596abd8b...c36f3253b5da3382a7df4c5465cdb16f03616bd8)
 
     ### connector
 
@@ -52,15 +56,15 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.3.0-preview.20261206` → `v0.3.0-preview.20261207.1`.
+    Selected version: `v0.3.0-preview.20261207.1` → `v0.3.0-preview.20261207.2`.
 
-    - feat: declare guest lifecycle hook subscribers and test snapshot recovery ([#520](https://github.com/kuasar-sandbox/sandboxer/pull/520), [commit 2064c9c3acd6](https://github.com/kuasar-sandbox/sandboxer/commit/2064c9c3acd6818216c3bdf7b5d1813c99337928)).
+    The version changed without additional repository commits.
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/e9f088aee5ed1a3af01c2c6a9897190d9be137a2...2064c9c3acd6818216c3bdf7b5d1813c99337928)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/2064c9c3acd6818216c3bdf7b5d1813c99337928...2064c9c3acd6818216c3bdf7b5d1813c99337928)
 
     ### orchestrator
 
-    Selected version: `v0.3.0-preview.20261205.2` → `v0.3.0-preview.20261207.1`.
+    Selected version: `v0.3.0-preview.20261207.1` → `v0.3.0-preview.20261207.2`.
 
     The version changed without additional repository commits.
 
@@ -68,13 +72,13 @@ notes:
 
     ### runtime
 
-    Selected version: `runtime-v0.3.0-preview.20261203` → `runtime-v0.3.0-preview.20261207.1`.
+    Selected version: `runtime-v0.3.0-preview.20261207.1` → `runtime-v0.3.0-preview.20261207.2`.
+
+    The version changed without additional repository commits.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - feat: add acknowledged sandbox lifecycle hooks and a Go SDK ([#162](https://github.com/kuasar-sandbox/guest-runtime/pull/162), [commit 4b02459eaa40](https://github.com/kuasar-sandbox/guest-runtime/commit/4b02459eaa40c89250a4cf2b4f260805700027fc)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/b7d9b57e132cbeccf97854f44d64d282b6cdca77...4b02459eaa40c89250a4cf2b4f260805700027fc)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/4b02459eaa40c89250a4cf2b4f260805700027fc...4b02459eaa40c89250a4cf2b4f260805700027fc)
 
     ### vmlinux
 
@@ -86,7 +90,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.2/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.2/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
