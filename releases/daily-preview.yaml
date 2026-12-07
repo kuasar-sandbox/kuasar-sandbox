@@ -1,14 +1,14 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261207
-previous_preview_version: preview.20261206
+preview_version: preview.20261207.1
+previous_preview_version: preview.20261207
 components:
   accelerator: v0.3.0-preview.20261203
   connector: v0.2.0
-  sandboxer: v0.3.0-preview.20261206
-  orchestrator: v0.3.0-preview.20261205.2
-  runtime: runtime-v0.3.0-preview.20261203
+  sandboxer: v0.3.0-preview.20261207.1
+  orchestrator: v0.3.0-preview.20261207.1
+  runtime: runtime-v0.3.0-preview.20261207.1
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
   accelerator: v0.3.0
@@ -19,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261207
+    # Kuasar Sandbox release-v0.3.0-preview.20261207.1
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.3.0-preview.20261206`.
+    Previous aggregate selection: `release-v0.3.0-preview.20261207`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -33,9 +33,9 @@ notes:
     |---|---|
     | `accelerator` | `v0.3.0-preview.20261203` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.0-preview.20261206` |
-    | `orchestrator` | `v0.3.0-preview.20261205.2` |
-    | `runtime` | `runtime-v0.3.0-preview.20261203` |
+    | `sandboxer` | `v0.3.0-preview.20261207.1` |
+    | `orchestrator` | `v0.3.0-preview.20261207.1` |
+    | `runtime` | `runtime-v0.3.0-preview.20261207.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -52,15 +52,29 @@ notes:
 
     ### sandboxer
 
-    Selected version unchanged: `v0.3.0-preview.20261206`.
+    Selected version: `v0.3.0-preview.20261206` → `v0.3.0-preview.20261207.1`.
+
+    - feat: declare guest lifecycle hook subscribers and test snapshot recovery ([#520](https://github.com/kuasar-sandbox/sandboxer/pull/520), [commit 2064c9c3acd6](https://github.com/kuasar-sandbox/sandboxer/commit/2064c9c3acd6818216c3bdf7b5d1813c99337928)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/e9f088aee5ed1a3af01c2c6a9897190d9be137a2...2064c9c3acd6818216c3bdf7b5d1813c99337928)
 
     ### orchestrator
 
-    Selected version unchanged: `v0.3.0-preview.20261205.2`.
+    Selected version: `v0.3.0-preview.20261205.2` → `v0.3.0-preview.20261207.1`.
+
+    The version changed without additional repository commits.
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/1760c9ce0c265fff4bdbf668bece1c83d9ac278b...1760c9ce0c265fff4bdbf668bece1c83d9ac278b)
 
     ### runtime
 
-    Selected version unchanged: `runtime-v0.3.0-preview.20261203`.
+    Selected version: `runtime-v0.3.0-preview.20261203` → `runtime-v0.3.0-preview.20261207.1`.
+
+    The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
+
+    - feat: add acknowledged sandbox lifecycle hooks and a Go SDK ([#162](https://github.com/kuasar-sandbox/guest-runtime/pull/162), [commit 4b02459eaa40](https://github.com/kuasar-sandbox/guest-runtime/commit/4b02459eaa40c89250a4cf2b4f260805700027fc)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/b7d9b57e132cbeccf97854f44d64d282b6cdca77...4b02459eaa40c89250a4cf2b4f260805700027fc)
 
     ### vmlinux
 
@@ -72,7 +86,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261207.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
