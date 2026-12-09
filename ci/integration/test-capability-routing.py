@@ -23,7 +23,7 @@ from test_fixtures import CASES, helper_contract
 capabilities = artifacts.capabilities_module()
 
 
-def fixture():
+def fixture(*, historical=True):
     helper = helper_contract(sha='d' * 40, framework='d' * 40)
     plan = {'schema': 3, 'mode': 'source', 'framework_sha': 'a' * 40, 'baseline': {},
             'case_files': copy.deepcopy(CASES), 'owners': ['platform'],
@@ -39,6 +39,12 @@ def fixture():
     config = routing.read_config()
     with patch.object(routing, 'read_config', return_value=config):
         routing.apply(plan, contract)
+    if historical:
+        # Existing regression fixtures also exercise saved schema-4 plans.
+        plan.pop('runner_policy', None)
+        for arch, lane in plan['lanes'].items():
+            lane['selection'] = artifacts.plan_suite_selection(plan, arch, native_full=True)
+            lane['groups'] = routing.allocate(arch, lane['selection'], contract, config)
     plan['execution_run'] = {'repository': 'kuasar-sandbox/kuasar-sandbox', 'run_id': '1', 'run_attempt': '2'}
     plan['execution_images'] = {arch: {'reference': 'ghcr.io/kuasar-sandbox/workbench:v1.2.3'} for arch in artifacts.ARCHES}
     return plan
@@ -222,6 +228,189 @@ class Requirements(unittest.TestCase):
                 capabilities.discover(roots, files)
 
 
+class PRHostedARM(unittest.TestCase):
+    def test_each_source_owner_retains_all_hosted_cases_and_exact_products(self):
+        for owner in artifacts.OWNERS:
+            with self.subTest(owner=owner):
+                plan = fixture(historical=False)
+                plan['owners'] = [owner]
+                plan['lanes']['x86_64']['performance'] = (
+                    ['working-set-smoke'] if owner in ('platform', 'sandboxer') else [])
+                contract = copy.deepcopy(plan['case_requirements'])
+                blocked = set()
+                for test_owner, names in plan['case_files'].items():
+                    original = names[0]
+                    blocked.add(original)
+                    contract['cases'][original]['requires'] = ['kvm']
+                    hosted_case = original.removesuffix('.sh') + '-hosted.sh'
+                    names.append(hosted_case)
+                    names.sort()
+                    contract['cases'][hosted_case] = {'sha256': 'c' * 64, 'requires': ['tun']}
+                routing.apply(plan, contract)
+                artifacts.check_plan(plan)
+                self.assertEqual(plan['runner_policy'], 'pr-hosted-arm-v1')
+                self.assertEqual(plan['lanes']['x86_64']['selection'],
+                                 artifacts.plan_suite_selection(plan, 'x86_64', native_full=True))
+                original = artifacts.plan_suite_selection(plan, 'aarch64', native_full=True)
+                lane = plan['lanes']['aarch64']
+                expected = sorted(set(original['cases']) - blocked)
+                self.assertTrue(expected)
+                self.assertEqual(lane['selection']['cases'], expected)
+                self.assertEqual(lane['selection']['suites'], original['suites'])
+                self.assertEqual([row for row in lane['selection']['exclusions']
+                                  if row['case'] not in blocked], original['exclusions'])
+                omitted = [row for row in lane['selection']['exclusions'] if row['case'] in blocked]
+                self.assertEqual({row['case'] for row in omitted}, set(original['cases']) & blocked)
+                for row in omitted:
+                    self.assertTrue(row['reason'].startswith('PR ARM coverage requires a GitHub-hosted runner'))
+                    self.assertIn('kvm', row['reason'])
+                required = set().union(*(artifacts.REQUIRED[test_owner]
+                    for test_owner, names in plan['case_files'].items() if set(names) & set(expected)))
+                self.assertEqual(lane['selection']['required_products'], sorted(required))
+                observed = [case for group in lane['groups'].values() for case in group['cases']]
+                self.assertEqual(sorted(observed), expected)
+                self.assertTrue(all(group['profile'] == 'hosted-arm' for group in lane['groups'].values()))
+                rows = routing.matrix(plan, 'aarch64')
+                self.assertEqual([row['id'] for row in rows], list(lane['groups']))
+                self.assertTrue(all(row['runs_on'] == ['ubuntu-24.04-arm'] for row in rows))
+
+    def test_exact_assets_and_saved_schema4_keep_supplemental_coverage(self):
+        historical = fixture()
+        self.assertNotIn('runner_policy', historical)
+        artifacts.check_plan(historical)
+        release = fixture(historical=False)
+        release['mode'] = 'exact-assets'
+        release['test_overlays'] = []
+        release['lanes']['x86_64']['performance'] = []
+        routing.apply(release, release['case_requirements'])
+        self.assertNotIn('runner_policy', release)
+        artifacts.check_plan(release)
+        for plan in (historical, release):
+            arm = plan['lanes']['aarch64']
+            self.assertIn('basic.demo.sh', arm['selection']['cases'])
+            self.assertEqual(arm['groups']['supplemental-arm--basic']['cases'], ['basic.demo.sh'])
+            self.assertEqual(arm['selection'], artifacts.plan_suite_selection(plan, 'aarch64', native_full=True))
+            artifacts.collect_shard_results(plan, 'aarch64', result_set(plan, 'aarch64'))
+
+    def test_supported_public_profile_restores_case_without_owner_edits(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                plan = fixture(historical=False)
+                config = copy.deepcopy(plan['runner_configuration']['value'])
+                extra = copy.deepcopy(config['profiles']['hosted-arm'])
+                extra['enabled'] = enabled
+                extra['capabilities']['kvm']['state'] = 'supported'
+                config['profiles']['hosted-arm-extra'] = extra
+                with patch.object(routing, 'read_config', return_value=config):
+                    routing.apply(plan, plan['case_requirements'])
+                    artifacts.check_plan(plan)
+                    matrix = routing.matrix(plan, 'aarch64')
+                self.assertEqual('basic.demo.sh' in plan['lanes']['aarch64']['selection']['cases'], enabled)
+                self.assertEqual('hosted-arm-extra--basic' in {row['id'] for row in matrix}, enabled)
+
+    def test_unknown_and_runtime_only_requirements_are_excluded_before_execution(self):
+        for case, required in (('basic.demo.sh', ['journald']), ('image.manifest.sh', ['systemd'])):
+            with self.subTest(case=case):
+                plan = fixture(historical=False)
+                plan['case_requirements']['cases'][case]['requires'] = required
+                routing.apply(plan, plan['case_requirements'])
+                artifacts.check_plan(plan)
+                selection = plan['lanes']['aarch64']['selection']
+                self.assertNotIn(case, selection['cases'])
+                row = next(row for row in selection['exclusions'] if row['case'] == case)
+                self.assertTrue(row['reason'].startswith('PR ARM coverage requires a GitHub-hosted runner'))
+                self.assertIn(required[0], row['reason'])
+                self.assertFalse(any(case in group['cases'] for group in plan['lanes']['aarch64']['groups'].values()))
+
+    def test_optional_network_product_is_required_only_with_its_selected_case(self):
+        for required in (['tun'], ['kvm']):
+            with self.subTest(required=required):
+                plan = fixture(historical=False)
+                plan['owners'] = ['connector']
+                plan['lanes']['x86_64']['performance'] = []
+                plan['case_files']['connector'].append('network.egress.sh')
+                plan['case_files']['connector'].sort()
+                plan['case_requirements']['cases']['network.egress.sh'] = {'sha256': 'c' * 64, 'requires': required}
+                routing.apply(plan, plan['case_requirements'])
+                artifacts.check_plan(plan)
+                products = plan['lanes']['aarch64']['selection']['required_products']
+                self.assertEqual(products, ['connector-ctl', 'connector-vpp'] if required == ['tun'] else ['connector-ctl'])
+
+    def test_absent_public_profiles_fail_and_empty_selected_coverage_is_explicit(self):
+        plan = fixture(historical=False)
+        config = copy.deepcopy(plan['runner_configuration']['value'])
+        config['profiles']['hosted-arm']['enabled'] = False
+        with patch.object(routing, 'read_config', return_value=config):
+            with self.assertRaisesRegex(ValueError, 'no enabled public'):
+                routing.apply(plan, plan['case_requirements'])
+        plan = fixture(historical=False)
+        for requirements in plan['case_requirements']['cases'].values():
+            requirements['requires'] = ['kvm']
+        routing.apply(plan, plan['case_requirements'])
+        artifacts.check_plan(plan)
+        lane = plan['lanes']['aarch64']
+        self.assertEqual(lane['selection']['cases'], [])
+        self.assertEqual(lane['selection']['required_products'], [])
+        self.assertEqual(lane['groups'], {})
+        self.assertEqual(routing.matrix(plan, 'aarch64'), [])
+        self.assertEqual({row['case'] for row in lane['selection']['exclusions']},
+                         {case for names in plan['case_files'].values() for case in names})
+
+    def test_policy_exclusions_and_selected_groups_are_bound_to_the_plan(self):
+        mutations = (
+            lambda p: p['lanes']['aarch64']['selection']['exclusions'].pop(),
+            lambda p: p['lanes']['aarch64']['selection']['exclusions'][-1].update(reason='unavailable'),
+            lambda p: p['lanes']['aarch64']['selection']['cases'].append('basic.demo.sh'),
+            lambda p: p['lanes']['aarch64']['selection']['cases'].remove('network.tap.sh'),
+            lambda p: p['lanes']['aarch64']['selection']['required_products'].append('connector-vpp'),
+            lambda p: p['lanes']['aarch64']['groups'].pop('hosted-arm--network'),
+        )
+        for mutation in mutations:
+            plan = fixture(historical=False)
+            mutation(plan)
+            with self.assertRaises(ValueError):
+                artifacts.check_plan(plan)
+        for marker in (None, '', 'pr-hosted-arm-v2', False):
+            plan = fixture(historical=False)
+            plan['runner_policy'] = marker
+            with self.assertRaisesRegex(ValueError, 'runner policy'):
+                routing.validate(plan)
+        plan = fixture(historical=False)
+        plan['mode'] = 'exact-assets'
+        with self.assertRaisesRegex(ValueError, 'runner policy'):
+            routing.validate(plan)
+
+    def test_complete_hosted_evidence_is_required_and_exclusions_cannot_be_reported_as_passes(self):
+        plan = fixture(historical=False)
+        results = result_set(plan, 'aarch64')
+        compact = artifacts.collect_shard_results(plan, 'aarch64', results)
+        self.assertEqual(artifacts.expand_shards(plan, 'aarch64', compact), results)
+        self.assertEqual(compact['selection'], plan['lanes']['aarch64']['selection'])
+        x86 = result_set(plan, 'x86_64')
+        x86['performance'] = {'arch': 'x86_64', 'plan_id': artifacts.identity(plan),
+            'test_revisions': plan['test_revisions'], 'conclusion': 'success',
+            'checks': ['working-set-smoke'], 'provenance_sha256': 'd' * 64,
+            'timings': [{'case': 'working-set-smoke', 'exit_code': 0, 'wall_seconds': 1}]}
+        records = {'aarch64': compact, 'x86_64': artifacts.collect_shard_results(plan, 'x86_64', x86)}
+        self.assertEqual(artifacts.collect_results(plan, records)['architectures'], records)
+        key = 'hosted-arm--network'
+        mutations = (
+            lambda r: r.pop(key),
+            lambda r: r[key].update(conclusion='skipped'),
+            lambda r: r[key].update(conclusion='cancelled'),
+            lambda r: r[key].update(timings=[]),
+            lambda r: r[key]['timings'][0].update(exit_code=124),
+            lambda r: r[key]['execution']['runner'].update(environment='self-hosted'),
+            lambda r: r[key]['cases'].append('basic.demo.sh'),
+            lambda r: r.update({'supplemental-arm--basic': copy.deepcopy(r[key])}),
+        )
+        for mutation in mutations:
+            changed = copy.deepcopy(results)
+            mutation(changed)
+            with self.assertRaises(ValueError):
+                artifacts.collect_shard_results(plan, 'aarch64', changed)
+
+
 class Allocation(unittest.TestCase):
     def test_dependency_coverage_survives_routing_and_cannot_be_dropped(self):
         for owner, path, case in (
@@ -237,12 +426,15 @@ class Allocation(unittest.TestCase):
                 contract['cases'][case] = {'sha256': 'c' * 64, 'requires': ['kvm']}
                 routing.apply(plan, contract)
                 routing.validate(plan)
-                for arch in artifacts.ARCHES:
-                    self.assertIn(case, plan['lanes'][arch]['selection']['cases'])
-                    groups = plan['lanes'][arch]['groups'].values()
-                    self.assertEqual(sum(case in group['cases'] for group in groups), 1)
+                self.assertIn(case, plan['lanes']['x86_64']['selection']['cases'])
+                groups = plan['lanes']['x86_64']['groups'].values()
+                self.assertEqual(sum(case in group['cases'] for group in groups), 1)
+                arm = plan['lanes']['aarch64']['selection']
+                self.assertNotIn(case, arm['cases'])
+                self.assertTrue(any(row['case'] == case and row['reason'].startswith(
+                    'PR ARM coverage requires a GitHub-hosted runner') for row in arm['exclusions']))
                 forged = copy.deepcopy(plan)
-                forged['lanes']['aarch64']['selection']['cases'].remove(case)
+                forged['lanes']['x86_64']['selection']['cases'].remove(case)
                 with self.assertRaisesRegex(ValueError, 'required coverage'):
                     routing.validate(forged)
 
@@ -406,8 +598,10 @@ def partition_fixture(*, historical=True):
         }
     routing.apply(plan, contract)
     if historical:
+        plan.pop('runner_policy', None)
         plan['grouping_policy'] = routing.GROUPING_POLICY
         for arch, lane in plan['lanes'].items():
+            lane['selection'] = artifacts.plan_suite_selection(plan, arch, native_full=True)
             lane['groups'] = routing.allocate(arch, lane['selection'], contract,
                                               plan['runner_configuration']['value'], routing.GROUPING_POLICY)
     return plan
@@ -462,7 +656,7 @@ class CompleteCasePartitions(unittest.TestCase):
         plan['case_files']['orchestrator'].append(name)
         plan['case_files']['orchestrator'].sort()
         contract = copy.deepcopy(plan['case_requirements'])
-        contract['cases'][name] = {'sha256': 'f' * 64, 'requires': ['kvm']}
+        contract['cases'][name] = {'sha256': 'f' * 64, 'requires': ['tun']}
         routing.apply(plan, contract)
         artifacts.check_plan(plan)
         for lane in plan['lanes'].values():

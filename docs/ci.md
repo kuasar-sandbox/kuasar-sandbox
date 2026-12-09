@@ -12,7 +12,7 @@ The platform owns `ci-entry.yml`, `integration-tests.yml` and `integration-archi
 if: github.event.repository.visibility == 'public' && github.event.repository.full_name == github.repository
 ```
 
-A public workflow provider, candidate input or companion cannot authorize a private/internal/unknown actual caller. Such calls allocate no jobs and provide no successful acceptance evidence. Public callers may allocate capability-matched supplemental E2E groups under the trusted profile policy. Runner integration and provisioning are documented under [ci/runner](../ci/runner/README.md).
+A public workflow provider, candidate input or companion cannot authorize a private/internal/unknown actual caller. Such calls allocate no jobs and provide no successful acceptance evidence. PR CI for all six repositories schedules ARM E2E only on GitHub-hosted runners. Aggregate release validation may also allocate capability-matched supplemental ARM groups under the trusted profile policy. Runner integration and provisioning are documented under [ci/runner](../ci/runner/README.md).
 
 Component callers and platform forks use trusted-main `pull_request_target` control for `main` and `release/vMAJOR.MINOR.x`. Non-draft same-repository component PRs retain automatic admission. Fork admission still queries current active organization membership; `author_association` is not membership evidence. Admission validates current PR/base/head refs and the two parents of the integration commit, and writes `kuasar/ci-exact-head=pending` to that integration commit. Drafts, external forks and conflicts do not get a successful E2E result.
 
@@ -231,20 +231,29 @@ its digest, executor image IDs, run/attempt and deterministic groups. Existing
 schema 2/3 plans and published results keep their original ARM selection and
 Workbench qualification meanings.
 
+New source PR plans record `runner_policy: pr-hosted-arm-v1`. On ARM they
+select only cases whose complete requirements are supported by an enabled
+GitHub-hosted profile. Other ARM cases are recorded in the plan's exclusions
+with their capability requirements. This scope applies to all six repositories
+and their maintained branches. The executor matrix and required result set use
+the same filtered selection. Historical plans without this marker retain their
+original scope. Aggregate `exact-assets` plans use the complete capability
+allocation, including supplemental ARM.
+
 A profile declares architecture, runner labels, executor, resource budget,
 priority, enabled state and evidence for every capability. `supported` satisfies
 a requirement; `unsupported` records a known gap; `unknown` does neither. Among
 profiles satisfying every requirement, public runners take precedence, then
 priority and profile ID break ties. Every supplemental placement records at
 least one known unsupported requirement for **each** enabled public candidate.
-An unknown-only public candidate blocks allocation. Disabled or unavailable
+Within the selected scope, an unknown-only public candidate blocks allocation. Disabled or unavailable
 resources do not make required cases optional. Case metadata cannot set labels,
 images, commands, priority or credentials. Runtime-only containers cannot satisfy
 `systemd`, `journald`, `podman` or `quadlet`, even when the enclosing host can.
 
 Groups are formed by profile, suite and effective runtime. Their disjoint union
-must equal the ordinary suite-selected cases, excluding credentialed OBS unless
-explicitly requested. Public build, helper, prepare, source and performance jobs
+must equal the suite-selected cases after the plan's PR runner and credentialed
+OBS exclusions. Public build, helper, prepare, source and performance jobs
 retain their allocation. Both source and exact-assets modes prepare the union
 once on public infrastructure. Preparation exports its already built runtime
 image and binds the compressed archive digest; execution verifies the archive
@@ -417,9 +426,10 @@ Actions may give a carried successful job a new ID in a partial rerun while reta
 
 ### Product E2E and Workbench delivery contracts
 
-Product E2E runs once per selected capability and suite. Hosted x86 and
-supplemental ARM use owned Workbench system instances; hosted ARM keeps its
-declared native capability subset. Source PRs reuse the selected published
+Product E2E runs once per selected capability and suite. PRs use hosted x86
+and hosted ARM. Aggregate release validation also uses supplemental ARM.
+Hosted x86 and supplemental ARM use owned Workbench system instances; hosted
+ARM uses its declared native capability subset. Source PRs reuse the selected published
 Workbench version. Aggregate groups load the original native Workbench archive
 from this stage and verify its byte digest, image ID, architecture and source
 revision before execution. They do not rebuild an execution image. Groups that
