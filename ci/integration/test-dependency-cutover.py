@@ -187,10 +187,19 @@ class DependencyCutover(unittest.TestCase):
         self.assertIn('maintained/accelerator', plan['run_inputs'])
         for arch in artifacts.ARCHES:
             self.assertTrue({'sandbox-ctl','node-ctl','flatten-ctl','sandbox-runtime.bundle'} <= set(plan['lanes'][arch]['products']))
-            self.assertEqual(plan['lanes'][arch]['selection'], artifacts.suite_selection(artifacts.OWNERS, arch, CASES, native_full=True, changes=plan['changes']))
+            expected = artifacts.suite_selection(artifacts.OWNERS, arch, CASES, native_full=True, changes=plan['changes'])
+            if arch == 'aarch64':
+                expected['cases'].remove('basic.demo.sh')
+                expected['exclusions'].append({'case': 'basic.demo.sh',
+                    'reason': 'PR ARM coverage requires a GitHub-hosted runner supporting kvm'})
+            self.assertEqual(plan['lanes'][arch]['selection'], expected)
         artifacts.check_plan(plan)
         resolver.capability_routing.validate(plan)
-        self.assertIn('supplemental-arm--basic', plan['lanes']['aarch64']['groups'])
+        self.assertEqual(plan['runner_policy'], 'pr-hosted-arm-v1')
+        self.assertNotIn('supplemental-arm--basic', plan['lanes']['aarch64']['groups'])
+        self.assertTrue(any(row['case'] == 'basic.demo.sh' and row['reason'].startswith(
+            'PR ARM coverage requires a GitHub-hosted runner')
+            for row in plan['lanes']['aarch64']['selection']['exclusions']))
         source_spec = importlib.util.spec_from_file_location('cutover_source_checks', Path(__file__).with_name('run-source-checks.py'))
         source_checks = importlib.util.module_from_spec(source_spec); source_spec.loader.exec_module(source_checks)
         selected_owners, records = source_checks.source_records(plan)
