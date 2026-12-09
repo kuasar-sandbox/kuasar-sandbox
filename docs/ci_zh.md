@@ -15,8 +15,8 @@ if: github.event.repository.visibility == 'public' && github.event.repository.fu
 ```
 
 公开的 reusable workflow 提供方、候选输入或 companion 不能授权 private/internal/未知调用方。
-非公开调用不分配 job，也不构成成功验收。公开调用方可以依据可信 profile 政策，
-为能力匹配的补充 E2E 分组分配 Runner。接入及运维资料见 [ci/runner](../ci/runner/README_zh.md)。
+非公开调用不分配 job，也不构成成功验收。六仓 PR CI 的 ARM E2E 仅使用 GitHub 托管 Runner。
+聚合发布验收可依据可信 profile 政策，为能力匹配的 ARM 补充 E2E 分组分配 Runner。接入及运维资料见 [ci/runner](../ci/runner/README_zh.md)。
 
 组件调用方和平台 fork 使用可信 main 上的 `pull_request_target` 控制流程，只接受 `main` 和 `release/vMAJOR.MINOR.x`。非 draft 的组件同仓 PR 自动准入；
 fork 准入仍查询当前 active 组织成员身份，不能以 `author_association` 代替。
@@ -131,16 +131,22 @@ go-erofs 模块记录选择合同，无须执行该二进制或安装 Go。宿�
 执行器镜像 ID、run/attempt 和确定性分组。schema 2/3 的旧计划与已发布结果继续保留
 原 ARM 选择范围和 Workbench 资格含义。
 
+新的源码 PR 计划记录 `runner_policy: pr-hosted-arm-v1`。ARM 仅选择全部需求均被已启用
+GitHub 托管 profile 支持的用例，其余 ARM 用例连同能力需求记入计划的 exclusions。
+该范围适用于六仓及其维护分支。执行矩阵和必需结果集合使用同一份过滤后选择。
+缺少此标记的历史计划沿用原范围。聚合发布的 `exact-assets` 计划采用完整能力分配，
+包括 ARM 补充分组。
+
 profile 声明架构、Runner 标签、执行器、资源预算、优先级、启用状态以及每项能力证据。
 `supported` 可满足需求，`unsupported` 表示已知缺口，`unknown` 两者都不代表。
 所有需求均满足后，优先公共 Runner，再按优先级及 profile ID 确定顺序。
 每次补充分配必须记录**每个**已启用公共候选至少一项必需能力已知不支持。
-公共候选只有 unknown 时阻止分配。资源禁用或不可用不会使必需用例变成可选。
+在选定范围内，公共候选只有 unknown 时阻止分配。资源禁用或不可用不会使必需用例变成可选。
 用例元数据不能指定标签、镜像、命令、优先级或凭据。运行时专用容器不支持 `systemd`、`journald`、`podman` 或 `quadlet`，
 即使其宿主支持也不能满足该需求。
 
-分组依据 profile、suite 和有效运行环境生成，互斥并集必须等于普通 suite 选择的用例，
-带凭据 OBS 仍需显式启用。公共 build、helper、prepare、source 和 performance 的分配
+分组依据 profile、suite 和有效运行环境生成，互斥并集必须等于 suite 选择经过计划中的
+PR Runner 与带凭据 OBS 排除规则过滤后的用例。公共 build、helper、prepare、source 和 performance 的分配
 保持不变。source 与 exact-assets 模式都在公共侧一次准备所有分组的并集。
 prepare 导出已经构建的运行时镜像并绑定压缩归档摘要；执行前验证归档和镜像配置身份，
 再加载镜像。执行分组不重建产品。
@@ -277,7 +283,7 @@ CI 启动已选 prepared case 时直接提供 root 权限和可信工具路径�
 
 ### 产品 E2E 与 Workbench 交付契约
 
-产品 E2E 按所选能力和测试主题执行一次。Hosted x86 与 ARM 补充主机使用本任务拥有的 Workbench system 实例；Hosted ARM 保持已声明的原生能力子集。源码 PR 复用所选已发布 Workbench 版本。聚合验收直接装载本轮 stage 的原始原生 Workbench 归档，在执行前绑定归档字节摘要、镜像 ID、架构与源码版本，不为执行器重建镜像。要求无源码、无编译器的用例仍在已校验的干净子环境中执行。
+产品 E2E 按所选能力和测试主题执行一次。PR 使用 Hosted x86 与 Hosted ARM；聚合发布验收还使用 ARM 补充主机。Hosted x86 与 ARM 补充主机使用本任务拥有的 Workbench system 实例；Hosted ARM 使用已声明的原生能力子集。源码 PR 复用所选已发布 Workbench 版本。聚合验收直接装载本轮 stage 的原始原生 Workbench 归档，在执行前绑定归档字节摘要、镜像 ID、架构与源码版本，不为执行器重建镜像。要求无源码、无编译器的用例仍在已校验的干净子环境中执行。
 
 独立的 `Workbench offline preparation and isolation (x86_64)` 任务负责交付环境本身：导入身份、从空私有 Docker/Podman 状态完成全部离线准备、原生 preflight、本任务网络、隔离、生命周期和清理。结果明确记录计划用例，不再声称第二遍执行产品用例。`Workbench archive and image identity (aarch64)` 保持 Hosted ARM 的明确产物级契约；原生 ARM 产品运行继续由按能力路由的 E2E 负责。
 
