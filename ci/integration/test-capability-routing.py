@@ -211,7 +211,7 @@ class PRHostedARM(unittest.TestCase):
                 self.assertIn(required[0], row['reason'])
                 self.assertFalse(any(case in group['cases'] for group in plan['lanes']['aarch64']['groups'].values()))
 
-    def test_optional_network_product_is_required_only_with_its_selected_case(self):
+    def test_network_egress_preserves_connector_product_contract(self):
         for required in (['tun'], ['kvm']):
             with self.subTest(required=required):
                 plan = fixture(historical=False)
@@ -222,8 +222,14 @@ class PRHostedARM(unittest.TestCase):
                 plan['case_requirements']['cases']['network.egress.sh'] = {'sha256': 'c' * 64, 'requires': required}
                 routing.apply(plan, plan['case_requirements'])
                 artifacts.check_plan(plan)
-                products = plan['lanes']['aarch64']['selection']['required_products']
-                self.assertEqual(products, ['connector-ctl', 'connector-vpp'] if required == ['tun'] else ['connector-ctl'])
+                selection = plan['lanes']['aarch64']['selection']
+                original = artifacts.plan_suite_selection(plan, 'aarch64', native_full=True)
+                self.assertEqual(selection['required_products'], ['connector-ctl'])
+                self.assertEqual(original['required_products'], ['connector-ctl'])
+                self.assertLessEqual(set(selection['required_products']), set(artifacts.PRODUCTS))
+                self.assertEqual('network.egress.sh' in selection['cases'], required == ['tun'])
+                self.assertEqual(any(row['case'] == 'network.egress.sh' for row in selection['exclusions']),
+                                 required == ['kvm'])
 
     def test_absent_public_profiles_fail_and_empty_selected_coverage_is_explicit(self):
         plan = fixture(historical=False)

@@ -120,8 +120,6 @@ def select_cases(plan, arch, contract, config):
             })
     owners = {case: owner for owner, names in plan['case_files'].items() for case in names}
     products = set().union(*(artifacts.REQUIRED[owners[case]] for case in cases))
-    if 'network.egress.sh' in cases:
-        products.add('connector-vpp')
     selection.update(cases=cases, required_products=sorted(products))
     return selection
 
