@@ -18,6 +18,7 @@ STATES = {'supported', 'unsupported', 'unknown'}
 # Keep an absent marker as the original schema-4 interpretation. New policy
 # revisions must retain existing interpretations for saved plans and receipts.
 GROUPING_POLICY = 'orchestrator-four-v1'
+PR_RUNNER_POLICY = 'pr-hosted-arm-v1'
 # Conservative scheduling hints from two recorded complete runs, rounded to 5s.
 # They never select tests or change their timeouts. Future cases remain included.
 ORCHESTRATOR_COST = {
@@ -169,6 +170,33 @@ def allocate(arch, selection, requirements, config, policy=None):
     return partition_groups(groups, requirements, policy)
 
 
+def select_cases(plan, arch, contract, config):
+    selection = artifacts.plan_suite_selection(plan, arch, native_full=True)
+    if arch != 'aarch64' or plan.get('runner_policy') != PR_RUNNER_POLICY:
+        return selection
+    profiles = [profile for profile in config['profiles'].values()
+                if profile['arch'] == arch and profile['enabled'] and profile['public']]
+    artifacts.require(profiles, 'no enabled public capability profile for ' + arch)
+    cases = []
+    for case in selection['cases']:
+        runtime = 'runtime-only' if artifacts.requires_clean_runtime(arch, case.split('.')[0]) else 'system'
+        required = contract['cases'][case]['requires']
+        if any(all(effective(profile, cap, runtime) == 'supported' for cap in required)
+               for profile in profiles):
+            cases.append(case)
+        else:
+            selection['exclusions'].append({
+                'case': case,
+                'reason': 'PR ARM coverage requires a GitHub-hosted runner supporting ' + ', '.join(required),
+            })
+    owners = {case: owner for owner, names in plan['case_files'].items() for case in names}
+    products = set().union(*(artifacts.REQUIRED[owners[case]] for case in cases))
+    if 'network.egress.sh' in cases:
+        products.add('connector-vpp')
+    selection.update(cases=cases, required_products=sorted(products))
+    return selection
+
+
 def apply(plan, contract):
     if contract is None:
         # The caller may only produce a historical-format plan for wholly
@@ -181,8 +209,12 @@ def apply(plan, contract):
     plan.pop('grouping_policy', None)
     plan.update(schema=4, case_requirements=contract,
                 runner_configuration={'sha256': artifacts.identity(config), 'value': config})
+    if plan['mode'] == 'source':
+        plan['runner_policy'] = PR_RUNNER_POLICY
+    else:
+        plan.pop('runner_policy', None)
     for arch, lane in plan['lanes'].items():
-        lane['selection'] = artifacts.plan_suite_selection(plan, arch, native_full=True)
+        lane['selection'] = select_cases(plan, arch, contract, config)
         lane['groups'] = allocate(arch, lane['selection'], contract, config)
     return plan
 
@@ -197,8 +229,11 @@ def validate(plan):
         check_execution_inputs(plan)
     artifacts.require('grouping_policy' not in plan or plan['grouping_policy'] == GROUPING_POLICY,
                       'unsupported grouping policy')
+    artifacts.require('runner_policy' not in plan or
+                      (plan['mode'] == 'source' and plan['runner_policy'] == PR_RUNNER_POLICY),
+                      'unsupported PR runner policy')
     for arch, lane in plan['lanes'].items():
-        expected = artifacts.plan_suite_selection(plan, arch, native_full=True)
+        expected = select_cases(plan, arch, contract, config)
         artifacts.require(lane['selection'] == expected, 'required coverage differs from selected suites')
         artifacts.require(lane['groups'] == allocate(arch, expected, contract, config, plan.get('grouping_policy')),
                           'execution groups differ from deterministic capability allocation')
