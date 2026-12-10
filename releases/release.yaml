@@ -1,35 +1,41 @@
 delivery: node-infra-v2
-version: release-v0.2.2
-previous_version: release-v0.2.1
+version: release-v0.2.3
+previous_version: release-v0.2.2
 components:
   accelerator: v0.2.1
   connector: v0.2.0
-  sandboxer: v0.2.2
-  orchestrator: v0.2.2
+  sandboxer: v0.2.3
+  orchestrator: v0.2.3
   runtime: runtime-v0.2.1
   vmlinux: vmlinux-v0.1.7
 notes:
   mode: fixed
   body: |
-    # Kuasar Sandbox v0.2.2
+    # Kuasar Sandbox v0.2.3
 
-    Kuasar Sandbox v0.2.2 corrects artifact format selection and node mode propagation on the 0.2.x maintenance line.
+    Kuasar Sandbox v0.2.3 improves I/O QoS pacing and adds a retained-checkpoint inventory API on the 0.2.x maintenance line.
 
-    ## Artifact formats
+    ## I/O QoS pacing
 
-    `local` and `bundle` select the file format for newly generated payloads. Copies and metadata or reference edits preserve each source artifact's carrier. E and S may use different carriers, and publishing a memory checkpoint preserves its stored memory format. New disk payloads use the requested mode; Manifest Store destinations continue to use Manifest/Chunks.
+    Fixes throughput loss when configured IOPS limits require waits shorter than the host timer granularity. The limiter accounts for elapsed time after delayed wakeups and recalculates the remaining wait after completed requests have been returned to the guest. Catch-up credit is bounded to 2 ms, while aggregate and per-disk bandwidth and IOPS continue to be charged together.
 
-    Workspace disk publication supports both modes through the existing shared-directory writers, retains published parent references, and avoids initializing a target when all layers can be retained. Local file references are excluded from `removedRefs`.
+    Idle time still does not accumulate burst credit. The existing QoS configuration and external interfaces are unchanged. See [Sandboxer #526](https://github.com/kuasar-sandbox/sandboxer/pull/526).
 
-    The node passes `checkpoint.mode` to applicable capture and publication operations. Disk checkpoint creation only fixes versions and omits mode. Builder ImageClass retains its separate Manifest Store/Bundle location policy.
+    ## Retained checkpoint inventory
 
-    These changes implement [Sandboxer #514](https://github.com/kuasar-sandbox/sandboxer/issues/514) and [Orchestrator #609](https://github.com/kuasar-sandbox/orchestrator/issues/609).
+    The node API now supports `GET /sandboxes/{id}/checkpoints` so callers can recover retained checkpoint IDs after a lost or uncertain `Pause(checkpoint=true)` response. It returns `{"checkpoints":[{"checkpointID":"...","memory":true}]}` or `{"checkpoints":[]}`. `memory:true` identifies a memory capture with its paired disks; `false` identifies a disk-only capture. Ordinary Pause sources are excluded.
+
+    The query reads persisted checkpoint metadata without pausing or waking the sandbox. It uses the existing sandbox authorization checks, protects against a sandbox being deleted and recreated with the same ID, and sends `Cache-Control: no-store`.
+
+    The response describes the inventory at query time. A Pause that has not committed its checkpoint is not included yet. Concurrent Export or Delete can consume a listed checkpoint, and deleting the parent sandbox removes its retained checkpoints. Listing does not reserve a checkpoint; callers select unwanted IDs explicitly for deletion.
+
+    See [Orchestrator #632](https://github.com/kuasar-sandbox/orchestrator/pull/632).
 
     ## Upgrade notes
 
-    Upgrade `node-ctl` and `sandbox-ctl` together using this component selection. Workspace publication uses the Sandboxer SDK compiled into the node tools, so replacing only the standalone Sandboxer binary does not update that path.
+    Upgrade `node-ctl` and `sandbox-ctl` together using this component selection. The node tools include the Sandboxer SDK, so replacing only the standalone Sandboxer binary does not update their embedded dependency.
 
-    The maintenance line keeps its existing snapshot/export upload and checkpoint commands, DiskV1 and report formats, migration tokens, encryption policy, and checkpoint ownership and cleanup semantics. Existing artifact and checkpoint formats remain readable. Retained memory snapshots still require their compatible Runtime and execution inputs.
+    The existing 0.2.x APIs, configuration, snapshot and disk formats remain compatible. The checkpoint inventory endpoint is additive. Retained memory snapshots still require their compatible Runtime and execution inputs.
 
     ## Component versions
 
@@ -37,13 +43,15 @@ notes:
     | --- | --- |
     | `accelerator` | `v0.2.1` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.2` |
-    | `orchestrator` | `v0.2.2` |
+    | `sandboxer` | `v0.2.3` |
+    | `orchestrator` | `v0.2.3` |
     | `runtime` | `runtime-v0.2.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
+
+    Previous aggregate release: [v0.2.2](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.2.2).
 
     ## Download and use
 
     Use the native Linux x86_64 or aarch64 packages and verify their published sizes and SHA-256 digests. Workbench and node-infra images and deployment files are included in the aggregate selection.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/quickstart.md), [Installation](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/installation.md), [Upgrading](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/upgrading.md), and [node-infra](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.2/docs/node-infra.md).
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.3/docs/quickstart.md), [Installation](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.3/docs/installation.md), [Upgrading](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.3/docs/upgrading.md), and [node-infra](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.3/docs/node-infra.md).
