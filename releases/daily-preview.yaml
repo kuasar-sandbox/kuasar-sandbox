@@ -1,13 +1,13 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261209
+preview_version: preview.20261210
 previous_preview_version: preview.20261207.3
 components:
   accelerator: v0.3.0-preview.20261207.2
   connector: v0.2.0
-  sandboxer: v0.3.0-preview.20261209
-  orchestrator: v0.3.0-preview.20261209
+  sandboxer: v0.3.0-preview.20261210
+  orchestrator: v0.3.0-preview.20261210
   runtime: runtime-v0.3.0-preview.20261207.2
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -19,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261209
+    # Kuasar Sandbox release-v0.3.0-preview.20261210
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.3.0-preview.20261207.3`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261209/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261210/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -33,8 +33,8 @@ notes:
     |---|---|
     | `accelerator` | `v0.3.0-preview.20261207.2` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.0-preview.20261209` |
-    | `orchestrator` | `v0.3.0-preview.20261209` |
+    | `sandboxer` | `v0.3.0-preview.20261210` |
+    | `orchestrator` | `v0.3.0-preview.20261210` |
     | `runtime` | `runtime-v0.3.0-preview.20261207.2` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -52,15 +52,17 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.3.0-preview.20261207.3` → `v0.3.0-preview.20261209`.
+    Selected version: `v0.3.0-preview.20261207.3` → `v0.3.0-preview.20261210`.
 
     - fix: remove unintended Live admission limits ([#524](https://github.com/kuasar-sandbox/sandboxer/pull/524), [commit a04a832a64d2](https://github.com/kuasar-sandbox/sandboxer/commit/a04a832a64d22b75fd3e56c7c94f3db6e5fc4d55)).
+    - fix: recover late I/O QoS timer wakeups ([#525](https://github.com/kuasar-sandbox/sandboxer/pull/525), [commit 7282863195de](https://github.com/kuasar-sandbox/sandboxer/commit/7282863195def01c2a5d59afa2a986502cec24d0)).
+    - docs: make sandboxer workflows and contracts actionable ([#529](https://github.com/kuasar-sandbox/sandboxer/pull/529), [commit 439f183ef065](https://github.com/kuasar-sandbox/sandboxer/commit/439f183ef065343d49b4fbbef1a6839fb3e87a5c)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/e501a5a3e91a4a386dc9a584c309ccbd40f24ef5...a04a832a64d22b75fd3e56c7c94f3db6e5fc4d55)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/e501a5a3e91a4a386dc9a584c309ccbd40f24ef5...439f183ef065343d49b4fbbef1a6839fb3e87a5c)
 
     ### orchestrator
 
-    Selected version: `v0.3.0-preview.20261207.3` → `v0.3.0-preview.20261209`.
+    Selected version: `v0.3.0-preview.20261207.3` → `v0.3.0-preview.20261210`.
 
     - docs: remove historical acceptance reports and recorded runs ([#619](https://github.com/kuasar-sandbox/orchestrator/pull/619), [commit e621c840ddbb](https://github.com/kuasar-sandbox/orchestrator/commit/e621c840ddbbc377a878f30a251114da70720b55)).
     - docs: organize and publish the bilingual operator guides by task ([#620](https://github.com/kuasar-sandbox/orchestrator/pull/620), [commit 87e1ad7a54c2](https://github.com/kuasar-sandbox/orchestrator/commit/87e1ad7a54c2951efb0f7f34376cc91b48212389)).
@@ -69,8 +71,13 @@ notes:
     - docs: explain sandbox, template and workspace export results ([#623](https://github.com/kuasar-sandbox/orchestrator/pull/623), [commit 52e225c51fbd](https://github.com/kuasar-sandbox/orchestrator/commit/52e225c51fbd755a81a7966772c80febc05f1392)).
     - Clarify Workspace capacity and CLI discovery ([#624](https://github.com/kuasar-sandbox/orchestrator/pull/624), [commit b8a72e70b4e8](https://github.com/kuasar-sandbox/orchestrator/commit/b8a72e70b4e83a1ea7301f3d3d000d6c61c92df9)).
     - Document Workspace ownership for non-root workloads ([#625](https://github.com/kuasar-sandbox/orchestrator/pull/625), [commit 61fc2953d604](https://github.com/kuasar-sandbox/orchestrator/commit/61fc2953d604fd35bbe8980bb76488912c869597)).
+    - Distinguish quickstart trial from site deployment ([#626](https://github.com/kuasar-sandbox/orchestrator/pull/626), [commit 22d672be8f26](https://github.com/kuasar-sandbox/orchestrator/commit/22d672be8f267cfca903d16df87b68a97e58d99d)).
+    - Explain the structured Build input model ([#627](https://github.com/kuasar-sandbox/orchestrator/pull/627), [commit f9178bcbadf8](https://github.com/kuasar-sandbox/orchestrator/commit/f9178bcbadf8d05b58146799d1fe8a914eedb9df)).
+    - docs: fix Workspace API table layout ([#628](https://github.com/kuasar-sandbox/orchestrator/pull/628), [commit 260eb8bdd9ce](https://github.com/kuasar-sandbox/orchestrator/commit/260eb8bdd9ce508a80cc5521baef5421f1fa50c2)).
+    - Explain Workspace filesystem occupancy and usage scope ([#629](https://github.com/kuasar-sandbox/orchestrator/pull/629), [commit 46cee635de8c](https://github.com/kuasar-sandbox/orchestrator/commit/46cee635de8c8ae50e1483213f3b9b0700db2fb6)).
+    - feat: expose retained checkpoint inventory for sandbox recovery ([#631](https://github.com/kuasar-sandbox/orchestrator/pull/631), [commit e2ba1310e52d](https://github.com/kuasar-sandbox/orchestrator/commit/e2ba1310e52d0d4f8577dc174def915a19b95e3a)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/9bb665bafbb91910ae7c4631a8dc80d0f7e8e535...61fc2953d604fd35bbe8980bb76488912c869597)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/9bb665bafbb91910ae7c4631a8dc80d0f7e8e535...e2ba1310e52d0d4f8577dc174def915a19b95e3a)
 
     ### runtime
 
@@ -86,7 +93,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261209/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261209/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261210/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261210/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
