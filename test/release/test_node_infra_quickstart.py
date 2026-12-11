@@ -33,6 +33,24 @@ class QuickStartInitTests(unittest.TestCase):
         # The actual CLI also enters with this umask before touching a file.
         self.addCleanup(os.umask, os.umask(0o077))
 
+    def test_enable_keeps_systemd_notify_reachable_and_dropins_private(self):
+        system = self.runtime / 'systemd' / 'system'
+        with mock.patch.object(qs, 'SYSTEM', system):
+            qs.enable()
+        self.assertEqual(system.parent.stat().st_mode & 0o777, 0o755)
+        for service in ('node-conductor', 'node-infra-network'):
+            dropin = system / (service + '.service.d') / '50-quickstart.conf'
+            self.assertEqual(dropin.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(dropin.stat().st_mode & 0o777, 0o600)
+
+    def test_enable_preserves_existing_systemd_directory_mode(self):
+        system = self.runtime / 'systemd' / 'system'
+        system.parent.mkdir()
+        system.parent.chmod(0o751)
+        with mock.patch.object(qs, 'SYSTEM', system):
+            qs.enable()
+        self.assertEqual(system.parent.stat().st_mode & 0o777, 0o751)
+
     def test_conflicting_inputs_rejected_before_native_setup(self):
         mounts = ['1 2 0:1 / ' + str(self.data) + ' rw - tmpfs tmpfs rw']
         with mock.patch.object(Path, 'read_text', side_effect=lambda: '\n'.join(mounts)):
