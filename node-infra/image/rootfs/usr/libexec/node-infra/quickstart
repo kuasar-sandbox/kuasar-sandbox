@@ -38,6 +38,14 @@ def run(*args, env=None, **kwargs):
 
 
 def enable():
+    # PID 1 starts after enable(). Allow unprivileged services such as dbus
+    # to reach /run/systemd/notify without exposing Quick Start files.
+    previous = os.umask(0o022)
+    try:
+        SYSTEM.parent.mkdir(mode=0o755, exist_ok=True)
+    finally:
+        os.umask(previous)
+
     # Ephemeral unit dependencies keep native-mode services and /etc untouched.
     for service, directive in (
         ('node-infra-network', '[Unit]\nRequires=node-infra-quickstart.service\nAfter=node-infra-quickstart.service'),
