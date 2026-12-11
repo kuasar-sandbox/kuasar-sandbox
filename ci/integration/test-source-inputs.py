@@ -726,6 +726,46 @@ class MaintainedSelection(unittest.TestCase):
             with patch.object(resolver, 'aggregate', return_value=None), self.assertRaisesRegex(ValueError, 'published complete baseline'):
                 resolver.baseline(root, 'main')
 
+    def test_maintenance_preview_order_and_stable_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            releases = root / 'releases'
+            releases.mkdir()
+            units = 'components:\n' + ''.join(
+                f"  {unit}: {unit + '-' if unit in ('runtime', 'vmlinux') else ''}v0.2.9\n"
+                for unit in artifacts.UNITS)
+            (releases / 'release.yaml').write_text(
+                'version: release-v0.2.9\nprevious_version: release-v0.2.8\n' + units)
+            daily = releases / 'daily-preview.yaml'
+            manifest = ('version: release-v0.2.10\npreview_version: preview.20261211\n'
+                        'previous_preview_version: preview.20261210\n' + units)
+            daily.write_text(manifest)
+            order = ['release-v0.2.10-preview.20261211', 'release-v0.2.10-preview.20261210',
+                     'release-v0.2.9', 'release-v0.2.8']
+            for index, version in enumerate(order):
+                with self.subTest(version=version), patch.object(
+                        resolver, 'aggregate', side_effect=[None] * index + [version]) as lookup:
+                    self.assertEqual(resolver.baseline(root, 'release/v0.2.x'), version)
+                    self.assertEqual([call.args[0] for call in lookup.call_args_list], order[:index + 1])
+            with patch.object(resolver, 'aggregate', side_effect=ValueError('invalid asset')) as lookup:
+                with self.assertRaisesRegex(ValueError, 'invalid asset'):
+                    resolver.baseline(root, 'release/v0.2.x')
+                lookup.assert_called_once_with(order[0])
+
+            # A Stable comparison in the preview manifest cannot override release.yaml.
+            daily.write_text(manifest.replace('previous_preview_version: preview.20261210',
+                                             'previous_version: release-v0.2.7'))
+            with patch.object(resolver, 'aggregate', side_effect=[None, order[2]]) as lookup:
+                self.assertEqual(resolver.baseline(root, 'release/v0.2.x'), order[2])
+                self.assertEqual([call.args[0] for call in lookup.call_args_list], [order[0], order[2]])
+
+            for branch, core in [('release/v0.2.x', '0.2.9'), ('release/v0.2.x', '0.2.8'),
+                                 ('release/v0.2.x', '0.3.0'), ('release/v0.1.x', '0.2.10')]:
+                daily.write_text(manifest.replace('0.2.10', core))
+                with self.subTest(branch=branch, core=core), patch.object(resolver, 'aggregate') as lookup:
+                    resolver.baseline(root, branch)
+                    lookup.assert_called_once_with(order[2])
+
     def test_incomplete_or_unverified_selected_publications_fail_closed(self):
         good = self.release_state('connector', 'v1.2.4', 'a' * 40)
         bad = [None, dict(good, draft=True),
