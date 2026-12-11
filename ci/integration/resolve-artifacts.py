@@ -102,16 +102,27 @@ def aggregate(version, *, require_dual=True):
             'assets': [{key: asset[key] for key in ('id', 'name', 'size', 'digest')} for asset in assets]}
 
 
-def baseline(platform_source, base_ref):
-    preview = base_ref == "main"
+def maintained_selection(platform_source, *, preview):
     relative = "releases/daily-preview.yaml" if preview else "releases/release.yaml"
     # Baseline lookup is read-only, including during the first implementation PR
     # whose admitted base still contains a legacy manifest. It cannot authorize
     # a new release or retrieve the historical independent test sources.
-    version, previous, _ = release.selection.parse_historical_manifest((platform_source / relative).read_text(), relative, preview)
+    return release.selection.parse_historical_manifest((platform_source / relative).read_text(), relative, preview)
+
+
+def baseline(platform_source, base_ref):
+    version, previous, _ = maintained_selection(platform_source, preview=base_ref == "main")
+    candidates = [version, previous]
+    if base_ref == "release/v0.2.x":
+        preview, prior, _ = maintained_selection(platform_source, preview=True)
+        core = release.selection.aggregate_version(preview.split("-preview.", 1)[0])
+        if (core.major, core.minor) == (0, 2) and core > release.selection.aggregate_version(version):
+            # Without previous_preview_version the parser returns previous_version,
+            # which must not take precedence over the maintained Stable selection.
+            candidates = [tag for tag in (preview, prior) if tag and "-preview." in tag] + candidates
     # Only maintained selections may recover an interrupted publication. Never
     # select each unit's latest release or silently switch to source builds.
-    for selected in (version, previous):
+    for selected in candidates:
         if selected:
             result = aggregate(selected)
             if result is not None:
@@ -121,9 +132,7 @@ def baseline(platform_source, base_ref):
 
 def maintained_units(platform_source, base_ref):
     """Only the trusted admission base selects component updates, never a PR."""
-    relative = "releases/daily-preview.yaml" if base_ref == "main" else "releases/release.yaml"
-    return release.selection.parse_historical_manifest(
-        (platform_source / relative).read_text(), relative, base_ref == "main")[2]
+    return maintained_selection(platform_source, preview=base_ref == "main")[2]
 
 
 def qualification_units(selected, maintained):

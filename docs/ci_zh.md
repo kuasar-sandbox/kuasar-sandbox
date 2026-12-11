@@ -55,9 +55,11 @@ finalize 才能成功；skip/cancel/failure 不能成为合并依据。
 
 产品影响选测也包含消费者：accelerator/runtime 改动若重建 `flatten-ctl`，增加 telemetry 用例；sandboxer 库改动若重建 `node-ctl`，增加 `orchestrator.resource-*`。这些用例使用 plan 固定的测试 owner revision 和匹配能力的 lane，不另选 main。需要原子验证的测试脚本/依赖修复使用上文双向 companion 声明，明确联合候选源码集合。
 
-`source` 模式通过维护渠道清单选择一个已发布聚合，发布未完成时仅允许使用该选版或其显式前驱。所选聚合 Tag 自身的 manifest 固定六个发行单元版本；GitHub Release/asset ID、精确名称、大小、摘要与状态固定本次使用的包，不读取历史验收记录。
+`source` 模式从受信平台基线读取清单。`main` 使用 `releases/daily-preview.yaml` 及其显式前驱，维护分支使用 `releases/release.yaml` 及其显式 Stable 前驱。在 `release/v0.2.x` 上，若 0.2 线 Preview 去掉预览后缀后的版本号高于清单中的 Stable 版本，CI 先尝试该 Preview 及其显式 `previous_preview_version`，再尝试两个 Stable 选项。只有版本缺失或仍为草稿时才回退。已发布版本的身份或资产校验失败会终止选版。
 
-维护聚合尚未发布时，显式前驱仍为二进制基线。普通源码 PR 的非候选产品、测试和 helper 保留该聚合选定的 owner Tag；main 清单后续推进不能重新解释旧版本。已准入候选与 companion 继续按原有产品及消费端覆盖规则叠加。新组合在发布前通过独立 exact-assets 验收，runtime 与 kernel 保持独立。
+所选聚合 Tag 自身的 manifest 固定六个发行单元版本；GitHub Release/asset ID、精确名称、大小、摘要与状态固定本次使用的包，不读取历史验收记录。
+
+普通源码 PR 的非候选产品、测试和 helper 保留该聚合选定的 owner Tag；main 清单后续推进不能重新解释旧版本。已准入候选与 companion 继续按原有产品及消费端覆盖规则叠加。新组合在发布前通过独立 exact-assets 验收，runtime 与 kernel 保持独立。
 
 基线或 ARM 资产缺失时明确失败并要求初始化。不会拼接组件 Latest，也不会回退全源码构建。
 历史 AMD64-only 发布仍是合法历史发布，只是不满足双架构基线。
