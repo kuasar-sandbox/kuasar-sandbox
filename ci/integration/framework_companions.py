@@ -62,8 +62,9 @@ def resolve(body, api):
     for repository, number in declaration(body):
         pr = api(f'repos/{repository}/pulls/{number}')
         require(pr['number'] == number and pr['state'] == 'open' and pr['draft'] is False and
-                pr['base']['repo']['full_name'] == repository and pr['base']['repo']['private'] is False,
-                'companion must be an open ready PR in its public owner repository')
+                pr['base']['repo']['full_name'] == repository and pr['base']['repo']['private'] is False and
+                (pr['head'].get('repo') or {}).get('private') is False,
+                'companion must be an open ready PR with a public head and base repository')
         record = {'repository': repository, 'pull_request_number': number,
                   'candidate_sha': pr['merge_commit_sha'], 'base_sha': pr['base']['sha'],
                   'head_sha': pr['head']['sha'], 'base_ref': pr['base']['ref']}

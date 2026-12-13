@@ -354,8 +354,10 @@ class EarlyAdmissionTests(unittest.TestCase):
         for row in self.plan['candidate_records']:
             prefix = '/repos/' + row['repository']
             pr = dict(number=row['pull_request_number'], state='open', draft=False,
-                      base=dict(ref=row['base_ref'], sha=row['base_sha'], repo={'full_name': row['repository']}),
-                      head={'sha': row['head_sha']}, merge_commit_sha=row['candidate_sha'], body='')
+                      base=dict(ref=row['base_ref'], sha=row['base_sha'],
+                                repo={'full_name': row['repository'], 'private': False}),
+                      head={'sha': row['head_sha'], 'repo': {'full_name': row['repository'], 'private': False}},
+                      merge_commit_sha=row['candidate_sha'], body='')
             self.responses[prefix + '/pulls/' + str(row['pull_request_number'])] = pr
             self.responses[prefix + '/git/commits/' + row['candidate_sha']] = {
                 'sha': row['candidate_sha'], 'parents': [{'sha': row['base_sha']}, {'sha': row['head_sha']}]}
@@ -363,7 +365,6 @@ class EarlyAdmissionTests(unittest.TestCase):
             for kind, sha in [('merge', row['candidate_sha']), ('head', row['head_sha'])]:
                 ref = f'pull/{row["pull_request_number"]}/{kind}'
                 self.responses[prefix + '/git/ref/' + ref] = {'ref': 'refs/' + ref, 'object': {'sha': sha}}
-            self.responses[prefix + '/commits/' + row['head_sha'] + '/branches-where-head'] = [{'name': 'candidate'}]
         self.responses['/repos/kuasar-sandbox/orchestrator/pulls/1']['body'] = (
             '<!-- kuasar-ci-companions\nkuasar-sandbox/connector#2\n-->')
         self.payload = self.root / 'responses.json'
@@ -391,14 +392,27 @@ class EarlyAdmissionTests(unittest.TestCase):
     def test_unchanged_primary_and_companion_admission_passes(self):
         self.assertEqual(self.execute(), 0)
 
+    def test_public_forks_use_upstream_pr_refs(self):
+        for row in self.plan['candidate_records']:
+            pr = self.responses[f"/repos/{row['repository']}/pulls/{row['pull_request_number']}"]
+            pr['head']['repo']['full_name'] = row['repository'].replace('kuasar-sandbox/', 'contributor/')
+        self.assertEqual(self.execute(), 0)
+
     def test_moved_closed_draft_or_redeclared_source_set_stops_the_stage(self):
         original = copy.deepcopy(self.responses)
         mutations = [
             ('/repos/kuasar-sandbox/orchestrator/pulls/1', lambda row: row.update(state='closed')),
             ('/repos/kuasar-sandbox/orchestrator/pulls/1', lambda row: row.update(body='')),
+            ('/repos/kuasar-sandbox/orchestrator/pulls/1', lambda row: row['head']['repo'].update(private=True)),
+            ('/repos/kuasar-sandbox/orchestrator/pulls/1', lambda row: row['head']['repo'].update(full_name='')),
             ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row.update(draft=True)),
+            ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row['base']['repo'].update(private=True)),
+            ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row['head'].update(repo=None)),
+            ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row['head']['repo'].update(private=True)),
+            ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row.update(merge_commit_sha='6' * 40)),
             ('/repos/kuasar-sandbox/connector/pulls/2', lambda row: row['head'].update(sha='9' * 40)),
             ('/repos/kuasar-sandbox/connector/git/ref/heads/main', lambda row: row['object'].update(sha='8' * 40)),
+            ('/repos/kuasar-sandbox/connector/git/ref/pull/2/head', lambda row: row['object'].update(sha='5' * 40)),
             ('/repos/kuasar-sandbox/connector/git/ref/pull/2/merge', lambda row: row['object'].update(sha='7' * 40)),
         ]
         for path, mutate in mutations:

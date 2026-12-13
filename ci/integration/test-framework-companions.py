@@ -36,16 +36,18 @@ class Companions(unittest.TestCase):
         event['pull_request']['head']['repo']['full_name'] = 'outside/fork'
         with self.assertRaises(ValueError): subject.scope(event, env)
 
-    def test_metadata_only_then_existing_ref_validator(self):
+    def test_public_fork_metadata_then_existing_ref_validator(self):
         pr = {'number': 95, 'state': 'open', 'draft': False, 'merge_commit_sha': 'a' * 40,
               'base': {'repo': {'full_name': 'kuasar-sandbox/connector', 'private': False},
-                       'sha': 'b' * 40, 'ref': 'main'}, 'head': {'sha': 'c' * 40}}
+                       'sha': 'b' * 40, 'ref': 'main'},
+              'head': {'sha': 'c' * 40, 'repo': {'full_name': 'contributor/connector', 'private': False}}}
         body = '<!-- kuasar-ci-companions\nkuasar-sandbox/connector#95\n-->'
         records = subject.resolve(body, lambda endpoint: pr)
         self.assertEqual(records[0]['candidate_sha'], 'a' * 40)
         for mutation in (lambda p: p.update(draft=True), lambda p: p.update(state='closed'),
                          lambda p: p.update(merge_commit_sha=None), lambda p: p['base'].update(ref='feature'),
-                         lambda p: p['base']['repo'].update(private=True)):
+                         lambda p: p['base']['repo'].update(private=True),
+                         lambda p: p['head']['repo'].update(private=True), lambda p: p['head'].update(repo=None)):
             changed = copy.deepcopy(pr); mutation(changed)
             with self.assertRaises(ValueError): subject.resolve(body, lambda endpoint: changed)
 

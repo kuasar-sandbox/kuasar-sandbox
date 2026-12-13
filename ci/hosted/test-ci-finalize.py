@@ -32,8 +32,8 @@ class FinalizeTests(unittest.TestCase):
         self.script = next(step['run'] for step in steps
                            if step.get('name') == 'Finalize the exact integration status')
         self.pr = {'number': 7, 'state': 'open', 'draft': False,
-                   'base': {'ref': 'main', 'sha': BASE, 'repo': {'full_name': REPO}},
-                   'head': {'sha': HEAD, 'repo': {'full_name': REPO}},
+                   'base': {'ref': 'main', 'sha': BASE, 'repo': {'full_name': REPO, 'private': False}},
+                   'head': {'sha': HEAD, 'repo': {'full_name': REPO, 'private': False}},
                    'user': {'login': 'contributor'}, 'body': '', 'merge_commit_sha': MERGE}
         self.commit = {'sha': MERGE, 'parents': [{'sha': BASE}, {'sha': HEAD}]}
         self.responses = {
@@ -76,12 +76,7 @@ else:
         if len(sequence) > 1:
             sequence.pop(0)
             fixture.write_text(json.dumps(responses))
-    if '--output' in sys.argv:
-        output = pathlib.Path(sys.argv[sys.argv.index('--output') + 1])
-        output.write_text(json.dumps(value.get('_body', value)))
-        print(value.get('_http', 200), end='')
-    else:
-        print(json.dumps(value))
+    print(json.dumps(value))
 ''')
         mock.chmod(0o755)
         sleep = self.root / 'sleep'
@@ -193,18 +188,15 @@ else:
         self.responses.clear()
         self.assertNotEqual(self.run_finalizer().returncode, 0)
 
-    def run_admission(self, *, fork=False, membership=None, actor='maintainer'):
-        self.pr['head']['repo']['full_name'] = 'outside/project' if fork else REPO
-        if membership is not None:
-            self.responses['/orgs/kuasar-sandbox/memberships/contributor'] = membership
+    def run_admission(self, *, action='opened'):
         event = self.root / 'event.json'
-        event.write_text(json.dumps({'action': 'opened', 'pull_request': self.pr}))
+        event.write_text(json.dumps({'action': action, 'pull_request': self.pr}))
         (self.root / 'responses.json').write_text(json.dumps(self.responses))
         steps = self.jobs['admission']['steps']
         script = next(step['run'] for step in steps if step.get('id') == 'admission')
         env = dict(self.env, GITHUB_EVENT_NAME='pull_request_target', GITHUB_EVENT_PATH=str(event),
                    GITHUB_OUTPUT=str(self.root / 'outputs'), RUNNER_TEMP=str(self.root),
-                   GITHUB_ACTOR=actor, MEMBERSHIP_TOKEN='offline-fixture' if fork else '')
+                   GITHUB_ACTOR=self.pr['user']['login'])
         return subprocess.run(['bash', '-c', script], env=env,
                               capture_output=True, text=True, timeout=10)
 
@@ -301,28 +293,75 @@ else:
     def test_admission_rejects_base_change_during_retry(self):
         self.assert_admission_rejects_changed_parent_during_retry('base')
 
-    def test_active_member_fork_admission(self):
-        result = self.run_admission(fork=True, membership={'_http': 200,
-                                    '_body': {'state': 'active', 'role': 'member'}})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('eligible=true', (self.root / 'outputs').read_text())
+    def test_public_fork_open_and_push_without_membership(self):
+        self.pr['head']['repo']['full_name'] = 'outside/project'
+        self.pr['author_association'] = 'FIRST_TIME_CONTRIBUTOR'
+        for action in ('opened', 'synchronize', 'ready_for_review'):
+            with self.subTest(action=action):
+                result = self.run_admission(action=action)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('eligible=true', (self.root / 'outputs').read_text().splitlines())
+                self.assertEqual(self.statuses()[-1]['payload']['state'], 'pending')
+        self.assertNotIn('/orgs/', (self.root / 'gets').read_text())
+        self.assertEqual(self.run_finalizer().returncode, 0)
+        self.assertEqual(self.statuses()[-1]['payload']['state'], 'success')
 
-    def test_non_member_fork_cannot_be_admitted_by_maintainer_rerun(self):
-        result = self.run_admission(fork=True, actor='maintainer', membership={'_http': 404, '_body': {}})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('fork author is not an active organization member', result.stderr)
-        self.assertIn('eligible=false', (self.root / 'outputs').read_text())
+    def test_fork_with_unavailable_or_private_head_is_rejected(self):
+        for repo in (None, {}, {'full_name': 'outside/project', 'private': True}):
+            with self.subTest(repo=repo):
+                self.pr['head']['repo'] = repo
+                self.assertNotEqual(self.run_admission().returncode, 0)
+                self.assertIn('eligible=false', (self.root / 'outputs').read_text().splitlines())
+        self.assertEqual(self.statuses(), [])
+
+    def test_draft_fork_still_defers(self):
+        self.pr['head']['repo']['full_name'] = 'outside/project'
+        self.pr['draft'] = True
+        result = self.run_admission()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('eligible=false', (self.root / 'outputs').read_text().splitlines())
+        self.assertNotEqual(self.run_finalizer(ELIGIBLE='false').returncode, 0)
+
+    def add_fork_companion(self):
+        repo = 'kuasar-sandbox/connector'
+        prefix = f'/repos/{repo}'
+        base, head, merge = 'a' * 40, 'b' * 40, 'c' * 40
+        self.pr['body'] = f'<!-- kuasar-ci-companions\n{repo}#9\n-->'
+        self.env['COMPANION_TOKEN'] = 'offline-fixture'
+        self.responses.update({
+            f'{prefix}/git/ref/pull/9/head': {'ref': 'refs/pull/9/head', 'object': {'sha': head}},
+            f'{prefix}/git/ref/pull/9/merge': {'ref': 'refs/pull/9/merge', 'object': {'sha': merge}},
+            f'{prefix}/git/ref/heads/main': {'object': {'sha': base}},
+            f'{prefix}/git/commits/{merge}': {'sha': merge, 'parents': [{'sha': base}, {'sha': head}]},
+            f'{prefix}/pulls/9': {
+                'number': 9, 'state': 'open', 'draft': False, 'merge_commit_sha': merge,
+                'base': {'ref': 'main', 'sha': base, 'repo': {'full_name': repo, 'private': False}},
+                'head': {'sha': head, 'repo': {'full_name': 'outside/connector', 'private': False}},
+            },
+        })
+        return self.responses[f'{prefix}/pulls/9']
+
+    def test_public_fork_companion_validated_again_at_finalization(self):
+        self.pr['head']['repo']['full_name'] = 'outside/project'
+        companion = self.add_fork_companion()
+        self.assert_admitted_exact_merge()
+        outputs = dict(line.split('=', 1) for line in (self.root / 'outputs').read_text().splitlines())
+        self.env['COMPANION_CANDIDATES'] = outputs['companion_candidates']
+        self.assertEqual(json.loads(self.env['COMPANION_CANDIDATES'])[0]['head_sha'], companion['head']['sha'])
+        result = self.run_finalizer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        companion['head']['sha'] = OLD_HEAD
+        self.assertNotEqual(self.run_finalizer().returncode, 0)
         self.assertEqual(self.statuses()[-1]['payload']['state'], 'failure')
 
-    def test_membership_lookup_error_is_rejected(self):
-        result = self.run_admission(fork=True, membership={'_http': 500, '_body': {}})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('organization membership verification failed', result.stderr)
-
-    def test_pending_membership_is_rejected(self):
-        result = self.run_admission(fork=True, membership={'_http': 200,
-                                    '_body': {'state': 'pending', 'role': 'member'}})
-        self.assertNotEqual(result.returncode, 0)
+    def test_private_or_stale_companion_rejected(self):
+        companion = self.add_fork_companion()
+        companion['head']['repo']['private'] = True
+        self.assertNotEqual(self.run_admission().returncode, 0)
+        companion['head']['repo']['private'] = False
+        companion['merge_commit_sha'] = STALE_MERGE
+        self.assertNotEqual(self.run_admission().returncode, 0)
+        self.assertTrue(all(record['payload']['state'] == 'failure' for record in self.statuses()))
 
     def test_admission_rejects_live_base_change(self):
         self.responses[f'/repos/{REPO}/git/ref/heads/main']['object']['sha'] = '4' * 40

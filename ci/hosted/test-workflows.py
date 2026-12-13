@@ -570,6 +570,10 @@ def check():
     assert "github.event_name" in load("integration-tests.yml")["concurrency"]["group"]
     assert "github.event_name" in load("ci-entry.yml")["concurrency"]["group"]
     assert any("validate-source-set.sh" in step.get("run", "") for step in integration["results"]["steps"])
+    for field in ("permission-members", "MEMBERSHIP_TOKEN", "/memberships/", "author_association"):
+        assert field not in str(entry["admission"]), field
+    assert "secrets" not in entry["e2e"]
+    assert entry["e2e"]["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert entry["e2e"]["uses"] == "./.github/workflows/integration-tests.yml"
     assert entry["e2e"]["with"]["candidate_repository"] == "${{ github.repository }}"
     for job in (entry["admission"], entry["finalize"]):

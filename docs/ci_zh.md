@@ -18,10 +18,8 @@ if: github.event.repository.visibility == 'public' && github.event.repository.fu
 非公开调用不分配 job，也不构成成功验收。六仓 PR CI 的 ARM E2E 仅使用 GitHub 托管 Runner。
 聚合发布验收可依据可信 profile 政策，为能力匹配的 ARM 补充 E2E 分组分配 Runner。接入及运维资料见 [ci/runner](../ci/runner/README_zh.md)。
 
-组件调用方和平台 fork 使用可信 main 上的 `pull_request_target` 控制流程，只接受 `main` 和 `release/vMAJOR.MINOR.x`。非 draft 的组件同仓 PR 自动准入；
-fork 准入仍查询当前 active 组织成员身份，不能以 `author_association` 代替。
-admission 复核当前 PR/base/head 和 integration commit 的两个父提交，并向该 integration commit
-写入 `kuasar/ci-exact-head=pending`。draft、外部 fork 和冲突都不能得到 E2E 成功结论。
+组件 PR 和平台 Fork PR 使用可信主干上的 `pull_request_target` 工作流，目标分支为 `main` 或 `release/vMAJOR.MINOR.x`。所有公开 Fork 和上游分支的 Ready PR 都会自动运行 CI，无需检查作者的组织成员身份。
+准入阶段核对当前 PR、来源仓库的公开状态、base 和 head SHA，以及合并提交的两个有序父提交，并向该合并提交写入 `kuasar/ci-exact-head=pending`。Draft PR 延后验证，存在合并冲突的 PR 无法通过准入。
 
 平台同仓 PR 使用 `pull_request`，在精确的两父 merge commit 上调用本地 reusable workflow，使框架变更在合入 main 前验证自己的 prepare/run 合同。
 源码、build、prepare 和产品执行只接收只读 job token，不继承 App secret。所有选中阶段（包括源码/UFFD 和性能）均必须通过，integration result 才能成功。
@@ -29,7 +27,7 @@ draft 不分配产品 job。组件和 fork 调用方保留既有可信 admission
 
 必需的 `ci / finalize` job 汇总平台 PR 的完整结果，并在成功前复核当前 source set。它只使用只读 API 权限，不需要独立的 commit-status 发布器。
 
-Admission 失败或 Draft 延迟执行时，可信 finalizer 不得成功结束。除 PR 元数据和 integration commit 的有序双亲外，还会重新读取主候选目标分支 ref，避免缓存的 PR 响应让旧 base 被误验收。可信 finalize 还复用当前 source-set 校验器比较有效 companion 声明；无关正文编辑不会使候选失效。每个已选择的源码/架构阶段都必须实际成功；Actions 的 skipped 或 neutral 状态不是产品验证。服务端 required-check 配置与工作流结果是两个独立控制点，需要一起核对。非成员 Fork 的处理见[外部贡献接收流程](../CONTRIBUTING_zh.md#ci-准入与外部贡献)；重跑被拒绝的 Fork 不会改变作者成员身份。本契约不新增批准票数或特定评审机器人要求。
+Admission 失败或 Draft 延迟执行时，可信 finalizer 不得成功结束。除 PR 元数据和 integration commit 的有序双亲外，还会重新读取主候选目标分支 ref，避免缓存的 PR 响应让旧 base 被误验收。可信 finalize 还复用当前 source-set 校验器比较有效 companion 声明；无关正文编辑不会使候选失效。每个已选择的源码/架构阶段都必须实际成功；Actions 的 skipped 或 neutral 状态不是产品验证。服务端 required-check 配置与工作流结果是两个独立控制点，需要一起核对。提交与更新 PR 的步骤见[贡献指南](../CONTRIBUTING_zh.md#ci-准入与外部贡献)。
 
 App key 和短期控制 token 只进入受信任的 admission/finalize 与发布控制 job。
 产品/helper 构建、源码检查、prepare、E2E 都不接收 App key，候选代码在新的公共 job 或补充 E2E 分组所属的新 Workbench 实例中执行。
@@ -44,8 +42,8 @@ kuasar-sandbox/orchestrator#227
 -->
 ```
 
-一个 PR 最多一个标记，每个允许仓库只能出现一次。companion 必须公开、open、Ready，
-具有当前两父 merge ref、精确 base/head，且 head 仍属于组织仓分支。
+一个 PR 最多一个标记，每个允许的仓库只能出现一次。配套 PR 必须公开、Open 且 Ready，来源分支可以位于公开 Fork。
+CI 根据当前 PR、目标分支及合并提交的两个有序父提交，核对上游 PR 的 head 和 merge 引用。
 admission、执行前解析、finalize 均复核。主 PR 的状态不能代替 companion 自己的实际调用方验收。
 标记文本编辑需新 head 或 draft-to-ready 事件；合并前核对本轮 plan 与当前标记。
 已合并 companion 从后续 PR 标记移除并重跑。只有全部所选阶段成功且精确源码集合仍未变化，
