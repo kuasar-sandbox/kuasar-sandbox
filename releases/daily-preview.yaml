@@ -1,14 +1,14 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261211.1
-previous_preview_version: preview.20261210
+preview_version: preview.20261213
+previous_preview_version: preview.20261211.1
 components:
-  accelerator: v0.3.0-preview.20261207.2
+  accelerator: v0.3.0-preview.20261213
   connector: v0.2.0
-  sandboxer: v0.3.0-preview.20261211.1
-  orchestrator: v0.3.0-preview.20261211.1
-  runtime: runtime-v0.3.0-preview.20261211
+  sandboxer: v0.3.0-preview.20261213
+  orchestrator: v0.3.0-preview.20261213
+  runtime: runtime-v0.3.0-preview.20261213
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
   accelerator: v0.3.0
@@ -19,23 +19,23 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261211.1
+    # Kuasar Sandbox release-v0.3.0-preview.20261213
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.3.0-preview.20261210`.
+    Previous aggregate selection: `release-v0.3.0-preview.20261211.1`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261211.1/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.3.0-preview.20261207.2` |
+    | `accelerator` | `v0.3.0-preview.20261213` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.0-preview.20261211.1` |
-    | `orchestrator` | `v0.3.0-preview.20261211.1` |
-    | `runtime` | `runtime-v0.3.0-preview.20261211` |
+    | `sandboxer` | `v0.3.0-preview.20261213` |
+    | `orchestrator` | `v0.3.0-preview.20261213` |
+    | `runtime` | `runtime-v0.3.0-preview.20261213` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,7 +44,11 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.3.0-preview.20261207.2`.
+    Selected version: `v0.3.0-preview.20261207.2` → `v0.3.0-preview.20261213`.
+
+    - feat(tarstream): prepare immutable sources and write without rehashing the payload ([#259](https://github.com/kuasar-sandbox/accelerator/pull/259), [commit 4cfb8f5d0da6](https://github.com/kuasar-sandbox/accelerator/commit/4cfb8f5d0da6506151865a1a97a03e0294d61940)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/c36f3253b5da3382a7df4c5465cdb16f03616bd8...4cfb8f5d0da6506151865a1a97a03e0294d61940)
 
     ### connector
 
@@ -52,40 +56,30 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.3.0-preview.20261210` → `v0.3.0-preview.20261211.1`.
+    Selected version: `v0.3.0-preview.20261211.1` → `v0.3.0-preview.20261213`.
 
-    - Preserve pre-dispatch sessions and report exact checkpoint runtime outcomes ([#539](https://github.com/kuasar-sandbox/sandboxer/pull/539), [commit 0664b97fe103](https://github.com/kuasar-sandbox/sandboxer/commit/0664b97fe1035bf3234571ad7747668514a67b67)).
-    - diffstore: freeze cached v4 data one transaction at a time ([#535](https://github.com/kuasar-sandbox/sandboxer/pull/535), [commit 4af7667130f9](https://github.com/kuasar-sandbox/sandboxer/commit/4af7667130f95dad61e58eb405cf0aff00dd867f)).
-    - diffstore: reuse space from decoded v4 nodes without changing LRU order ([#538](https://github.com/kuasar-sandbox/sandboxer/pull/538), [commit 972e7ca2cbaf](https://github.com/kuasar-sandbox/sandboxer/commit/972e7ca2cbafc5480e9356abbb11428de042054e)).
-    - diffstore: skip temporary copies for single-page plaintext v4 writes ([#543](https://github.com/kuasar-sandbox/sandboxer/pull/543), [commit e441196b284a](https://github.com/kuasar-sandbox/sandboxer/commit/e441196b284a9347ee50b676eb7b0d65ba138d05)).
-    - fix(guestlink): retry ambiguous attach recovery with backoff ([#545](https://github.com/kuasar-sandbox/sandboxer/pull/545), [commit 3a0463e66284](https://github.com/kuasar-sandbox/sandboxer/commit/3a0463e662844e9cbc5308d84378652f8d7742c3)).
-    - perf(sandbox): drain memory.high throttles using CH thread progress ([#548](https://github.com/kuasar-sandbox/sandboxer/pull/548), [commit 5b829ab458dc](https://github.com/kuasar-sandbox/sandboxer/commit/5b829ab458dc33b0845cafaa6adeb7fe9cf95f87)).
-    - Unify Holder content service and frozen-memory ownership ([#540](https://github.com/kuasar-sandbox/sandboxer/pull/540), [commit 08492c38e3ca](https://github.com/kuasar-sandbox/sandboxer/commit/08492c38e3ca534c753af037db86d9569357ff01)).
-    - docs: explain complete FD inventory for direct Live SDK callers ([#551](https://github.com/kuasar-sandbox/sandboxer/pull/551), [commit 13a57e31a7b0](https://github.com/kuasar-sandbox/sandboxer/commit/13a57e31a7b0e8f5dde439a51069e35fa62ebf9d)).
-    - fix(restore): avoid creating Holder state in ordinary snapshot directories ([#556](https://github.com/kuasar-sandbox/sandboxer/pull/556), [commit 68553b5fb21e](https://github.com/kuasar-sandbox/sandboxer/commit/68553b5fb21e0c9683f12dad26df2ebb2355e67d)).
+    - feat(checkpoint): hand frozen machines to independent holders ([#559](https://github.com/kuasar-sandbox/sandboxer/pull/559), [commit 6ba56adbfa79](https://github.com/kuasar-sandbox/sandboxer/commit/6ba56adbfa7973502dff539a0378b1e4ec05c89c)).
+    - perf(artifact): batch checkpoint memory pages across holes ([#564](https://github.com/kuasar-sandbox/sandboxer/pull/564), [commit 78f4eba2754c](https://github.com/kuasar-sandbox/sandboxer/commit/78f4eba2754c595f8e6756a849f55ebe5715d660)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/439f183ef065343d49b4fbbef1a6839fb3e87a5c...68553b5fb21e0c9683f12dad26df2ebb2355e67d)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/68553b5fb21e0c9683f12dad26df2ebb2355e67d...78f4eba2754c595f8e6756a849f55ebe5715d660)
 
     ### orchestrator
 
-    Selected version: `v0.3.0-preview.20261210` → `v0.3.0-preview.20261211.1`.
+    Selected version: `v0.3.0-preview.20261211.1` → `v0.3.0-preview.20261213`.
 
-    - fix: require exact runtime evidence before rolling back pause ([#638](https://github.com/kuasar-sandbox/orchestrator/pull/638), [commit de9608322554](https://github.com/kuasar-sandbox/orchestrator/commit/de9608322554e05de0b0c05ac944a78402fba2e3)).
-    - fix(node-ctl): reap the abandoned VMM on abnormal sandbox-ctl exit ([#641](https://github.com/kuasar-sandbox/orchestrator/pull/641), [commit 18eefaf74c7f](https://github.com/kuasar-sandbox/orchestrator/commit/18eefaf74c7fd6ad1e477b5f4199155cf494a718)).
-    - Account for Runtime and Holder clients with durable Split ([#639](https://github.com/kuasar-sandbox/orchestrator/pull/639), [commit dc539f961a33](https://github.com/kuasar-sandbox/orchestrator/commit/dc539f961a331d50cd1d4e33058075264145d640)).
-    - docs: clarify checkpoint directory and Holder scope requirements ([#646](https://github.com/kuasar-sandbox/orchestrator/pull/646), [commit e8e1d8d7ecb7](https://github.com/kuasar-sandbox/orchestrator/commit/e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b)).
+    - feat(pause): commit whole-machine checkpoint holder retirement ([#648](https://github.com/kuasar-sandbox/orchestrator/pull/648), [commit a8802445d879](https://github.com/kuasar-sandbox/orchestrator/commit/a8802445d8794a26d043f2506150ac49863de188)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/e2ba1310e52d0d4f8577dc174def915a19b95e3a...e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b...a8802445d8794a26d043f2506150ac49863de188)
 
     ### runtime
 
-    Selected version: `runtime-v0.3.0-preview.20261207.2` → `runtime-v0.3.0-preview.20261211`.
+    Selected version: `runtime-v0.3.0-preview.20261211` → `runtime-v0.3.0-preview.20261213`.
+
+    The version changed without additional repository commits.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - Order guest lifecycle requests and preserve systemd quiesce receipts ([#163](https://github.com/kuasar-sandbox/guest-runtime/pull/163), [commit c419ba52668c](https://github.com/kuasar-sandbox/guest-runtime/commit/c419ba52668ce29a5d70d1e63432f2ef736d1a43)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/4b02459eaa40c89250a4cf2b4f260805700027fc...c419ba52668ce29a5d70d1e63432f2ef736d1a43)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/c419ba52668ce29a5d70d1e63432f2ef736d1a43...c419ba52668ce29a5d70d1e63432f2ef736d1a43)
 
     ### vmlinux
 
@@ -97,7 +91,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261211.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261211.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
