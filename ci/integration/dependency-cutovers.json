@@ -945,9 +945,9 @@
     {
       "candidate": {
         "base_ref": "main",
-        "base_sha": "78f4eba2754c595f8e6756a849f55ebe5715d660",
-        "candidate_sha": "592a126c8fd20d2ee1ae5babae8b88509cd2dee3",
-        "head_sha": "5ae9766ccd721fe61af177be01d08e12c816870b",
+        "base_sha": "09245187d9f51f8ba4fbb90cc25aeebec398a2a3",
+        "candidate_sha": "fe6de28ba64f6a5c9620170b461e867d53549667",
+        "head_sha": "1075a8995ed73217834a05d07a0282bea3a0bf7b",
         "pull_request_number": 563,
         "repository": "kuasar-sandbox/sandboxer"
       },
