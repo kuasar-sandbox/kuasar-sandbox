@@ -970,6 +970,25 @@
               "digest": "sha256:89087bc764fff258a02d7a9236fa78ad966dd62b3f4edafe7847cc9943eb4d46"
             }
           ]
+        },
+        "orchestrator": {
+          "tag": "v0.3.0-preview.20261213",
+          "sha": "a8802445d8794a26d043f2506150ac49863de188",
+          "release_id": 480204350,
+          "assets": [
+            {
+              "name": "orchestrator-v0.3.0-preview.20261213-linux-aarch64.tar.gz",
+              "id": 873660459,
+              "size": 108808138,
+              "digest": "sha256:99ce1dfe190be5a7e4fd3bf694d89a379008d5866f828dd42727faa5a3a0a4e3"
+            },
+            {
+              "name": "orchestrator-v0.3.0-preview.20261213-linux-x86_64.tar.gz",
+              "id": 873660740,
+              "size": 118621232,
+              "digest": "sha256:bb3f4d2102af48d531e1f7f6c90733a123699e46ea789e25f4c2fd413c5b6aa3"
+            }
+          ]
         }
       }
     },
