@@ -191,10 +191,12 @@ grep -Fq 'unit_records' "$resolver" \
     || fail "Integration E2E execution does not record independent Daily release-unit selection"
 grep -Fq 'component_source_ref' "$resolver" \
     || fail "Integration E2E execution does not derive maintenance component source branches"
-grep -Fq 'branches-where-head' "$entry_workflow" \
-    || fail "companion admission does not require an organization repository branch head"
-grep -Fq 'branches-where-head' "$source_validation" \
-    || fail "runner validation does not recheck the companion branch provenance"
+if grep -Fq 'branches-where-head' "$entry_workflow" "$source_validation"; then
+    fail "companion validation must accept public fork heads without an upstream branch"
+fi
+# shellcheck disable=SC2016 # Match the literal workflow-local variable.
+grep -Fq 'git/ref/pull/$companion_pr/head' "$entry_workflow" \
+    || fail "companion admission does not require a live pull request head ref"
 runner_companion_validation=$(sed -n \
     '/^[[:space:]]*validate_companion() {$/,/^[[:space:]]*validate_primary \\/p' \
     "$source_validation")

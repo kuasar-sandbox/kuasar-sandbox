@@ -43,7 +43,7 @@ jobs:
       github.event.repository.full_name == github.repository &&
       github.event_name == 'pull_request_target' &&
       github.event.pull_request.head.repo.full_name != github.repository
-    # Preserve existing trusted admission and active-membership checks for forks.
+    # Use the trusted main workflow for every public fork.
     permissions:
       contents: read
       pull-requests: read

@@ -48,20 +48,6 @@ jobs:
         if: github.event.repository.visibility == 'public'
         run: bash trusted/platform/ci/hosted/bootstrap.sh --profile control
 
-      - name: Create organization membership token
-        if: >-
-          github.event_name == 'pull_request_target' &&
-          github.event.pull_request.draft == false &&
-          github.event.pull_request.head.repo.full_name != github.repository
-        id: membership-token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          client-id: ${{ vars.KUASAR_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.KUASAR_CI_APP_PRIVATE_KEY }}
-          owner: kuasar-sandbox
-          repositories: ${{ github.event.repository.name }}
-          permission-members: read
-
       - name: Create companion validation token
         if: >-
           github.event_name == 'pull_request_target' &&
@@ -81,7 +67,6 @@ jobs:
         id: admission
         env:
           GH_TOKEN: ${{ github.token }}
-          MEMBERSHIP_TOKEN: ${{ steps.membership-token.outputs.token }}
           COMPANION_TOKEN: ${{ steps.companion-token.outputs.token }}
           STATUS_CONTEXT: kuasar/ci-exact-head
         run: |
@@ -112,37 +97,6 @@ jobs:
           supported_base_ref() {
             [ "$1" = main ] \
               || [[ "$1" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.x$ ]]
-          }
-
-          check_org_membership() {
-            local username=$1
-            local response_file="$RUNNER_TEMP/org-membership.json"
-            local http_code
-
-            if ! http_code=$(curl --show-error --silent \
-              --retry 4 --retry-all-errors --connect-timeout 10 --max-time 60 \
-              --output "$response_file" --write-out '%{http_code}' \
-              -H "Accept: application/vnd.github+json" \
-              -H "Authorization: Bearer $MEMBERSHIP_TOKEN" \
-              -H "X-GitHub-Api-Version: 2022-11-28" \
-              "$GITHUB_API_URL/orgs/kuasar-sandbox/memberships/$username"); then
-              echo "Organization membership lookup failed" >&2
-              return 2
-            fi
-
-            case "$http_code" in
-              200)
-                jq -e '
-                  .state == "active"
-                  and (.role == "admin" or .role == "member")
-                ' "$response_file" >/dev/null
-                ;;
-              404) return 1 ;;
-              *)
-                echo "Organization membership lookup returned HTTP $http_code" >&2
-                return 2
-                ;;
-            esac
           }
 
           post_status() {
@@ -183,8 +137,6 @@ jobs:
           state=$(jq -er '.state' <<< "$pr")
           base_ref=$(jq -er '.base.ref' <<< "$pr")
           base_repository=$(jq -er '.base.repo.full_name' <<< "$pr")
-          head_repository=$(jq -er '.head.repo.full_name' <<< "$pr")
-          author=$(jq -er '.user.login' <<< "$pr")
           companion_candidates='[]'
 
           reason=""
@@ -205,28 +157,18 @@ jobs:
           if [ -z "$reason" ] && [ "$base_repository" != "$GITHUB_REPOSITORY" ]; then
             reason="base repository does not match the workflow repository"
           fi
+          # All public forks use the same candidate checks as upstream branches.
+          if [ -z "$reason" ] && ! jq -e '
+            .head.repo.private == false and (.head.repo.full_name | type == "string" and length > 0)
+          ' <<< "$pr" >/dev/null; then
+            reason="pull request head repository is unavailable or not public"
+          fi
           if [ -z "$reason" ] && ! matches_event; then
             reason="pull request changed after this event"
           fi
 
           if [ -z "$reason" ] && [ "$draft" != false ]; then
             deferred=true
-          fi
-          membership_reason=""
-          if [ -z "$reason" ] && [ "$deferred" = false ] \
-            && [ "$head_repository" != "$GITHUB_REPOSITORY" ]; then
-            if [ -z "$MEMBERSHIP_TOKEN" ]; then
-              membership_reason="organization membership token is unavailable"
-            elif check_org_membership "$author"; then
-              :
-            else
-              membership_result=$?
-              if [ "$membership_result" -eq 1 ]; then
-                membership_reason="fork author is not an active organization member"
-              else
-                membership_reason="organization membership verification failed"
-              fi
-            fi
           fi
           if [ -z "$reason" ]; then
             for value in "$base_sha" "$head_sha"; do
@@ -279,7 +221,7 @@ jobs:
                 fi
                 wait_reason="candidate is not the exact two-parent integration commit"
               fi
-              if [ "$deferred" = true ] || [ -n "$membership_reason" ]; then
+              if [ "$deferred" = true ]; then
                 break
               fi
               if [ "$attempt" -eq 5 ]; then
@@ -289,10 +231,6 @@ jobs:
               echo "Waiting for GitHub to refresh the integration commit (attempt $attempt/5)" >&2
             done
           fi
-          if [ -n "$membership_reason" ]; then
-            reason=$membership_reason
-          fi
-
           if [ -z "$reason" ] && [ "$deferred" = false ]; then
             body=$(jq -r '.body // ""' <<< "$pr" | tr -d '\r')
             companion_lines=""
@@ -384,11 +322,6 @@ jobs:
                       reason="companion base branch ref is unavailable"
                       break
                     fi
-                    if ! companion_head_branches=$(api_get_with_token "$COMPANION_TOKEN" \
-                      "/repos/$companion_repository/commits/$companion_head/branches-where-head"); then
-                      reason="companion head branch lookup failed"
-                      break
-                    fi
                     companion_base=$(jq -r '.parents[0].sha // ""' <<< "$companion_commit")
                     if ! jq -e \
                       --arg merge_ref "refs/pull/$companion_pr/merge" \
@@ -412,20 +345,21 @@ jobs:
                         and .pr.draft == false
                         and .pr.base.ref == $base_ref
                         and .pr.base.repo.full_name == $repository
+                        and .pr.base.repo.private == false
+                        and .pr.head.repo.private == false
+                        and .pr.merge_commit_sha == $candidate
                         and .pr.base.sha == $base
                         and .pr.head.sha == $head
                         and .base_branch.object.sha == $base
-                        and (.branches | type == "array" and length > 0)
                       ' <<< "$(jq -cn \
                         --argjson merge "$companion_merge_ref" \
                         --argjson head_ref "$companion_head_ref" \
                         --argjson commit "$companion_commit" \
                         --argjson pr "$companion_pr_data" \
                         --argjson base_branch "$companion_base_branch_ref" \
-                        --argjson branches "$companion_head_branches" \
                         '{merge: $merge, head_ref: $head_ref, commit: $commit,
-                          pr: $pr, base_branch: $base_branch, branches: $branches}')" >/dev/null; then
-                      reason="companion refs do not form the current same-repository branch integration"
+                          pr: $pr, base_branch: $base_branch}')" >/dev/null; then
+                      reason="companion refs do not match the current public pull request"
                       break
                     fi
                     companion_record=$(jq -cn \
@@ -588,7 +522,7 @@ jobs:
 
           validate_companion() {
             local record=$1
-            local repository number candidate base base_ref head merge_ref head_ref commit pr base_branch branches snapshot
+            local repository number candidate base base_ref head merge_ref head_ref commit pr base_branch snapshot
             repository=$(jq -r '.repository' <<< "$record")
             number=$(jq -r '.pull_request_number' <<< "$record")
             candidate=$(jq -r '.candidate_sha' <<< "$record")
@@ -607,17 +541,14 @@ jobs:
               "/repos/$repository/pulls/$number") || return 1
             base_branch=$(api_get_with_token "$COMPANION_TOKEN" \
               "/repos/$repository/git/ref/heads/$base_ref") || return 1
-            branches=$(api_get_with_token "$COMPANION_TOKEN" \
-              "/repos/$repository/commits/$head/branches-where-head") || return 1
             snapshot=$(jq -cn \
               --argjson merge "$merge_ref" \
               --argjson head_ref "$head_ref" \
               --argjson commit "$commit" \
               --argjson pr "$pr" \
               --argjson base_branch "$base_branch" \
-              --argjson branches "$branches" \
               '{merge: $merge, head_ref: $head_ref, commit: $commit,
-                pr: $pr, base_branch: $base_branch, branches: $branches}')
+                pr: $pr, base_branch: $base_branch}')
             jq -e \
               --arg repository "$repository" \
               --argjson number "$number" \
@@ -640,10 +571,12 @@ jobs:
                 and .pr.draft == false
                 and .pr.base.ref == $base_ref
                 and .pr.base.repo.full_name == $repository
+                and .pr.base.repo.private == false
+                and .pr.head.repo.private == false
+                and .pr.merge_commit_sha == $candidate
                 and .pr.base.sha == $base
                 and .pr.head.sha == $head
                 and .base_branch.object.sha == $base
-                and (.branches | type == "array" and length > 0)
               ' <<< "$snapshot" >/dev/null
           }
 

@@ -84,6 +84,8 @@ validate_primary() {
         and .base.ref == $base_ref
         and .base.repo.full_name == $repository
         and .base.sha == $base
+        and .head.repo.private == false
+        and (.head.repo.full_name | type == "string" and length > 0)
         and .head.sha == $head
         and .merge_commit_sha == $candidate
       ' <<< "$pr" >/dev/null \
@@ -94,7 +96,7 @@ validate_primary() {
 
 validate_companion() {
   local record=$1 repository number candidate base base_ref head
-  local merge_ref head_ref commit pr base_branch branches snapshot
+  local merge_ref head_ref commit pr base_branch snapshot
   repository=$(jq -r '.repository' <<< "$record")
   number=$(jq -r '.pull_request_number' <<< "$record")
   candidate=$(jq -r '.candidate_sha' <<< "$record")
@@ -111,17 +113,14 @@ validate_companion() {
     || return 1
   base_branch=$(source_api_get "/repos/$repository/git/ref/heads/$base_ref") \
     || return 1
-  branches=$(source_api_get "/repos/$repository/commits/$head/branches-where-head") \
-    || return 1
   snapshot=$(jq -cn \
     --argjson merge "$merge_ref" \
     --argjson head_ref "$head_ref" \
     --argjson commit "$commit" \
     --argjson pr "$pr" \
     --argjson base_branch "$base_branch" \
-    --argjson branches "$branches" \
     '{merge: $merge, head_ref: $head_ref, commit: $commit,
-      pr: $pr, base_branch: $base_branch, branches: $branches}')
+      pr: $pr, base_branch: $base_branch}')
   jq -e \
     --arg repository "$repository" \
     --argjson number "$number" \
@@ -144,10 +143,12 @@ validate_companion() {
       and .pr.draft == false
       and .pr.base.ref == $base_ref
       and .pr.base.repo.full_name == $repository
+      and .pr.base.repo.private == false
       and .pr.base.sha == $base
+      and .pr.head.repo.private == false
       and .pr.head.sha == $head
+      and .pr.merge_commit_sha == $candidate
       and .base_branch.object.sha == $base
-      and (.branches | type == "array" and length > 0)
     ' <<< "$snapshot" >/dev/null
 }
 
