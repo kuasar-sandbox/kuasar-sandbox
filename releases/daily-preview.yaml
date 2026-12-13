@@ -1,13 +1,13 @@
 version: release-v0.3.0
 delivery: node-infra-v2
 previous_version: release-v0.2.0
-preview_version: preview.20261213
+preview_version: preview.20261213.1
 previous_preview_version: preview.20261211.1
 components:
   accelerator: v0.3.0-preview.20261213
   connector: v0.2.0
   sandboxer: v0.3.0-preview.20261213
-  orchestrator: v0.3.0-preview.20261213
+  orchestrator: v0.3.0-preview.20261213.1
   runtime: runtime-v0.3.0-preview.20261213
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -19,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.0-preview.20261213
+    # Kuasar Sandbox release-v0.3.0-preview.20261213.1
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.3.0-preview.20261211.1`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213.1/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -34,7 +34,7 @@ notes:
     | `accelerator` | `v0.3.0-preview.20261213` |
     | `connector` | `v0.2.0` |
     | `sandboxer` | `v0.3.0-preview.20261213` |
-    | `orchestrator` | `v0.3.0-preview.20261213` |
+    | `orchestrator` | `v0.3.0-preview.20261213.1` |
     | `runtime` | `runtime-v0.3.0-preview.20261213` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -65,11 +65,13 @@ notes:
 
     ### orchestrator
 
-    Selected version: `v0.3.0-preview.20261211.1` → `v0.3.0-preview.20261213`.
+    Selected version: `v0.3.0-preview.20261211.1` → `v0.3.0-preview.20261213.1`.
 
     - feat(pause): commit whole-machine checkpoint holder retirement ([#648](https://github.com/kuasar-sandbox/orchestrator/pull/648), [commit a8802445d879](https://github.com/kuasar-sandbox/orchestrator/commit/a8802445d8794a26d043f2506150ac49863de188)).
+    - docs: explain automatic CI for public fork PRs ([#650](https://github.com/kuasar-sandbox/orchestrator/pull/650), [commit 3c1e74dd4440](https://github.com/kuasar-sandbox/orchestrator/commit/3c1e74dd4440a146daf3fcd47ce9a3a077b87846)).
+    - fix(orch): release network ownership before rollback directory cleanup ([#649](https://github.com/kuasar-sandbox/orchestrator/pull/649), [commit 07dccf60b067](https://github.com/kuasar-sandbox/orchestrator/commit/07dccf60b067bcc84928dcfe4cb9744d8eab83b5)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b...a8802445d8794a26d043f2506150ac49863de188)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b...07dccf60b067bcc84928dcfe4cb9744d8eab83b5)
 
     ### runtime
 
@@ -91,7 +93,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0-preview.20261213.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
