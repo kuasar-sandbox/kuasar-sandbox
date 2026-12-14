@@ -454,8 +454,8 @@ jobs:
           python3 -B framework/ci/integration/recheck-source-set.py
           --plan "$E2E_WORKSPACE/plan/plan.json" --framework-sha '${{ inputs.framework_sha }}'
       - uses: ./framework/.github/actions/download-artifact
-        timeout-minutes: 35
         with:
+          retry-budget-minutes: ${{ matrix.group.timeout_minutes }}
           name: integration-prepared-${{ inputs.arch }}-${{ github.run_id }}
           path: ${{ env.E2E_WORKSPACE }}/transport
       - name: Download the clean execution runtime only when selected
@@ -581,8 +581,8 @@ jobs:
           python3 -B framework/ci/integration/recheck-source-set.py
           --plan plan/plan.json --framework-sha '${{ inputs.framework_sha }}'
       - uses: ./framework/.github/actions/download-artifact
-        timeout-minutes: 35
         with:
+          retry-budget-minutes: '120'
           name: integration-prepared-${{ inputs.arch }}-${{ github.run_id }}
           path: transport
       - name: Bootstrap declared native execution profile

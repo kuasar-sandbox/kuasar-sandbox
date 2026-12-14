@@ -143,16 +143,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
-        if mode == 'auth':
+        if mode == 'auth' or (mode == 'resets_then_auth' and number == 5):
             self.send_body(b'not authorized: timeout is only text', 403)
             return
-        if (mode in ('reset', 'replacement', 'metadata_change') and number == 1) or mode == 'reset_always':
+        if (mode in ('reset', 'replacement', 'metadata_change') and number == 1) or mode == 'resets_then_auth':
             self.connection.shutdown(socket.SHUT_RDWR)
             self.connection.close()
             return
         if mode == 'headers_stall' and number == 1:
-            time.sleep(.6)
-        if mode == 'headers_always':
             time.sleep(.6)
         name = state['signed_names'][int(self.path.split('/blob/')[1].split('?')[0])]
         body = state.get('archives', {}).get(name, self.server.archive)
@@ -160,7 +158,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         range_modes = ('resume', 'resume_deadline', 'ignore_range', 'range_wrong_start',
                        'range_wrong_end', 'range_wrong_total', 'range_missing', 'length_wrong',
                        'range_416', 'resume_auth', 'resume_digest', 'resume_429', 'multi_resume',
-                       'metadata_partial')
+                       'metadata_partial', 'repeated_partial')
         first_partial = (mode in range_modes and number == 1 and mode != 'multi_resume' or
                          mode == 'multi_resume' and number == 2)
         if first_partial:
@@ -193,7 +191,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = body[offset:]
         self.send_header('Content-Length', str(len(body) + (mode == 'length_wrong')))
         self.end_headers()
-        if mode == 'truncate' and number == 1:
+        if (mode == 'truncate' and number == 1) or (mode == 'repeated_partial' and number <= 4):
             self.wfile.write(body[:len(body) // 2])
             self.wfile.flush()
             self.connection.shutdown(socket.SHUT_RDWR)
@@ -427,7 +425,7 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual((self.root / 'out/second').read_bytes(), b'two')
         self.assertFalse(list(self.root.glob('.kuasar-artifact-*')))
 
-    def test_retry_after_is_respected_without_extending_total_budget(self):
+    def test_retry_after_is_respected_within_the_callers_time_budget(self):
         self.run_download('throttle')
         self.assertEqual(self.delays, [41])
         import shutil
@@ -504,22 +502,26 @@ class DownloadTests(unittest.TestCase):
             extract(archive, destination)
             if not marker.exists():
                 marker.touch()
-                time.sleep(.6)
+                # Simulate an extraction that stays blocked until the supervisor
+                # terminates it, allowing ordinary metadata and transfer latency.
+                signal.pause()
         with mock.patch.object(d, 'extract_archive', side_effect=interrupted_extract):
-            self.run_download('ok', seconds=.18)
+            self.run_download('ok')
         self.assertEqual(self.server.state['urls'], 1)
         self.assertEqual(self.server.state['lists'], 2)
         self.assertEqual((self.root / 'out/payload.txt').read_bytes(), b'complete verified content')
 
-    def test_total_budget_includes_backoff_and_does_not_leave_workers(self):
+    def test_cancellation_during_backoff_after_repeated_timeouts(self):
         marker = self.root / 'writes'
-        started = time.monotonic()
-        with contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(d.Failure, 'attempt_deadline|total_deadline'):
-                d.download({'name': 'wanted', 'pattern': '', 'marker': str(marker)},
-                           self.root / 'out', seconds=.1, delays=(.05, .05),
-                           operation=write_until_stopped)
-        self.assertLess(time.monotonic() - started, .8)
+        def cancel_on_fourth_retry(delay):
+            self.delays.append(delay)
+            if len(self.delays) == 4:
+                raise KeyboardInterrupt
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            d.download({'name': 'wanted', 'pattern': '', 'marker': str(marker)},
+                       self.root / 'out', seconds=.12, operation=write_until_stopped,
+                       sleep=cancel_on_fourth_retry)
+        self.assertEqual(self.delays, [15, 30, 30, 30])
         with self.assertRaises(ProcessLookupError):
             os.kill(int(marker.with_suffix('.pid').read_text()), 0)
         self.assertFalse((self.root / 'out').exists())
@@ -568,7 +570,7 @@ class DownloadTests(unittest.TestCase):
     def test_latest_download_failure_never_tries_an_older_version(self):
         for mode, reason, attempts in [('auth', 'http_403', 1),
                                         ('digest', 'digest_mismatch', 1),
-                                        ('reset_always', 'connection_interrupted', 3)]:
+                                        ('resets_then_auth', 'http_403', 5)]:
             with self.subTest(mode=mode):
                 self.server.state.update(lists=0, urls=0, requests=[], rpc_requests=[],
                     artifact_overrides={'database_id': '10'},
@@ -669,13 +671,18 @@ class DownloadTests(unittest.TestCase):
                 self.assertEqual(len(directories), len(set(directories)))
                 self.assertTrue(all(not Path(p).exists() for p in directories))
 
-    def test_three_attempts_then_block_without_destination(self):
-        with self.assertRaisesRegex(d.Failure, 'attempt_deadline'):
-            self.run_download('headers_always', seconds=.18)
-        self.assertEqual(self.delays, [15, 30])
-        self.assertEqual(self.server.state['urls'], 3)
-        self.assertFalse((self.root / 'out').exists())
-        self.assertFalse(list(self.root.glob('.kuasar-artifact-*')))
+    def test_four_truncated_transfers_resume_the_same_archive_on_the_fifth_attempt(self):
+        self.run_download('repeated_partial')
+        size = len(self.server.archive)
+        received = 0
+        ranges = [None]
+        for _ in range(4):
+            received += (size - received) // 2
+            ranges.append(f'bytes={received}-')
+        self.assertEqual(self.server.state['ranges'], ranges)
+        self.assertEqual(len(set(self.server.state['requests'])), 5)
+        self.assertEqual(self.delays, [15, 30, 30, 30])
+        self.assertEqual((self.root / 'out/payload.txt').read_bytes(), b'complete verified content')
 
     def test_auth_and_digest_are_fatal_once(self):
         for mode, reason in [('auth', 'http_403'), ('digest', 'digest_mismatch')]:
@@ -712,6 +719,13 @@ class DownloadTests(unittest.TestCase):
                     self.run_download('ok')
                 self.assertFalse((self.root / 'out').exists())
         self.assertEqual(self.delays, [])
+
+    def test_prepared_bundle_can_resume_beyond_the_default_step_budget(self):
+        self.server.state['retry_after'] = '2400'
+        with mock.patch.dict(os.environ, {'INPUT_RETRY-BUDGET-MINUTES': '120'}):
+            self.run_download('throttle')
+        self.assertEqual(self.delays, [2400])
+        self.assertEqual((self.root / 'out/payload.txt').read_bytes(), b'complete verified content')
 
     def test_cancel_reaps_worker_before_cleanup_without_retry(self):
         marker = self.root / 'writes'
@@ -815,7 +829,13 @@ class DownloadTests(unittest.TestCase):
             for step in steps:
                 with self.subTest(job=name, step=step.splitlines()[0]):
                     self.assertEqual(step.count(local_action), 1)
-                    self.assertIn('\n        timeout-minutes: 35\n', step)
+                    if 'name: integration-prepared-' in step:
+                        self.assertIn(name, ('e2e', 'performance'))
+                        self.assertNotIn('timeout-minutes:', step)
+                        budget = '${{ matrix.group.timeout_minutes }}' if name == 'e2e' else "'120'"
+                        self.assertIn('retry-budget-minutes: ' + budget, step)
+                    else:
+                        self.assertIn('\n        timeout-minutes: 35\n', step)
         partitioned = "inputs.stage_artifact != '' && inputs.stage_format == 'partitioned-v1'"
         bound_parts = {
             'Download verified stage metadata': ('${{ inputs.stage_artifact }}',
@@ -839,7 +859,9 @@ class DownloadTests(unittest.TestCase):
                 self.assertIn('          expected-identity: ' + identity, lines)
                 self.assertIn('          path: ' + destination, lines)
         self.assertEqual(workflow.count('expected-identity:'), len(bound_parts))
-        self.assertEqual(workflow.count(local_action), workflow.count('timeout-minutes: 35'))
+        prepared_downloads = [job for job, steps in downloads.items()
+                              for step in steps if 'name: integration-prepared-' in step]
+        self.assertCountEqual(prepared_downloads, ['e2e', 'performance'])
         self.assertEqual(workflow.count('sparse-checkout: |'),
                          workflow.count('/.github/actions/download-artifact/'))
         action = (root / '.github/actions/download-artifact/action.yml').read_text()

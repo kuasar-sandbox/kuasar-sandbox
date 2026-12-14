@@ -10,6 +10,9 @@ inputs:
   path:
     description: New destination directory
     required: true
+  retry-budget-minutes:
+    description: Time available for transfer attempts and backoff within the enclosing job
+    default: '35'
   expected-identity:
     description: Optional schema-1 JSON file binding repository/run and exact artifact names, IDs and ZIP digests
     default: ''
