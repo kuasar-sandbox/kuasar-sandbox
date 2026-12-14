@@ -20,18 +20,23 @@ sys.path.insert(0, str(Path(__file__).parent / 'lib'))
 import workspace
 
 
-def image_fixture(directory, label='python', reference='python:3.12-slim', arch='amd64', index=False):
+def image_fixture(directory, label='python', reference='python:3.12-slim', arch='amd64', index=False,
+                  repo_tags=None, config_labels=None):
     layer = io.BytesIO()
     with tarfile.open(fileobj=layer, mode='w') as archive:
         entry = tarfile.TarInfo('example')
         entry.size = len(b'example content')
         archive.addfile(entry, io.BytesIO(b'example content'))
     layer = layer.getvalue()
-    config = json.dumps({'architecture': arch, 'os': 'linux', 'rootfs': {
-        'type': 'layers', 'diff_ids': [workspace.sha256_bytes(layer)]}}).encode()
+    config = {'architecture': arch, 'os': 'linux', 'rootfs': {
+        'type': 'layers', 'diff_ids': [workspace.sha256_bytes(layer)]}}
+    if config_labels is not None:
+        config['config'] = {'Labels': config_labels}
+    config = json.dumps(config).encode()
     identity = workspace.sha256_bytes(config)
     path = directory / (label + '.tar')
-    manifest = [{'Config': 'config.json', 'RepoTags': [reference], 'Layers': ['layer.tar']}]
+    manifest = [{'Config': 'config.json', 'RepoTags': [reference] if repo_tags is None else repo_tags,
+                 'Layers': ['layer.tar']}]
     with tarfile.open(path, 'w') as archive:
         for name, data in {'manifest.json': json.dumps(manifest).encode(),
                            'config.json': config, 'layer.tar': layer}.items():
@@ -68,7 +73,40 @@ class SelectedImageLoadTests(unittest.TestCase):
                 return_value=json.dumps([{'Id': self.images['python']['image_id'],
                     'Os': 'linux', 'Architecture': architecture}]).encode()):
             workspace.load_images(self.root, self.provenance, {}, cases=cases)
-        return [Path(call.args[0][-1]).stem for call in load.call_args_list]
+        return [Path(call.args[0][-1]).stem for call in load.call_args_list
+                if call.args[0][:3] == ['docker', 'image', 'load']]
+
+    def test_empty_and_unrelated_archive_tags_get_a_verified_prepared_reference(self):
+        for tags in ([], ['unrelated.example/other:tag']):
+            with self.subTest(tags=tags):
+                record = image_fixture(self.root, repo_tags=tags)
+                (self.root / 'images.json').write_text(json.dumps([record]))
+                inputs = workspace.local_image_inputs({'python': {
+                    'reference': record['reference'], 'platform': record['platform']}}, self.root, True)
+                self.assertEqual(inputs['python'][1]['image_id'], record['image_id'])
+                inspected = json.dumps([{'Id': record['image_id'], 'Os': 'linux', 'Architecture': 'amd64'}]).encode()
+                with patch.object(workspace.subprocess, 'run') as run, patch.object(
+                        workspace.subprocess, 'check_output', return_value=inspected):
+                    workspace.load_images(self.root, {'images': {'python': record}}, {})
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    ['docker', 'image', 'load', '--input', str(self.root / record['archive'])],
+                    ['docker', 'image', 'tag', record['image_id'],
+                     workspace.prepared_image_reference(self.root, record['image_id'])]])
+
+    def test_prepared_references_are_stable_and_isolated(self):
+        identity = self.images['python']['image_id']
+        reference = workspace.prepared_image_reference(self.root, identity)
+        self.assertEqual(reference, workspace.prepared_image_reference(self.root / '.', identity))
+        self.assertNotEqual(reference, workspace.prepared_image_reference(self.root / 'other', identity))
+        self.assertNotEqual(reference, workspace.prepared_image_reference(self.root, 'sha256:' + 'f' * 64))
+
+    def test_loaded_identity_mismatch_does_not_create_a_prepared_tag(self):
+        with patch.object(workspace.subprocess, 'run') as run, patch.object(
+                workspace.subprocess, 'check_output', return_value=json.dumps([{
+                    'Id': 'sha256:' + 'f' * 64, 'Os': 'linux', 'Architecture': 'amd64'}]).encode()):
+            with self.assertRaisesRegex(ValueError, 'loaded image differs'):
+                workspace.load_images(self.root, {'images': {'python': self.images['python']}}, {})
+        self.assertEqual([call.args[0][1:3] for call in run.call_args_list], [['image', 'load']])
 
     def test_each_group_loads_only_its_prepared_images(self):
         expected = {
@@ -143,6 +181,37 @@ class SelectedImageLoadTests(unittest.TestCase):
         (self.root/'clickhouse.tar').write_bytes(b'changed unused input')
         with self.assertRaisesRegex(ValueError, 'workspace file contents changed'):
             workspace.verify(self.root)
+
+
+@unittest.skipUnless(os.environ.get('KUASAR_TEST_DOCKER_IMAGE_LIFECYCLE') == '1',
+                     'set KUASAR_TEST_DOCKER_IMAGE_LIFECYCLE=1 to exercise the local Docker daemon')
+class PreparedImageLifecycleTests(unittest.TestCase):
+    def test_temporary_case_tag_removal_preserves_loaded_image(self):
+        for unrelated in (False, True):
+            with self.subTest(unrelated_archive_tag=unrelated), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                owner = workspace.sha256_bytes(directory.encode()).split(':')[1][:16]
+                archive_tag = f'kuasar-e2e-lifecycle/{owner}:archive'
+                case_tag = f'kuasar-e2e-lifecycle/{owner}:case'
+                arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[workspace.platform.machine()]
+                record = image_fixture(root, arch=arch, repo_tags=[archive_tag] if unrelated else [],
+                                       config_labels={'kuasar.e2e.lifecycle': directory})
+                prepared = workspace.prepared_image_reference(root, record['image_id'])
+                environment = os.environ.copy()
+                try:
+                    workspace.load_images(root, {'images': {'python': record}}, environment)
+                    subprocess.run(['docker', 'image', 'tag', record['image_id'], case_tag], check=True)
+                    if unrelated:
+                        subprocess.run(['docker', 'image', 'rm', archive_tag], check=True)
+                    subprocess.run(['docker', 'image', 'rm', case_tag], check=True)
+                    image = json.loads(subprocess.check_output(['docker', 'image', 'inspect', prepared]))[0]
+                    self.assertEqual(image['Id'], record['image_id'])
+                    self.assertEqual(image['RepoTags'], [prepared])
+                    subprocess.run(['docker', 'image', 'tag', record['image_id'], case_tag], check=True)
+                finally:
+                    for reference in (case_tag, archive_tag, prepared):
+                        subprocess.run(['docker', 'image', 'rm', reference], stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, check=False)
 
 
 class InputTests(unittest.TestCase):
@@ -443,7 +512,11 @@ class InputTests(unittest.TestCase):
         with patch.object(workspace.platform, 'machine', return_value='x86_64'), patch.object(
                 workspace.subprocess, 'run', side_effect=execute) as run, patch.object(
                 workspace.subprocess, 'check_output', return_value=inspected):
-            result = workspace.prepare_fixtures(self.work, 'x86_64', ['orchestrator.exec.sh'], self.deps, True)
+            destination = self.work.with_name('final-workspace')
+            result = workspace.prepare_fixtures(self.work, 'x86_64', ['orchestrator.exec.sh'], self.deps, True,
+                                                prepared_workspace=destination)
+        tags = [call.args[0][-1] for call in run.call_args_list if call.args[0][:3] == ['docker', 'image', 'tag']]
+        self.assertEqual(tags, [workspace.prepared_image_reference(destination, self.record['image_id'])])
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([call for call in calls if call[:3] == ['docker', 'image', 'load']],
                          [['docker', 'image', 'load', '--input', str(self.work / 'images/python.tar')]])

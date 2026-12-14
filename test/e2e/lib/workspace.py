@@ -518,7 +518,7 @@ def local_image_inputs(requests, directory, offline):
     return inputs
 
 
-def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False):
+def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False, *, prepared_workspace=None):
     """Prepare immutable inputs; Build/flatten/snapshot/publication stay in cases."""
     names = {Path(case).name for case in cases}
     go_arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[arch]
@@ -587,7 +587,8 @@ def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False):
         if orchestrator:
             require(platform.machine() == arch, 'orchestrator image preparation requires the selected native architecture')
             if 'python' in local:
-                load_images(root, {'images': {'python': images['python']}}, environment)
+                load_images(root, {'images': {'python': images['python']}}, environment,
+                            prepared_workspace=prepared_workspace)
             for variant in ('base', 'execute'):
                 label = 'orchestrator-' + variant
                 reference = 'kuasar-e2e-' + label + ':' + images['python']['image_id'].split(':')[1][:16]
@@ -597,7 +598,8 @@ def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False):
         if 'basic.node-infra-docker.sh' in names:
             require(platform.machine() == arch, 'node-infra COPY preparation requires the selected native architecture')
             require('node-infra-docker' in images, 'Docker case requires the delivered Docker archive')
-            load_images(root, {'images': {'node-infra-docker': images['node-infra-docker']}}, environment)
+            load_images(root, {'images': {'node-infra-docker': images['node-infra-docker']}}, environment,
+                        prepared_workspace=prepared_workspace)
             reference = 'kuasar-e2e-node-infra-copy:' + images['node-infra']['image_id'].split(':')[1][:16]
             subprocess.run([sys.executable, '-B', str(fixture_helper(root, 'platform', 'prepare_node_infra_copy.py')),
                             images['node-infra']['image_id'], reference, str(root / 'fixtures/bin')],
@@ -641,7 +643,18 @@ def execution_image_labels(cases, arch):
     return labels
 
 
-def load_images(root, provenance, environment, cases=None):
+def prepared_image_reference(root, image_id):
+    # Keep independent workspaces and image versions from replacing each
+    # other's references. Case cleanup owns its registry tags, not this tag.
+    owner = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]
+    return f'kuasar-e2e-prepared/{owner}:{image_id.removeprefix("sha256:")}'
+
+
+def load_images(root, provenance, environment, cases=None, *, prepared_workspace=None):
+    # Archive paths can belong to the temporary prepare directory. The Docker
+    # tag belongs to the workspace that will survive its atomic rename.
+    if prepared_workspace is None:
+        prepared_workspace = root
     images = provenance.get('images', {})
     selected = set(images) if cases is None else execution_image_labels(cases, provenance['arch'])
     if 'node-infra' in selected and 'node-infra-docker' in images:
@@ -663,6 +676,11 @@ def load_images(root, provenance, environment, cases=None):
             image_identity = 'sha256:' + image_identity
         require(image_identity == record['image_id'] and image['Os'] + '/' + image['Architecture'] == record['platform'],
                 'loaded image differs from prepared platform/digest')
+        if runtime == 'docker':
+            # Archive RepoTags need not name the requested registry reference.
+            # Pin the verified image before any case can remove its last tag.
+            subprocess.run([runtime, 'image', 'tag', record['image_id'],
+                            prepared_image_reference(prepared_workspace, record['image_id'])], env=environment, check=True)
         report_disk_space(root, 'after image ' + label)
 
 

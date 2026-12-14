@@ -483,6 +483,15 @@ class PreparedRunnerTests(unittest.TestCase):
             runner.cmd_prepare(self.args_with())
         self.assertFalse(self.work.exists())
 
+    def test_prepare_passes_final_workspace_to_fixture_image_loader(self):
+        with patch.object(runner.workspace, 'prepare_fixtures', wraps=runner.workspace.prepare_fixtures) as fixtures:
+            runner.cmd_prepare(self.args_with())
+        staging = fixtures.call_args.args[0]
+        self.assertNotEqual(staging, self.work)
+        self.assertFalse(staging.exists())
+        self.assertEqual(fixtures.call_args.kwargs['prepared_workspace'], self.work)
+        runner.workspace.verify(self.work)
+
     def test_failed_fixture_preparation_leaves_no_prepared_directory(self):
         with patch.object(runner.workspace, 'prepare_fixtures', side_effect=ValueError('failed fixture')):
             with self.assertRaisesRegex(ValueError, 'failed fixture'):
