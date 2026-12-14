@@ -1191,6 +1191,8 @@ def ensure_unit(
         raise Deferred(f"fixed selection is unavailable: {plan.unit.name} {plan.selected}")
     selection.validate_publication_source(plan.selected, plan.source_ref)
     confirm_producer(plan)
+    if branch_sha(PLATFORM_REPOSITORY, PLATFORM_REF) != aggregate_sha:
+        raise Deferred(f"platform {PLATFORM_REF} moved before {plan.unit.name} dispatch; resume its fresh head")
     count_publication(plan.unit.repository, plan.unit.name, plan.selected + ":build")
     # No accepted stage or published bytes exist. A new run avoids replacing
     # successful architecture artifacts from an earlier failed build attempt.
