@@ -51,6 +51,25 @@ def producer_group(name):
     return match[1]
 
 
+def skipped_matrix_placeholder(job, run):
+    """Recognize the unexecuted record left by failed matrix resolution."""
+    if job.get('name', '').rsplit(' / ', 1)[-1] != 'source-checks (${{ matrix.group }})':
+        return False
+    require(job.get('run_id') == run['id'] and job.get('head_sha') == run['head_sha']
+            and type(job.get('run_attempt')) is int and 0 < job['run_attempt'] <= run['run_attempt'],
+            'source job run/attempt mismatch')
+    require(type(job.get('id')) is int and job['id'] > 0
+            and job.get('status') == 'completed' and job.get('conclusion') == 'skipped'
+            and job.get('steps') == []
+            and all(key in job and job[key] is None
+                    for key in ('runner_id', 'runner_name', 'runner_group_id', 'runner_group_name')),
+            'unexpanded source matrix has execution evidence')
+    # GitHub can report a skipped record's completion before its creation.
+    for key in ('created_at', 'started_at', 'completed_at'):
+        actions_jobs.timestamp(job.get(key))
+    return True
+
+
 def artifact_name(run_id, attempt, group):
     return f'integration-source-result-{run_id}-{attempt}-{group}'
 
@@ -67,8 +86,11 @@ def validate(plan, groups, run, jobs, available, read):
     require(type(run.get('id')) is int and run['id'] > 0 and
             type(run.get('run_attempt')) is int and run['run_attempt'] > 0 and
             re.fullmatch('[0-9a-f]{40}', run.get('head_sha', '')), 'missing Actions run identity')
-    source_jobs, seen = [], set()
+    source_jobs, seen, placeholders = [], set(), set()
     for job in jobs:
+        if skipped_matrix_placeholder(job, run):
+            placeholders.add(job['run_attempt'])
+            continue
         group = producer_group(job.get('name', ''))
         if group is None:
             continue
@@ -86,6 +108,10 @@ def validate(plan, groups, run, jobs, available, read):
         require(group not in selected, 'ambiguous source producer name')
         selected[group] = job
     require(set(selected) == set(groups), 'missing source producer')
+    # A skipped matrix cannot make older successes current, including carried
+    # views whose actual execution precedes the skipped attempt.
+    require(all(job['run_attempt'] > attempt for job in selected.values() for attempt in placeholders),
+            'matrix placeholder must precede every source producer')
     results, instances, containers, runners = [], set(), set(), set()
     complete = checks.checks_for(plan, Path('/src'))
     staged = any(source_stages.stage_for(group) is not None for group in groups)

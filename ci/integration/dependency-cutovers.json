@@ -1178,9 +1178,9 @@
         "repository": "kuasar-sandbox/sandboxer",
         "pull_request_number": 573,
         "base_ref": "main",
-        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
-        "head_sha": "c0bbdcd29e790d3146284fc74d4d197e321051c1",
-        "candidate_sha": "a3bd6f37c0557f251d167bf19b421b043444aab1"
+        "base_sha": "d307260b5c22a398385b4e80a5c370d89be2c102",
+        "head_sha": "3001dd6d22ebf3473b145228d035b6bd4007d79b",
+        "candidate_sha": "d66b1d2a0556c7dc72424037610a3698ef93b486"
       },
       "units": {
         "accelerator": {
@@ -1203,21 +1203,21 @@
           ]
         },
         "orchestrator": {
-          "tag": "v0.3.0-preview.20261214",
+          "tag": "v0.3.0-preview.20261214.1",
           "sha": "07dccf60b067bcc84928dcfe4cb9744d8eab83b5",
-          "release_id": 480641722,
+          "release_id": 481000330,
           "assets": [
             {
-              "name": "orchestrator-v0.3.0-preview.20261214-linux-aarch64.tar.gz",
-              "id": 875618001,
-              "size": 108909227,
-              "digest": "sha256:e4b4a823f8e16b367dc73912ff69a2a4883194ba951d60020a3fb9e40b24a1cd"
+              "name": "orchestrator-v0.3.0-preview.20261214.1-linux-aarch64.tar.gz",
+              "id": 877318640,
+              "size": 108912872,
+              "digest": "sha256:fae6b545bb1f04b65aeacc6fcc4acc975c4020a16bc0704ab912c3e51ed292cf"
             },
             {
-              "name": "orchestrator-v0.3.0-preview.20261214-linux-x86_64.tar.gz",
-              "id": 875618296,
-              "size": 118743393,
-              "digest": "sha256:166020605a951e3842ec210b436557e5f7c1a6ad5ef81a2181076f85340d27cb"
+              "name": "orchestrator-v0.3.0-preview.20261214.1-linux-x86_64.tar.gz",
+              "id": 877318883,
+              "size": 118739738,
+              "digest": "sha256:eed28e428bf51f7c177590f30cb14d5b416b22c7dfcc248d191a5b8c6e976f51"
             }
           ]
         }
@@ -1278,9 +1278,9 @@
         "repository": "kuasar-sandbox/sandboxer",
         "pull_request_number": 575,
         "base_ref": "main",
-        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
-        "head_sha": "5d9e47d49f16f78dd2b14288cda5dab85281d51c",
-        "candidate_sha": "9a3a55df0de5ab7e2f48c5614169cee8cc17e1ad"
+        "base_sha": "f5105a104cffb203e01be103e58d74de398a8d7b",
+        "head_sha": "5179183ddf1fe95a35c98f53193e3bb2b34166c2",
+        "candidate_sha": "7999d5c8fa536ca8a3a6d355f80493f6d1874938"
       },
       "units": {
         "accelerator": {
@@ -1330,7 +1330,7 @@
         "base_ref": "main",
         "base_sha": "07dccf60b067bcc84928dcfe4cb9744d8eab83b5",
         "head_sha": "2b23eedcdc6c48b7189518aac76f7abf9f63e3ac",
-        "candidate_sha": "11a253f34afc5a807286dac72e832b06d95c2122"
+        "candidate_sha": "cc9e401e14d0b981dbaa2a678aa92cb0afaf4642"
       },
       "units": {
         "sandboxer": {
@@ -1359,9 +1359,9 @@
         "repository": "kuasar-sandbox/sandboxer",
         "pull_request_number": 576,
         "base_ref": "main",
-        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
-        "head_sha": "67be42a894fa29fa96cb2080ef44625d62101a4c",
-        "candidate_sha": "05abf14631be8492fd60cc5ee89dc631921fab3b"
+        "base_sha": "d307260b5c22a398385b4e80a5c370d89be2c102",
+        "head_sha": "17893cb4e5bca78abf6bfdd1b80f5b47f27be5ac",
+        "candidate_sha": "20a921212f3316582406dfecca86590eba9429a3"
       },
       "units": {
         "accelerator": {
@@ -1399,6 +1399,37 @@
               "id": 877318883,
               "size": 118739738,
               "digest": "sha256:eed28e428bf51f7c177590f30cb14d5b416b22c7dfcc248d191a5b8c6e976f51"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/orchestrator",
+        "pull_request_number": 651,
+        "base_ref": "main",
+        "base_sha": "00651afdbf2306769c8d306165b6782623106def",
+        "head_sha": "76f46380f9d09f7a995e90f2bb1fb8a91341a447",
+        "candidate_sha": "72682f04b3ed00530272b16bdd1924e4c04783b1"
+      },
+      "units": {
+        "sandboxer": {
+          "tag": "v0.3.0-preview.20261213",
+          "sha": "78f4eba2754c595f8e6756a849f55ebe5715d660",
+          "release_id": 480196468,
+          "assets": [
+            {
+              "name": "sandboxer-v0.3.0-preview.20261213-linux-aarch64.tar.gz",
+              "id": 873618586,
+              "size": 17329008,
+              "digest": "sha256:5bd4187b468dfd85f794454bc80a8c14b65c48c0607de94137a1cf62479435b8"
+            },
+            {
+              "name": "sandboxer-v0.3.0-preview.20261213-linux-x86_64.tar.gz",
+              "id": 873618697,
+              "size": 18680344,
+              "digest": "sha256:66bc2fb381fd8ed1e267971bc9267cdb6ee0593194d13dfc1a088e47a67a328c"
             }
           ]
         }
