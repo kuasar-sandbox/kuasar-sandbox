@@ -1172,6 +1172,106 @@
           ]
         }
       }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/sandboxer",
+        "pull_request_number": 573,
+        "base_ref": "main",
+        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
+        "head_sha": "c0bbdcd29e790d3146284fc74d4d197e321051c1",
+        "candidate_sha": "a3bd6f37c0557f251d167bf19b421b043444aab1"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.3.0-preview.20261213",
+          "sha": "4cfb8f5d0da6506151865a1a97a03e0294d61940",
+          "release_id": 480186939,
+          "assets": [
+            {
+              "name": "accelerator-v0.3.0-preview.20261213-linux-aarch64.tar.gz",
+              "id": 873570854,
+              "size": 36819161,
+              "digest": "sha256:8809788fe248c0280528e1587b098721557bd4e36252848e03682546e6e1e1d7"
+            },
+            {
+              "name": "accelerator-v0.3.0-preview.20261213-linux-x86_64.tar.gz",
+              "id": 873570978,
+              "size": 40314025,
+              "digest": "sha256:89087bc764fff258a02d7a9236fa78ad966dd62b3f4edafe7847cc9943eb4d46"
+            }
+          ]
+        },
+        "orchestrator": {
+          "tag": "v0.3.0-preview.20261214",
+          "sha": "07dccf60b067bcc84928dcfe4cb9744d8eab83b5",
+          "release_id": 480641722,
+          "assets": [
+            {
+              "name": "orchestrator-v0.3.0-preview.20261214-linux-aarch64.tar.gz",
+              "id": 875618001,
+              "size": 108909227,
+              "digest": "sha256:e4b4a823f8e16b367dc73912ff69a2a4883194ba951d60020a3fb9e40b24a1cd"
+            },
+            {
+              "name": "orchestrator-v0.3.0-preview.20261214-linux-x86_64.tar.gz",
+              "id": 875618296,
+              "size": 118743393,
+              "digest": "sha256:166020605a951e3842ec210b436557e5f7c1a6ad5ef81a2181076f85340d27cb"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/sandboxer",
+        "pull_request_number": 574,
+        "base_ref": "main",
+        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
+        "head_sha": "9ea1bf62248b7f223d9785e427620a66b78da701",
+        "candidate_sha": "58421813b51fdaaf34a29411d018c71b10a838ed"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.3.0-preview.20261213",
+          "sha": "4cfb8f5d0da6506151865a1a97a03e0294d61940",
+          "release_id": 480186939,
+          "assets": [
+            {
+              "name": "accelerator-v0.3.0-preview.20261213-linux-aarch64.tar.gz",
+              "id": 873570854,
+              "size": 36819161,
+              "digest": "sha256:8809788fe248c0280528e1587b098721557bd4e36252848e03682546e6e1e1d7"
+            },
+            {
+              "name": "accelerator-v0.3.0-preview.20261213-linux-x86_64.tar.gz",
+              "id": 873570978,
+              "size": 40314025,
+              "digest": "sha256:89087bc764fff258a02d7a9236fa78ad966dd62b3f4edafe7847cc9943eb4d46"
+            }
+          ]
+        },
+        "orchestrator": {
+          "tag": "v0.3.0-preview.20261214.1",
+          "sha": "07dccf60b067bcc84928dcfe4cb9744d8eab83b5",
+          "release_id": 481000330,
+          "assets": [
+            {
+              "name": "orchestrator-v0.3.0-preview.20261214.1-linux-aarch64.tar.gz",
+              "id": 877318640,
+              "size": 108912872,
+              "digest": "sha256:fae6b545bb1f04b65aeacc6fcc4acc975c4020a16bc0704ab912c3e51ed292cf"
+            },
+            {
+              "name": "orchestrator-v0.3.0-preview.20261214.1-linux-x86_64.tar.gz",
+              "id": 877318883,
+              "size": 118739738,
+              "digest": "sha256:eed28e428bf51f7c177590f30cb14d5b416b22c7dfcc248d191a5b8c6e976f51"
+            }
+          ]
+        }
+      }
     }
   ]
 }
