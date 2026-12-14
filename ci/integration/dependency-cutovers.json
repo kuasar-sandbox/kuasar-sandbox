@@ -1330,7 +1330,7 @@
         "base_ref": "main",
         "base_sha": "07dccf60b067bcc84928dcfe4cb9744d8eab83b5",
         "head_sha": "2b23eedcdc6c48b7189518aac76f7abf9f63e3ac",
-        "candidate_sha": "11a253f34afc5a807286dac72e832b06d95c2122"
+        "candidate_sha": "cc9e401e14d0b981dbaa2a678aa92cb0afaf4642"
       },
       "units": {
         "sandboxer": {
@@ -1359,9 +1359,9 @@
         "repository": "kuasar-sandbox/sandboxer",
         "pull_request_number": 576,
         "base_ref": "main",
-        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
-        "head_sha": "67be42a894fa29fa96cb2080ef44625d62101a4c",
-        "candidate_sha": "05abf14631be8492fd60cc5ee89dc631921fab3b"
+        "base_sha": "d307260b5c22a398385b4e80a5c370d89be2c102",
+        "head_sha": "17893cb4e5bca78abf6bfdd1b80f5b47f27be5ac",
+        "candidate_sha": "20a921212f3316582406dfecca86590eba9429a3"
       },
       "units": {
         "accelerator": {
