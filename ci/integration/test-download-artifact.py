@@ -502,9 +502,11 @@ class DownloadTests(unittest.TestCase):
             extract(archive, destination)
             if not marker.exists():
                 marker.touch()
-                time.sleep(.6)
+                # Simulate an extraction that stays blocked until the supervisor
+                # terminates it, allowing ordinary metadata and transfer latency.
+                signal.pause()
         with mock.patch.object(d, 'extract_archive', side_effect=interrupted_extract):
-            self.run_download('ok', seconds=.18)
+            self.run_download('ok')
         self.assertEqual(self.server.state['urls'], 1)
         self.assertEqual(self.server.state['lists'], 2)
         self.assertEqual((self.root / 'out/payload.txt').read_bytes(), b'complete verified content')
