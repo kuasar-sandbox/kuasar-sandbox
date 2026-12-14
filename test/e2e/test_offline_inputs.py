@@ -512,7 +512,11 @@ class InputTests(unittest.TestCase):
         with patch.object(workspace.platform, 'machine', return_value='x86_64'), patch.object(
                 workspace.subprocess, 'run', side_effect=execute) as run, patch.object(
                 workspace.subprocess, 'check_output', return_value=inspected):
-            result = workspace.prepare_fixtures(self.work, 'x86_64', ['orchestrator.exec.sh'], self.deps, True)
+            destination = self.work.with_name('final-workspace')
+            result = workspace.prepare_fixtures(self.work, 'x86_64', ['orchestrator.exec.sh'], self.deps, True,
+                                                prepared_workspace=destination)
+        tags = [call.args[0][-1] for call in run.call_args_list if call.args[0][:3] == ['docker', 'image', 'tag']]
+        self.assertEqual(tags, [workspace.prepared_image_reference(destination, self.record['image_id'])])
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([call for call in calls if call[:3] == ['docker', 'image', 'load']],
                          [['docker', 'image', 'load', '--input', str(self.work / 'images/python.tar')]])
