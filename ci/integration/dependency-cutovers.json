@@ -1280,7 +1280,7 @@
         "base_ref": "main",
         "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
         "head_sha": "5d9e47d49f16f78dd2b14288cda5dab85281d51c",
-        "candidate_sha": "d6a2ca5c2e47639c11ce2e19069fc594decb5be7"
+        "candidate_sha": "9a3a55df0de5ab7e2f48c5614169cee8cc17e1ad"
       },
       "units": {
         "accelerator": {
