@@ -276,13 +276,10 @@ def cgroupfs_case(fixture):
                  lambda: command('docker', 'info', check=False).returncode == 0)
         require(command('docker', 'info', '--format', '{{.CgroupDriver}}').stdout.strip() == 'cgroupfs',
                 'isolated daemon did not use cgroupfs')
-        producer = subprocess.Popen(['docker', 'image', 'save', fixture.image],
-                                    env=original, stdout=subprocess.PIPE)
-        try:
-            subprocess.run(['docker', 'image', 'load'], stdin=producer.stdout, check=True, timeout=180)
-        finally:
-            producer.stdout.close()
-            require(producer.wait(timeout=120) == 0, 'same-image export to isolated daemon failed')
+        archive = os.environ['E2E_NODE_INFRA_DOCKER_ARCHIVE']
+        command('docker', 'image', 'load', '--input', archive, timeout=180)
+        loaded = command('docker', 'image', 'inspect', '--format', '{{.Id}}', fixture.image)
+        require(loaded.stdout.strip() == fixture.image, 'isolated daemon loaded a different node image')
         node = DockerNode(fixture, 0)
         node.start()
         guest = node.create()
