@@ -8,3 +8,192 @@ components:
   orchestrator: v0.3.0
   runtime: runtime-v0.3.0
   vmlinux: vmlinux-v0.1.7
+notes:
+  mode: auto
+  body: |
+    # Kuasar Sandbox release-v0.3.0
+
+    Kuasar Sandbox 0.3.0 lets a running sandbox exit and later continue from the same frozen disks and memory. Restore and export can begin while the checkpoint is still being saved.
+
+    ## Resume a whole sandbox after the original VM exits
+
+    A named checkpoint captures the root disk and attached data disks together. Include memory to resume the running workload, or capture only the disks for a cold start from their saved state. Once the independent Checkpoint Holder has taken ownership, the frozen state is readable while disk replay and memory saving continue. Until that work finishes, pending data still depends on the host. If a Pause response is lost, `GET /sandboxes/{id}/checkpoints` lists the retained checkpoint IDs. [Checkpoint lifecycle](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/checkpoint-holder.md) · [Node API](https://github.com/kuasar-sandbox/orchestrator/blob/67beb3c6913e4dfc31aeba3e0d792c6b6f35a897/docs/node-api.md)
+
+    Successive memory checkpoints on the same history share unchanged pages. In an 8 GiB ARM64 guest that went through ten checkpoint and restore cycles, the final checkpoint directory occupied 7.94 GiB after older points were removed and garbage-collected. The guest boot ID, process ID, sampled memory and file hashes matched on every restore. [Workload and measurements](https://github.com/kuasar-sandbox/sandboxer/issues/549#issuecomment-7664358130)
+
+    ## Start using a Live checkpoint before the transfer finishes
+
+    Publish a complete frozen sandbox or just one disk, including a disk backing a Workspace. The receiver opens the metadata first and fetches the content it needs for each read. In parallel it saves all selected Live layers locally. Once they are saved, the receiver can disconnect from the original publisher. [Live publication and single-disk examples](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md#live-publish)
+
+    Disk restore also accepts a read-only lower layer shorter than the writable top disk, including a Live layer opened on first read. A larger lower layer is rejected. [Disk restore rules](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md)
+
+    ## Let guest applications finish writes before capture
+
+    An application or plugin can subscribe through the Go lifecycle SDK, stop accepting writes, drain in-flight requests and flush its own buffers. Capture waits for enrolled participants to acknowledge readiness. Distinct resume and restore callbacks let the application reopen for traffic at the right point. [Go lifecycle hooks and example](https://github.com/kuasar-sandbox/guest-runtime/blob/835e300e7482d2a6e5e3e4d08d3be5ba2d0c5aea/docs/lifecycle-hooks.md)
+
+    ## Storage performance and reliable publication
+
+    - **Mixed disk I/O.** The elastic disk cache keeps active pages while granted capacity is being installed. In three same-host KVM comparisons with 1 GiB of prefilled data, a 2 GiB cache limit and 4 KiB mixed I/O, median guest IOPS in the first 15 seconds rose from 1,501 to 82,220. Accelerator also shares its configured RocksDB cache between SST blocks and BlobDB values. [Test conditions and results](https://github.com/kuasar-sandbox/sandboxer/issues/554#issuecomment-7689825585)
+    - **Checkpoint exports.** Tarstream can reuse a digest tied to immutable content and avoid a second hashing pass. If a write, flush or close reports a late error, the publisher can accept a file that passes full verification for this publication. It preserves a file whose integrity is uncertain and removes a proven-incomplete file only while the inode still belongs to this attempt. [Artifact publication](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md#artifact-publication)
+
+    ## Network limits and running sandboxes
+
+    - Set `resources.network.bandwidth` and `resources.network.pps` to bound throughput and packet rate per sandbox. Receive and transmit each get an independent budget. A zero or omitted value leaves that dimension unrestricted. [Network settings](https://github.com/kuasar-sandbox/orchestrator/blob/67beb3c6913e4dfc31aeba3e0d792c6b6f35a897/docs/node-resource.md)
+    - Reconnecting to a running sandbox can extend its expiry and preserves a longer or unlimited lifetime. Router and Placer keep serving across SIGHUP. Node operators can set the built-in resource controller’s `resource_listen.log_level`, and local cluster-stub probes can reach loopback with an outbound proxy configured. [Sandbox lifecycle](https://github.com/kuasar-sandbox/orchestrator/blob/67beb3c6913e4dfc31aeba3e0d792c6b6f35a897/docs/sandbox-lifecycle.md) · [Resource controller settings](https://github.com/kuasar-sandbox/orchestrator/blob/67beb3c6913e4dfc31aeba3e0d792c6b6f35a897/docs/node-resource.md)
+
+    ## Upgrade and compatibility
+
+    - **Check configured memory capacity before upgrading.** Instances with checkpoints enabled support up to and including 32 GiB in `resources.capacity.memory`, including disk-only checkpoint use. Drain or export larger checkpoint-enabled instances with the previous version first. Deploy matching Sandboxer and Orchestrator versions. Before rolling back, finish active Holders and export any new-format local checkpoints you need to keep. [Deployment and durability](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/checkpoint-holder.md)
+    - **Checkpoint CLI.** Add `--enable-checkpoint` to the existing `sandbox-ctl run` command at launch or restore. Use `checkpoint create --snapshot=true` to include memory. Remove the former creation-time `--mode local` argument. Set `run --checkpoint-mode=bundle` only when a node needs local Bundle files during memory capture or Live reception. Use `publish --mode` to select the format of newly materialized exports. [Checkpoint file formats](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md#carriers) · [CLI examples](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md#live-publish)
+    - **Shared artifact storage.** Upgrade every Sandboxer node publishing to the same destination to 0.3.0 so all writers use the same integrity checks following late I/O errors. [Publication recovery](https://github.com/kuasar-sandbox/sandboxer/blob/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac/docs/artifacts.md#artifact-publication)
+    - **Offline test workspaces.** Verified Docker images keep a workspace-scoped tag across test cases. All 44 offline tests passed in WSL on Docker 29.1.3 with Workbench’s classic `overlay2` driver. With Docker 29’s containerd image store, import can succeed and a later lookup by config digest can still fail. [Known Docker limitation](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577)
+
+    ## Component versions
+
+    | Release unit | Version |
+    |---|---|
+    | `accelerator` | `v0.3.0` |
+    | `connector` | `v0.2.0` |
+    | `sandboxer` | `v0.3.0` |
+    | `orchestrator` | `v0.3.0` |
+    | `runtime` | `runtime-v0.3.0` |
+    | `vmlinux` | `vmlinux-v0.1.7` |
+
+    Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
+
+    This Stable release follows `release-v0.2.0`.
+
+    ## Download and use
+
+    - Choose native Linux x86_64 or aarch64 assets. Follow the download guide to verify GitHub asset sizes and SHA-256 digests before use.
+    - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
+    - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
+
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.0/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+
+    ## Security
+
+    Workbench system mode is a trusted administrator environment with Docker privileged access. Private namespaces/data and owned cleanup do not provide hostile-root confinement.
+
+    Report vulnerabilities privately through [Report a vulnerability](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new), not public issues.
+
+    ## Component updates
+
+    <details>
+    <summary>Full source history and comparisons by component</summary>
+
+    ### accelerator
+
+    Selected version: `v0.2.0` → `v0.3.0`.
+
+    - fix(manifest): preserve legacy runtime and carrier filenames ([#255](https://github.com/kuasar-sandbox/accelerator/pull/255), [commit 1e5efd8c6606](https://github.com/kuasar-sandbox/accelerator/commit/1e5efd8c660698e01965da9b6926dc12596abd8b)).
+    - Add canonical Live references and single-pass logical digest checks ([#257](https://github.com/kuasar-sandbox/accelerator/pull/257), [commit c36f3253b5da](https://github.com/kuasar-sandbox/accelerator/commit/c36f3253b5da3382a7df4c5465cdb16f03616bd8)).
+    - feat(tarstream): prepare immutable sources and write without rehashing the payload ([#259](https://github.com/kuasar-sandbox/accelerator/pull/259), [commit 4cfb8f5d0da6](https://github.com/kuasar-sandbox/accelerator/commit/4cfb8f5d0da6506151865a1a97a03e0294d61940)).
+    - docs: explain automatic CI for public fork PRs ([#261](https://github.com/kuasar-sandbox/accelerator/pull/261), [commit a2c408fe2a8c](https://github.com/kuasar-sandbox/accelerator/commit/a2c408fe2a8c202eb71daf37f7f62ef950be6487)).
+    - fix(cache): share the existing LRU with BlobDB values ([#262](https://github.com/kuasar-sandbox/accelerator/pull/262), [commit 6399d4dd287a](https://github.com/kuasar-sandbox/accelerator/commit/6399d4dd287ab66b99d9a7c9404802e2bfb005ce)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/f4c63c6de666ca81bac71bd39cd2663671fce401...6399d4dd287ab66b99d9a7c9404802e2bfb005ce)
+
+    ### connector
+
+    Selected version unchanged: `v0.2.0`.
+
+    ### sandboxer
+
+    Selected version: `v0.2.0` → `v0.3.0`.
+
+    - feat: add host network bandwidth and PPS limits ([#502](https://github.com/kuasar-sandbox/sandboxer/pull/502), [commit 6b6f0767c49e](https://github.com/kuasar-sandbox/sandboxer/commit/6b6f0767c49eebbe5dae393139d8579bafbf8fec)).
+    - fix(snapshot): preserve capture and restore for legacy runtime names ([#504](https://github.com/kuasar-sandbox/sandboxer/pull/504), [commit b99db5ab8cd7](https://github.com/kuasar-sandbox/sandboxer/commit/b99db5ab8cd722f66886b38323d6ce9e92c82f56)).
+    - release: align internal Go module versions ([#511](https://github.com/kuasar-sandbox/sandboxer/pull/511), [commit a56b36787001](https://github.com/kuasar-sandbox/sandboxer/commit/a56b367870019a5f5f1cef0bf3526a5f71d77f4e)).
+    - feat: separate capture, checkpoints and frozen publication ([#510](https://github.com/kuasar-sandbox/sandboxer/pull/510), [commit 961edbe9031d](https://github.com/kuasar-sandbox/sandboxer/commit/961edbe9031d3c6d8db355b76e565026c21d84cd)).
+    - fix(artifact): preserve disk upper and bound slots in capture and checkpoint publication ([#515](https://github.com/kuasar-sandbox/sandboxer/pull/515), [commit 71069aaabb33](https://github.com/kuasar-sandbox/sandboxer/commit/71069aaabb33885e3cbcca9a7a4f91d844511052)).
+    - fix: complete capture recovery and frozen publication contracts ([#517](https://github.com/kuasar-sandbox/sandboxer/pull/517), [commit 223ca8bf4161](https://github.com/kuasar-sandbox/sandboxer/commit/223ca8bf41611477c4e9141f9b998ffd9aaebac7)).
+    - feat: select publication carrier per generated artifact ([#516](https://github.com/kuasar-sandbox/sandboxer/pull/516), [commit e0677e008088](https://github.com/kuasar-sandbox/sandboxer/commit/e0677e008088dbe7ba47b237e86aa6e36414283f)).
+    - test: read checkpoint GNU sparse carriers at their physical boundaries ([#518](https://github.com/kuasar-sandbox/sandboxer/pull/518), [commit e9f088aee5ed](https://github.com/kuasar-sandbox/sandboxer/commit/e9f088aee5ed1a3af01c2c6a9897190d9be137a2)).
+    - feat: declare guest lifecycle hook subscribers and test snapshot recovery ([#520](https://github.com/kuasar-sandbox/sandboxer/pull/520), [commit 2064c9c3acd6](https://github.com/kuasar-sandbox/sandboxer/commit/2064c9c3acd6818216c3bdf7b5d1813c99337928)).
+    - Implement Live checkpoint publication and instance checkpoint mode ([#523](https://github.com/kuasar-sandbox/sandboxer/pull/523), [commit e501a5a3e91a](https://github.com/kuasar-sandbox/sandboxer/commit/e501a5a3e91a4a386dc9a584c309ccbd40f24ef5)).
+    - fix: remove unintended Live admission limits ([#524](https://github.com/kuasar-sandbox/sandboxer/pull/524), [commit a04a832a64d2](https://github.com/kuasar-sandbox/sandboxer/commit/a04a832a64d22b75fd3e56c7c94f3db6e5fc4d55)).
+    - fix: recover late I/O QoS timer wakeups ([#525](https://github.com/kuasar-sandbox/sandboxer/pull/525), [commit 7282863195de](https://github.com/kuasar-sandbox/sandboxer/commit/7282863195def01c2a5d59afa2a986502cec24d0)).
+    - docs: make sandboxer workflows and contracts actionable ([#529](https://github.com/kuasar-sandbox/sandboxer/pull/529), [commit 439f183ef065](https://github.com/kuasar-sandbox/sandboxer/commit/439f183ef065343d49b4fbbef1a6839fb3e87a5c)).
+    - Preserve pre-dispatch sessions and report exact checkpoint runtime outcomes ([#539](https://github.com/kuasar-sandbox/sandboxer/pull/539), [commit 0664b97fe103](https://github.com/kuasar-sandbox/sandboxer/commit/0664b97fe1035bf3234571ad7747668514a67b67)).
+    - diffstore: freeze cached v4 data one transaction at a time ([#535](https://github.com/kuasar-sandbox/sandboxer/pull/535), [commit 4af7667130f9](https://github.com/kuasar-sandbox/sandboxer/commit/4af7667130f95dad61e58eb405cf0aff00dd867f)).
+    - diffstore: reuse space from decoded v4 nodes without changing LRU order ([#538](https://github.com/kuasar-sandbox/sandboxer/pull/538), [commit 972e7ca2cbaf](https://github.com/kuasar-sandbox/sandboxer/commit/972e7ca2cbafc5480e9356abbb11428de042054e)).
+    - diffstore: skip temporary copies for single-page plaintext v4 writes ([#543](https://github.com/kuasar-sandbox/sandboxer/pull/543), [commit e441196b284a](https://github.com/kuasar-sandbox/sandboxer/commit/e441196b284a9347ee50b676eb7b0d65ba138d05)).
+    - fix(guestlink): retry ambiguous attach recovery with backoff ([#545](https://github.com/kuasar-sandbox/sandboxer/pull/545), [commit 3a0463e66284](https://github.com/kuasar-sandbox/sandboxer/commit/3a0463e662844e9cbc5308d84378652f8d7742c3)).
+    - perf(sandbox): drain memory.high throttles using CH thread progress ([#548](https://github.com/kuasar-sandbox/sandboxer/pull/548), [commit 5b829ab458dc](https://github.com/kuasar-sandbox/sandboxer/commit/5b829ab458dc33b0845cafaa6adeb7fe9cf95f87)).
+    - Unify Holder content service and frozen-memory ownership ([#540](https://github.com/kuasar-sandbox/sandboxer/pull/540), [commit 08492c38e3ca](https://github.com/kuasar-sandbox/sandboxer/commit/08492c38e3ca534c753af037db86d9569357ff01)).
+    - docs: explain complete FD inventory for direct Live SDK callers ([#551](https://github.com/kuasar-sandbox/sandboxer/pull/551), [commit 13a57e31a7b0](https://github.com/kuasar-sandbox/sandboxer/commit/13a57e31a7b0e8f5dde439a51069e35fa62ebf9d)).
+    - fix(restore): avoid creating Holder state in ordinary snapshot directories ([#556](https://github.com/kuasar-sandbox/sandboxer/pull/556), [commit 68553b5fb21e](https://github.com/kuasar-sandbox/sandboxer/commit/68553b5fb21e0c9683f12dad26df2ebb2355e67d)).
+    - feat(checkpoint): hand frozen machines to independent holders ([#559](https://github.com/kuasar-sandbox/sandboxer/pull/559), [commit 6ba56adbfa79](https://github.com/kuasar-sandbox/sandboxer/commit/6ba56adbfa7973502dff539a0378b1e4ec05c89c)).
+    - perf(artifact): batch checkpoint memory pages across holes ([#564](https://github.com/kuasar-sandbox/sandboxer/pull/564), [commit 78f4eba2754c](https://github.com/kuasar-sandbox/sandboxer/commit/78f4eba2754c595f8e6756a849f55ebe5715d660)).
+    - docs: explain automatic CI for public fork PRs ([#566](https://github.com/kuasar-sandbox/sandboxer/pull/566), [commit 09245187d9f5](https://github.com/kuasar-sandbox/sandboxer/commit/09245187d9f51f8ba4fbb90cc25aeebec398a2a3)).
+    - perf(artifact): reuse provider digests and reduce checkpoint publication I/O ([#563](https://github.com/kuasar-sandbox/sandboxer/pull/563), [commit 449f0179aecd](https://github.com/kuasar-sandbox/sandboxer/commit/449f0179aecdb70bb04b844830b0d712700b20b3)).
+    - fix(sandbox): release the checkpoint follower before runtime retirement ([#567](https://github.com/kuasar-sandbox/sandboxer/pull/567), [commit c20c42097c88](https://github.com/kuasar-sandbox/sandboxer/commit/c20c42097c88449d128409ec5ae493f80e77060d)).
+    - fix(artifact): discard canceled checkpoint prefetch results ([#571](https://github.com/kuasar-sandbox/sandboxer/pull/571), [commit 092720242f12](https://github.com/kuasar-sandbox/sandboxer/commit/092720242f12dba3ecb9e07256ee47f5963bec03)).
+    - resctl: resync a stale controller session before freezing capture budget ([#572](https://github.com/kuasar-sandbox/sandboxer/pull/572), [commit c5fa28bbe6ef](https://github.com/kuasar-sandbox/sandboxer/commit/c5fa28bbe6ef92e5b699d61d22a571071e6bfac1)).
+    - test(e2e): isolate the memory checkpoint ENOSPC fixture ([#574](https://github.com/kuasar-sandbox/sandboxer/pull/574), [commit d307260b5c22](https://github.com/kuasar-sandbox/sandboxer/commit/d307260b5c22a398385b4e80a5c370d89be2c102)).
+    - perf: retain active diff-cow pages during elastic growth ([#573](https://github.com/kuasar-sandbox/sandboxer/pull/573), [commit f5105a104cff](https://github.com/kuasar-sandbox/sandboxer/commit/f5105a104cffb203e01be103e58d74de398a8d7b)).
+    - fix(artifact): preserve complete finals after publication errors ([#575](https://github.com/kuasar-sandbox/sandboxer/pull/575), [commit 6995a75287d5](https://github.com/kuasar-sandbox/sandboxer/commit/6995a75287d54bab2da6f71f4b3729ea39bc826c)).
+    - fix(restore): allow immutable lower layers below captured disk capacity ([#576](https://github.com/kuasar-sandbox/sandboxer/pull/576), [commit 3adee11e4fd7](https://github.com/kuasar-sandbox/sandboxer/commit/3adee11e4fd7c8998a339cb4cad0ca5d6cbb09ac)).
+    - release: align internal Go module versions ([#578](https://github.com/kuasar-sandbox/sandboxer/pull/578), [commit 3f16a3360e4d](https://github.com/kuasar-sandbox/sandboxer/commit/3f16a3360e4d6e5c29f910fe0b197eb1eb39d2bf)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/d155eee59f5cb8a6c4bea70b40fee9d7e5210bb3...3f16a3360e4d6e5c29f910fe0b197eb1eb39d2bf)
+
+    ### orchestrator
+
+    Selected version: `v0.2.0` → `v0.3.0`.
+
+    - release: align internal Go module versions ([#600](https://github.com/kuasar-sandbox/orchestrator/pull/600), [commit 802ed8c0871d](https://github.com/kuasar-sandbox/orchestrator/commit/802ed8c0871dc5fc9537180670c5e94dae0cbe41)).
+    - feat: configure sandbox network bandwidth and PPS limits ([#601](https://github.com/kuasar-sandbox/orchestrator/pull/601), [commit becc20e1849a](https://github.com/kuasar-sandbox/orchestrator/commit/becc20e1849a39a31f820e05d004209a47f9f998)).
+    - fix(runtime): preserve legacy references and configure bundle discovery ([#603](https://github.com/kuasar-sandbox/orchestrator/pull/603), [commit faa7bf0eb150](https://github.com/kuasar-sandbox/orchestrator/commit/faa7bf0eb1507feaca59ff22dd4ed7d38a1dacea)).
+    - release: align internal Go module versions for Preview baseline ([#607](https://github.com/kuasar-sandbox/orchestrator/pull/607), [commit f5a07f7b8038](https://github.com/kuasar-sandbox/orchestrator/commit/f5a07f7b803895ec158de7329c19b4daf1b45beb)).
+    - feat: migrate managed capture and Workspace publication ([#606](https://github.com/kuasar-sandbox/orchestrator/pull/606), [commit b40a326c9a26](https://github.com/kuasar-sandbox/orchestrator/commit/b40a326c9a268ce0e265d101a2e5d609729d49df)).
+    - test: repair async resume and registry recovery fixtures ([#611](https://github.com/kuasar-sandbox/orchestrator/pull/611), [commit 67104b8add8e](https://github.com/kuasar-sandbox/orchestrator/commit/67104b8add8ecb2c40efbc38d0b734f88b028c1b)).
+    - fix: isolate derived Workspace slots and verify checkpoint results ([#612](https://github.com/kuasar-sandbox/orchestrator/pull/612), [commit bd7d64707b6f](https://github.com/kuasar-sandbox/orchestrator/commit/bd7d64707b6fc484e19fc55365eaad3c67d16b77)).
+    - feat: forward checkpoint publication mode across node workflows ([#610](https://github.com/kuasar-sandbox/orchestrator/pull/610), [commit 1760c9ce0c26](https://github.com/kuasar-sandbox/orchestrator/commit/1760c9ce0c265fff4bdbf668bece1c83d9ac278b)).
+    - Select checkpoint carrier mode at instance launch and restore ([#618](https://github.com/kuasar-sandbox/orchestrator/pull/618), [commit 9bb665bafbb9](https://github.com/kuasar-sandbox/orchestrator/commit/9bb665bafbb91910ae7c4631a8dc80d0f7e8e535)).
+    - docs: remove historical acceptance reports and recorded runs ([#619](https://github.com/kuasar-sandbox/orchestrator/pull/619), [commit e621c840ddbb](https://github.com/kuasar-sandbox/orchestrator/commit/e621c840ddbbc377a878f30a251114da70720b55)).
+    - docs: organize and publish the bilingual operator guides by task ([#620](https://github.com/kuasar-sandbox/orchestrator/pull/620), [commit 87e1ad7a54c2](https://github.com/kuasar-sandbox/orchestrator/commit/87e1ad7a54c2951efb0f7f34376cc91b48212389)).
+    - docs: align operator workflows with current runtime contracts ([#621](https://github.com/kuasar-sandbox/orchestrator/pull/621), [commit 0191d989022f](https://github.com/kuasar-sandbox/orchestrator/commit/0191d989022fead6da834b6b32c8285515c08315)).
+    - docs: publish a complete node HTTP API reference ([#622](https://github.com/kuasar-sandbox/orchestrator/pull/622), [commit 895fd85a6df0](https://github.com/kuasar-sandbox/orchestrator/commit/895fd85a6df0d5021a1adfbb4280bd5117fdfdc0)).
+    - docs: explain sandbox, template and workspace export results ([#623](https://github.com/kuasar-sandbox/orchestrator/pull/623), [commit 52e225c51fbd](https://github.com/kuasar-sandbox/orchestrator/commit/52e225c51fbd755a81a7966772c80febc05f1392)).
+    - Clarify Workspace capacity and CLI discovery ([#624](https://github.com/kuasar-sandbox/orchestrator/pull/624), [commit b8a72e70b4e8](https://github.com/kuasar-sandbox/orchestrator/commit/b8a72e70b4e83a1ea7301f3d3d000d6c61c92df9)).
+    - Document Workspace ownership for non-root workloads ([#625](https://github.com/kuasar-sandbox/orchestrator/pull/625), [commit 61fc2953d604](https://github.com/kuasar-sandbox/orchestrator/commit/61fc2953d604fd35bbe8980bb76488912c869597)).
+    - Distinguish quickstart trial from site deployment ([#626](https://github.com/kuasar-sandbox/orchestrator/pull/626), [commit 22d672be8f26](https://github.com/kuasar-sandbox/orchestrator/commit/22d672be8f267cfca903d16df87b68a97e58d99d)).
+    - Explain the structured Build input model ([#627](https://github.com/kuasar-sandbox/orchestrator/pull/627), [commit f9178bcbadf8](https://github.com/kuasar-sandbox/orchestrator/commit/f9178bcbadf8d05b58146799d1fe8a914eedb9df)).
+    - docs: fix Workspace API table layout ([#628](https://github.com/kuasar-sandbox/orchestrator/pull/628), [commit 260eb8bdd9ce](https://github.com/kuasar-sandbox/orchestrator/commit/260eb8bdd9ce508a80cc5521baef5421f1fa50c2)).
+    - Explain Workspace filesystem occupancy and usage scope ([#629](https://github.com/kuasar-sandbox/orchestrator/pull/629), [commit 46cee635de8c](https://github.com/kuasar-sandbox/orchestrator/commit/46cee635de8c8ae50e1483213f3b9b0700db2fb6)).
+    - feat: expose retained checkpoint inventory for sandbox recovery ([#631](https://github.com/kuasar-sandbox/orchestrator/pull/631), [commit e2ba1310e52d](https://github.com/kuasar-sandbox/orchestrator/commit/e2ba1310e52d0d4f8577dc174def915a19b95e3a)).
+    - fix: require exact runtime evidence before rolling back pause ([#638](https://github.com/kuasar-sandbox/orchestrator/pull/638), [commit de9608322554](https://github.com/kuasar-sandbox/orchestrator/commit/de9608322554e05de0b0c05ac944a78402fba2e3)).
+    - fix(node-ctl): reap the abandoned VMM on abnormal sandbox-ctl exit ([#641](https://github.com/kuasar-sandbox/orchestrator/pull/641), [commit 18eefaf74c7f](https://github.com/kuasar-sandbox/orchestrator/commit/18eefaf74c7fd6ad1e477b5f4199155cf494a718)).
+    - Account for Runtime and Holder clients with durable Split ([#639](https://github.com/kuasar-sandbox/orchestrator/pull/639), [commit dc539f961a33](https://github.com/kuasar-sandbox/orchestrator/commit/dc539f961a331d50cd1d4e33058075264145d640)).
+    - docs: clarify checkpoint directory and Holder scope requirements ([#646](https://github.com/kuasar-sandbox/orchestrator/pull/646), [commit e8e1d8d7ecb7](https://github.com/kuasar-sandbox/orchestrator/commit/e8e1d8d7ecb7b2ea698df7ff5a8412d36a72961b)).
+    - feat(pause): commit whole-machine checkpoint holder retirement ([#648](https://github.com/kuasar-sandbox/orchestrator/pull/648), [commit a8802445d879](https://github.com/kuasar-sandbox/orchestrator/commit/a8802445d8794a26d043f2506150ac49863de188)).
+    - docs: explain automatic CI for public fork PRs ([#650](https://github.com/kuasar-sandbox/orchestrator/pull/650), [commit 3c1e74dd4440](https://github.com/kuasar-sandbox/orchestrator/commit/3c1e74dd4440a146daf3fcd47ce9a3a077b87846)).
+    - fix(orch): release network ownership before rollback directory cleanup ([#649](https://github.com/kuasar-sandbox/orchestrator/pull/649), [commit 07dccf60b067](https://github.com/kuasar-sandbox/orchestrator/commit/07dccf60b067bcc84928dcfe4cb9744d8eab83b5)).
+    - test(nodectl): complete extended eventfd trace support on main ([#653](https://github.com/kuasar-sandbox/orchestrator/pull/653), [commit 00651afdbf23](https://github.com/kuasar-sandbox/orchestrator/commit/00651afdbf2306769c8d306165b6782623106def)).
+    - test(orch): join BuildPool and close the drained cancel fixture store ([#651](https://github.com/kuasar-sandbox/orchestrator/pull/651), [commit 65120e9b0a6f](https://github.com/kuasar-sandbox/orchestrator/commit/65120e9b0a6f295c4189d5c016d3dd09e4d00bc0)).
+    - Preserve running deadlines, cluster signal handling, resource log levels, and local probes ([#655](https://github.com/kuasar-sandbox/orchestrator/pull/655), [commit 67beb3c6913e](https://github.com/kuasar-sandbox/orchestrator/commit/67beb3c6913e4dfc31aeba3e0d792c6b6f35a897)).
+    - release: align internal Go module versions ([#657](https://github.com/kuasar-sandbox/orchestrator/pull/657), [commit 65f88fb01e41](https://github.com/kuasar-sandbox/orchestrator/commit/65f88fb01e417cacebb518ab2e8c1407de546a3e)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/016c9f70cfe849566b1481d4696be5151c48d6f5...65f88fb01e417cacebb518ab2e8c1407de546a3e)
+
+    ### runtime
+
+    Selected version: `runtime-v0.2.0` → `runtime-v0.3.0`.
+
+    The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
+
+    - release: align internal Go module versions ([#158](https://github.com/kuasar-sandbox/guest-runtime/pull/158), [commit b7d9b57e132c](https://github.com/kuasar-sandbox/guest-runtime/commit/b7d9b57e132cbeccf97854f44d64d282b6cdca77)).
+    - feat: add acknowledged sandbox lifecycle hooks and a Go SDK ([#162](https://github.com/kuasar-sandbox/guest-runtime/pull/162), [commit 4b02459eaa40](https://github.com/kuasar-sandbox/guest-runtime/commit/4b02459eaa40c89250a4cf2b4f260805700027fc)).
+    - Order guest lifecycle requests and preserve systemd quiesce receipts ([#163](https://github.com/kuasar-sandbox/guest-runtime/pull/163), [commit c419ba52668c](https://github.com/kuasar-sandbox/guest-runtime/commit/c419ba52668ce29a5d70d1e63432f2ef736d1a43)).
+    - docs: explain automatic CI for public fork PRs ([#165](https://github.com/kuasar-sandbox/guest-runtime/pull/165), [commit 835e300e7482](https://github.com/kuasar-sandbox/guest-runtime/commit/835e300e7482d2a6e5e3e4d08d3be5ba2d0c5aea)).
+    - release: align internal Go module versions ([#166](https://github.com/kuasar-sandbox/guest-runtime/pull/166), [commit e7fd73bcef28](https://github.com/kuasar-sandbox/guest-runtime/commit/e7fd73bcef28d88dd8824bdc649e27a06c208614)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/2ee9a4bc178b5a2607499419a60e397c15d29f84...e7fd73bcef28d88dd8824bdc649e27a06c208614)
+
+    ### vmlinux
+
+    Selected version unchanged: `vmlinux-v0.1.7`.
+
+    </details>
