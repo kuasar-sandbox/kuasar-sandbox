@@ -1034,12 +1034,21 @@ components:
     def test_formal_reads_maintenance_product_tree_and_requires_a_published_kernel(self):
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
-        source = coordinator.CONTROL_ROOT / "releases/release.yaml"
-        manifest = '\n'.join('version: release-v0.1.15' if line.startswith('version: ') else line
-                             for line in source.read_text().splitlines()) + '\n'
+        manifest = """\
+version: release-v0.1.15
+previous_version: release-v0.1.14
+delivery: node-infra-v2
+components:
+  accelerator: v0.1.15
+  connector: v0.1.15
+  sandboxer: v0.1.15
+  orchestrator: v0.1.15
+  runtime: runtime-v0.1.15
+  vmlinux: vmlinux-v0.1.7
+"""
         sha = repository.commit_files("maintenance selection", {
             "releases/release.yaml": manifest,
-            "releases/daily-preview.yaml": (coordinator.CONTROL_ROOT / "releases/daily-preview.yaml").read_text(),
+            "releases/daily-preview.yaml": "preview_version: preview.20261113\n" + manifest,
         })
         ref = "release/v0.1.x"
         spec = importlib.util.spec_from_file_location("maintenance_formal", FORMAL_PATH)
