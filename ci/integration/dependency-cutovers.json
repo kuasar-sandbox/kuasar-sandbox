@@ -1229,8 +1229,8 @@
         "pull_request_number": 574,
         "base_ref": "main",
         "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
-        "head_sha": "9ea1bf62248b7f223d9785e427620a66b78da701",
-        "candidate_sha": "58421813b51fdaaf34a29411d018c71b10a838ed"
+        "head_sha": "a8ed1419054722010062d083ee75484fdc913acd",
+        "candidate_sha": "d134a4007f530dafd795f8374315b7cbbc983f94"
       },
       "units": {
         "accelerator": {
