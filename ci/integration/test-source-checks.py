@@ -573,14 +573,31 @@ class SourceChecksTests(unittest.TestCase):
                                  [row['id'] for row in data[1][1:]])
                 self.assertTrue(all(row['run_attempt'] == 2 for row in result['groups']))
 
+    def test_skipped_matrix_accepts_observed_reversed_api_timestamps(self):
+        data = self.grouped_evidence(attempt=2)
+        placeholder = self.skipped_matrix_placeholder(data[0])
+        # GitHub job 151422148306 ended one second before its creation/start.
+        placeholder.update(created_at='2026-12-14T05:38:27Z', started_at='2026-12-14T05:38:27Z',
+                           completed_at='2026-12-14T05:38:26Z')
+        for job in data[1]:
+            job.update(started_at='2026-12-14T05:40:00Z', completed_at='2026-12-14T05:41:00Z')
+        for artifact in data[2]:
+            artifact['created_at'] = '2026-12-14T05:40:59Z'
+        data[1].insert(0, placeholder)
+        result = self.validate_evidence(data)
+        self.assertEqual(result['conclusion'], 'success')
+        self.assertEqual([row['job_id'] for row in result['groups']], [101, 102])
+        self.assertTrue(all(row['run_attempt'] == 2 for row in result['groups']))
+
     def test_unexpanded_matrix_requires_the_observed_unexecuted_shape(self):
         mutations = [
             ('name', 'ci / e2e / source-checks (${{ matrix.other }})'),
             ('status', 'in_progress'), ('conclusion', 'success'), ('conclusion', 'failure'),
             ('conclusion', 'cancelled'), ('steps', None), ('steps', [dict(name='Set up job')]),
             ('runner_id', 0), ('runner_name', ''), ('runner_group_id', 0), ('runner_group_name', ''),
-            ('created_at', None), ('started_at', '2026-10-13T00:00:01Z'),
-            ('completed_at', '2026-10-13T00:00:01Z'), ('id', 0), ('run_id', 456),
+            ('created_at', None), ('created_at', '2026-10-13T00:00:00+01:00'),
+            ('started_at', '2026-10-13T00:00:00'), ('completed_at', 'invalid timestamp'),
+            ('id', 0), ('run_id', 456),
             ('head_sha', 'b' * 40), ('run_attempt', 0), ('run_attempt', 3),
         ]
         for field, value in mutations:

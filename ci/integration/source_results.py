@@ -62,11 +62,11 @@ def skipped_matrix_placeholder(job, run):
             and job.get('status') == 'completed' and job.get('conclusion') == 'skipped'
             and job.get('steps') == []
             and all(key in job and job[key] is None
-                    for key in ('runner_id', 'runner_name', 'runner_group_id', 'runner_group_name'))
-            and isinstance(job.get('created_at'), str)
-            and job['created_at'] == job.get('started_at') == job.get('completed_at'),
+                    for key in ('runner_id', 'runner_name', 'runner_group_id', 'runner_group_name')),
             'unexpanded source matrix has execution evidence')
-    actions_jobs.timestamp(job['created_at'])
+    # GitHub can report a skipped record's completion before its creation.
+    for key in ('created_at', 'started_at', 'completed_at'):
+        actions_jobs.timestamp(job.get(key))
     return True
 
 
