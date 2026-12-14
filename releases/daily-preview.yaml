@@ -1,12 +1,13 @@
 version: release-v0.2.4
 delivery: node-infra-v2
 previous_version: release-v0.2.3
-preview_version: preview.20261211
+preview_version: preview.20261214
+previous_preview_version: preview.20261211
 components:
   accelerator: v0.2.1
   connector: v0.2.0
-  sandboxer: v0.2.4-preview.20261211
-  orchestrator: v0.2.4-preview.20261211
+  sandboxer: v0.2.4-preview.20261214
+  orchestrator: v0.2.4-preview.20261214
   runtime: runtime-v0.2.2-preview.20261211
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -18,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.2.4-preview.20261211
+    # Kuasar Sandbox release-v0.2.4-preview.20261214
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.2.3`.
+    Previous aggregate selection: `release-v0.2.4-preview.20261211`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261211/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261214/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -32,8 +33,8 @@ notes:
     |---|---|
     | `accelerator` | `v0.2.1` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.2.4-preview.20261211` |
-    | `orchestrator` | `v0.2.4-preview.20261211` |
+    | `sandboxer` | `v0.2.4-preview.20261214` |
+    | `orchestrator` | `v0.2.4-preview.20261214` |
     | `runtime` | `runtime-v0.2.2-preview.20261211` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -51,35 +52,23 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.2.3` → `v0.2.4-preview.20261211`.
+    Selected version: `v0.2.4-preview.20261211` → `v0.2.4-preview.20261214`.
 
-    - fix: backport capture recovery and runtime outcomes to v0.2.x ([#542](https://github.com/kuasar-sandbox/sandboxer/pull/542), [commit aed1a8c5a9b1](https://github.com/kuasar-sandbox/sandboxer/commit/aed1a8c5a9b1a8b01adf5173a206ebfcf695c00f)).
-    - perf(0.2.x): backport v4 writeback, index cache and plaintext write improvements ([#544](https://github.com/kuasar-sandbox/sandboxer/pull/544), [commit 892228c2ef71](https://github.com/kuasar-sandbox/sandboxer/commit/892228c2ef718372139c94631c725945557bd3ed)).
-    - fix(0.2.x): retry ambiguous attach recovery with backoff ([#546](https://github.com/kuasar-sandbox/sandboxer/pull/546), [commit 299c5647de46](https://github.com/kuasar-sandbox/sandboxer/commit/299c5647de46c1cfbc75f64a1d41b41dc60cba14)).
-    - perf(0.2.x): drain memory.high throttles using CH thread progress ([#550](https://github.com/kuasar-sandbox/sandboxer/pull/550), [commit f3f3c72777f9](https://github.com/kuasar-sandbox/sandboxer/commit/f3f3c72777f96a1837a24f10a4c44d3c3b67ee0d)).
-    - release: align internal Go module versions ([#557](https://github.com/kuasar-sandbox/sandboxer/pull/557), [commit 7a0286b74f37](https://github.com/kuasar-sandbox/sandboxer/commit/7a0286b74f374ae41c40cb8a4aa7415c8764cd37)).
+    - perf(0.2.x): retain active diff-cow pages during burst writes ([#558](https://github.com/kuasar-sandbox/sandboxer/pull/558), [commit a2fa0bf7b5d0](https://github.com/kuasar-sandbox/sandboxer/commit/a2fa0bf7b5d028aca2ca4438b9949c517a0739bf)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/f609abd5000ee4d5fc6b0cb6d04ba09105a82bf2...7a0286b74f374ae41c40cb8a4aa7415c8764cd37)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/7a0286b74f374ae41c40cb8a4aa7415c8764cd37...a2fa0bf7b5d028aca2ca4438b9949c517a0739bf)
 
     ### orchestrator
 
-    Selected version: `v0.2.3` → `v0.2.4-preview.20261211`.
+    Selected version: `v0.2.4-preview.20261211` → `v0.2.4-preview.20261214`.
 
-    - fix(0.2.x): reconcile Pause against the exact capture attempt ([#640](https://github.com/kuasar-sandbox/orchestrator/pull/640), [commit 25a774071ae3](https://github.com/kuasar-sandbox/orchestrator/commit/25a774071ae34890e048ccaedbd5ee87f04d53bd)).
-    - fix(0.2.x): reap the assigned VMM on abnormal sandbox-ctl exit ([#642](https://github.com/kuasar-sandbox/orchestrator/pull/642), [commit d98db77c8777](https://github.com/kuasar-sandbox/orchestrator/commit/d98db77c87773ad417d4c35f734e94ca7beea4eb)).
-    - release: align internal Go module versions ([#647](https://github.com/kuasar-sandbox/orchestrator/pull/647), [commit 503e9dcca410](https://github.com/kuasar-sandbox/orchestrator/commit/503e9dcca41038c900e22de9daa47966e536060f)).
+    The version changed without additional repository commits.
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/056f7efc23225dd8e6fae15e8dd96241f5705e3c...503e9dcca41038c900e22de9daa47966e536060f)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/503e9dcca41038c900e22de9daa47966e536060f...503e9dcca41038c900e22de9daa47966e536060f)
 
     ### runtime
 
-    Selected version: `runtime-v0.2.1` → `runtime-v0.2.2-preview.20261211`.
-
-    The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
-
-    - fix: fence late guest lifecycle requests in accept order ([#164](https://github.com/kuasar-sandbox/guest-runtime/pull/164), [commit aeea20bffad1](https://github.com/kuasar-sandbox/guest-runtime/commit/aeea20bffad1db129663fe4e20b4658cda140cd6)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/28bd9fd2f6becfdfc68e6de04d16aa578ddae38d...aeea20bffad1db129663fe4e20b4658cda140cd6)
+    Selected version unchanged: `runtime-v0.2.2-preview.20261211`.
 
     ### vmlinux
 
@@ -91,7 +80,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261211/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261211/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261214/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.2.4-preview.20261214/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
