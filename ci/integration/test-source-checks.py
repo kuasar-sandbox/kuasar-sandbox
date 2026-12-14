@@ -528,14 +528,14 @@ class SourceChecksTests(unittest.TestCase):
                       SUBJECT.checks_for(self.plan, self.sources, 'owner-platform')])
         self.assertEqual(self.validate_evidence(self.grouped_evidence(groups), groups)['conclusion'], 'success')
 
-    def grouped_evidence(self, groups=('A', 'B')):
-        run = dict(id=123, run_attempt=2, head_sha='a' * 40)
+    def grouped_evidence(self, groups=('A', 'B'), attempt=1):
+        run = dict(id=123, run_attempt=max(2, attempt), head_sha='a' * 40)
         jobs, available, documents = [], [], {}
         for i, group in enumerate(groups, 1):
-            jobs.append(dict(id=100 + i, run_id=123, run_attempt=1, status='completed', conclusion='success',
+            jobs.append(dict(id=100 + i, run_id=123, run_attempt=attempt, status='completed', conclusion='success',
                              name=f'ci / source-checks ({group})', runner_name=f'host-{i}',
                              started_at='2026-10-14T00:00:00Z', completed_at='2026-10-14T01:00:00Z'))
-            available.append(dict(id=i, name=source_results.artifact_name(123, 1, group), expired=False,
+            available.append(dict(id=i, name=source_results.artifact_name(123, attempt, group), expired=False,
                                   workflow_run=dict(id=123, head_sha=run['head_sha']), created_at='2026-10-14T00:59:00Z'))
             result = SUBJECT.new_result(self.plan, 'all')
             result.update(group=group, arch='x86_64', conclusion='success', exit_code=0,
@@ -552,6 +552,112 @@ class SourceChecksTests(unittest.TestCase):
     def validate_evidence(self, data, groups=('A', 'B')):
         run, jobs, available, documents = data
         return source_results.validate(self.plan, list(groups), run, jobs, available, documents.__getitem__)
+
+    def skipped_matrix_placeholder(self, run, attempt=1):
+        # Shape observed when dependency resolution failed before matrix expansion.
+        return dict(id=900, run_id=run['id'], run_attempt=attempt, head_sha=run['head_sha'],
+                    name='ci / e2e / source-checks (${{ matrix.group }})',
+                    status='completed', conclusion='skipped', steps=[],
+                    runner_id=None, runner_name=None, runner_group_id=None, runner_group_name=None,
+                    created_at='2026-10-13T00:00:00Z', started_at='2026-10-13T00:00:00Z',
+                    completed_at='2026-10-13T00:00:00Z')
+
+    def test_historical_skipped_matrix_keeps_every_real_producer(self):
+        for groups in (('all',), ('A', 'B'), SUBJECT.OWNER_GROUPS):
+            with self.subTest(groups=groups):
+                data = self.grouped_evidence(groups, attempt=2)
+                data[1].insert(0, self.skipped_matrix_placeholder(data[0]))
+                result = self.validate_evidence(data, groups)
+                self.assertEqual(result['conclusion'], 'success')
+                self.assertEqual([row['job_id'] for row in result['groups']],
+                                 [row['id'] for row in data[1][1:]])
+                self.assertTrue(all(row['run_attempt'] == 2 for row in result['groups']))
+
+    def test_skipped_matrix_accepts_observed_reversed_api_timestamps(self):
+        data = self.grouped_evidence(attempt=2)
+        placeholder = self.skipped_matrix_placeholder(data[0])
+        # GitHub job 151422148306 ended one second before its creation/start.
+        placeholder.update(created_at='2026-12-14T05:38:27Z', started_at='2026-12-14T05:38:27Z',
+                           completed_at='2026-12-14T05:38:26Z')
+        for job in data[1]:
+            job.update(started_at='2026-12-14T05:40:00Z', completed_at='2026-12-14T05:41:00Z')
+        for artifact in data[2]:
+            artifact['created_at'] = '2026-12-14T05:40:59Z'
+        data[1].insert(0, placeholder)
+        result = self.validate_evidence(data)
+        self.assertEqual(result['conclusion'], 'success')
+        self.assertEqual([row['job_id'] for row in result['groups']], [101, 102])
+        self.assertTrue(all(row['run_attempt'] == 2 for row in result['groups']))
+
+    def test_unexpanded_matrix_requires_the_observed_unexecuted_shape(self):
+        mutations = [
+            ('name', 'ci / e2e / source-checks (${{ matrix.other }})'),
+            ('status', 'in_progress'), ('conclusion', 'success'), ('conclusion', 'failure'),
+            ('conclusion', 'cancelled'), ('steps', None), ('steps', [dict(name='Set up job')]),
+            ('runner_id', 0), ('runner_name', ''), ('runner_group_id', 0), ('runner_group_name', ''),
+            ('created_at', None), ('created_at', '2026-10-13T00:00:00+01:00'),
+            ('started_at', '2026-10-13T00:00:00'), ('completed_at', 'invalid timestamp'),
+            ('id', 0), ('run_id', 456),
+            ('head_sha', 'b' * 40), ('run_attempt', 0), ('run_attempt', 3),
+        ]
+        for field, value in mutations:
+            with self.subTest(field=field, value=value):
+                data = self.grouped_evidence(attempt=2)
+                placeholder = self.skipped_matrix_placeholder(data[0])
+                placeholder[field] = value
+                data[1].insert(0, placeholder)
+                with self.assertRaises(ValueError):
+                    self.validate_evidence(data)
+        for field in ('steps', 'runner_id', 'runner_name', 'runner_group_id', 'runner_group_name',
+                      'created_at', 'started_at', 'completed_at', 'id', 'run_id', 'head_sha', 'run_attempt'):
+            with self.subTest(missing=field):
+                data = self.grouped_evidence(attempt=2)
+                placeholder = self.skipped_matrix_placeholder(data[0])
+                del placeholder[field]
+                data[1].insert(0, placeholder)
+                with self.assertRaises(ValueError):
+                    self.validate_evidence(data)
+
+    def test_skipped_matrix_cannot_accept_same_or_older_producers(self):
+        for attempt in (1, 2, 3):
+            with self.subTest(attempt=attempt):
+                data = self.grouped_evidence()
+                data[0]['run_attempt'] = 3
+                data[1].insert(0, self.skipped_matrix_placeholder(data[0], attempt))
+                with self.assertRaisesRegex(ValueError, 'matrix placeholder must precede every source producer'):
+                    self.validate_evidence(data)
+        # A carried success view still refers to its original execution attempt.
+        data = self.grouped_evidence()
+        data[0]['run_attempt'] = 3
+        for job in data[1]:
+            job.update(head_sha=data[0]['head_sha'], runner_id=job['id'],
+                       created_at='2026-10-13T00:00:00Z', steps=[dict(name='Set up job')])
+        data[1].extend([dict(job, id=job['id'] + 1000, run_attempt=3,
+                            created_at='2026-10-15T00:00:00Z') for job in data[1]])
+        data[1].insert(0, self.skipped_matrix_placeholder(data[0], 2))
+        with self.assertRaisesRegex(ValueError, 'matrix placeholder must precede every source producer'):
+            self.validate_evidence(data)
+
+    def test_historical_placeholder_does_not_hide_latest_concrete_failure(self):
+        for conclusion in ('skipped', 'failure', 'cancelled', None):
+            with self.subTest(conclusion=conclusion):
+                data = self.grouped_evidence(attempt=2)
+                data[0]['run_attempt'] = 3
+                latest = dict(data[1][0], id=301, run_attempt=3, conclusion=conclusion,
+                              status='in_progress' if conclusion is None else 'completed')
+                data[1].extend([latest, self.skipped_matrix_placeholder(data[0])])
+                with self.assertRaisesRegex(ValueError, 'source producer did not succeed'):
+                    self.validate_evidence(data)
+
+    def test_missing_real_group_is_rejected_with_or_without_placeholder(self):
+        for placeholder in (False, True):
+            with self.subTest(placeholder=placeholder):
+                data = self.grouped_evidence(attempt=2)
+                data[1].pop()
+                if placeholder:
+                    data[1].append(self.skipped_matrix_placeholder(data[0]))
+                with self.assertRaisesRegex(ValueError, 'missing source producer'):
+                    self.validate_evidence(data)
 
     def test_current_source_results_and_legal_earlier_attempt_reuse(self):
         for groups in (('all',), ('A', 'B'), SUBJECT.OWNER_GROUPS):
@@ -1103,6 +1209,7 @@ class SourceStageTests(unittest.TestCase):
     source_scope = SourceChecksTests.source_scope
     grouped_evidence = SourceChecksTests.grouped_evidence
     validate_evidence = SourceChecksTests.validate_evidence
+    skipped_matrix_placeholder = SourceChecksTests.skipped_matrix_placeholder
 
     def enable(self, text=None):
         owner = self.sources / 'orchestrator'
@@ -1159,14 +1266,27 @@ class SourceStageTests(unittest.TestCase):
                               for command in argv]
         return result
 
-    def evidence(self):
+    def evidence(self, attempt=1):
         groups = source_results.groups_for(self.plan, True)
-        data = self.grouped_evidence(groups)
+        data = self.grouped_evidence(groups, attempt=attempt)
         for item in data[3].values():
             stage = source_stages.stage_for(item['result']['group'])
             if stage:
                 item['result']['source_stage'] = self.proof(stage)
         return groups, data
+
+    def test_complete_v2_schedule_after_unexpanded_skipped_matrix(self):
+        self.enable('#!/bin/bash\n# kuasar-source-stages: orchestrator-source-v2\nexit 0\n')
+        select_plan(self.plan, list(artifacts.OWNERS))
+        groups, data = self.evidence(attempt=2)
+        self.assertEqual(len(groups), 10)
+        data[1].insert(0, self.skipped_matrix_placeholder(data[0]))
+        result = self.validate_evidence(data, groups)
+        self.assertEqual([row['group'] for row in result['groups']], groups)
+        self.assertTrue(all(row['run_attempt'] == 2 for row in result['groups']))
+        data[1].pop()
+        with self.assertRaisesRegex(ValueError, 'missing source producer'):
+            self.validate_evidence(data, groups)
 
     def test_v2_uses_one_owner_race_gate_and_rejects_legacy_partitions(self):
         self.enable('#!/bin/bash\n# kuasar-source-stages: orchestrator-source-v2\nexit 0\n')
