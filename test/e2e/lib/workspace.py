@@ -641,6 +641,13 @@ def execution_image_labels(cases, arch):
     return labels
 
 
+def prepared_image_reference(root, image_id):
+    # Keep independent workspaces and image versions from replacing each
+    # other's references. Case cleanup owns its registry tags, not this tag.
+    owner = hashlib.sha256(os.fsencode(root.resolve())).hexdigest()[:16]
+    return f'kuasar-e2e-prepared/{owner}:{image_id.removeprefix("sha256:")}'
+
+
 def load_images(root, provenance, environment, cases=None):
     images = provenance.get('images', {})
     selected = set(images) if cases is None else execution_image_labels(cases, provenance['arch'])
@@ -663,6 +670,11 @@ def load_images(root, provenance, environment, cases=None):
             image_identity = 'sha256:' + image_identity
         require(image_identity == record['image_id'] and image['Os'] + '/' + image['Architecture'] == record['platform'],
                 'loaded image differs from prepared platform/digest')
+        if runtime == 'docker':
+            # Archive RepoTags need not name the requested registry reference.
+            # Pin the verified image before any case can remove its last tag.
+            subprocess.run([runtime, 'image', 'tag', record['image_id'],
+                            prepared_image_reference(root, record['image_id'])], env=environment, check=True)
         report_disk_space(root, 'after image ' + label)
 
 
