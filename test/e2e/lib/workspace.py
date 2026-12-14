@@ -686,7 +686,9 @@ def case_environment(root, provenance, case):
         require('node-infra' in images and isinstance(provenance.get('node_infra'), dict),
                 'selected node-infra case is missing prepared deployment inputs')
         if 'node-infra-docker' in images:
-            environment['E2E_NODE_INFRA_DOCKER_IMAGE'] = images['node-infra-docker']['image_id']
+            docker_image = images['node-infra-docker']
+            environment['E2E_NODE_INFRA_DOCKER_IMAGE'] = docker_image['image_id']
+            environment['E2E_NODE_INFRA_DOCKER_ARCHIVE'] = str(root / docker_image['archive'])
         environment.update(E2E_NODE_INFRA_IMAGE=images['node-infra']['image_id'],
                            E2E_NODE_INFRA_DEPLOY=str(root / provenance['node_infra']['deploy']))
     return environment

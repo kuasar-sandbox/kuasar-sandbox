@@ -75,13 +75,41 @@ class BootstrapTests(unittest.TestCase):
                 self.assertIn("disposable GitHub-hosted Linux x64 job", result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_host_packages_use_only_the_ubuntu_repository_for_update_and_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parts = root / "sources.list.d"
+            parts.mkdir()
+            (parts / "vendor.list").write_text("deb https://vendor.invalid stable main\n")
+            legacy = root / "sources.list"
+            legacy.write_text("deb https://ubuntu.invalid noble main\n")
+            deb822 = parts / "ubuntu.sources"
+            deb822.write_text("Types: deb\nURIs: https://ubuntu.invalid\nSuites: noble\nComponents: main\n")
+            for source in (deb822, legacy):
+                with self.subTest(source=source.name):
+                    result = shell('sudo() { echo "$*"; }; install_host_packages "$APT_TEST_DIR" curl git',
+                                   APT_TEST_DIR=directory)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    options = f"-o Dir::Etc::sourcelist={source} -o Dir::Etc::sourceparts=-"
+                    self.assertEqual(result.stdout.splitlines(), [
+                        f"-n apt-get {options} -o APT::Get::List-Cleanup=false update",
+                        f"-n env DEBIAN_FRONTEND=noninteractive apt-get {options} install -y --no-install-recommends curl git",
+                    ])
+                source.unlink()
+            result = shell('sudo() { echo UNEXPECTED_INSTALL; }; install_host_packages "$APT_TEST_DIR" curl',
+                           APT_TEST_DIR=directory)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("UNEXPECTED_INSTALL", result.stdout)
+
     def test_ubuntu_version_does_not_gate_host_initialization(self):
         # Exercise main only up to a mocked installation boundary; no host changes.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             release = root / "os-release"
             script = root / "bootstrap.sh"
-            script.write_text(BOOTSTRAP.read_text().replace(". /etc/os-release", '. "' + str(release) + '"'))
+            (root / "sources.list").write_text("deb https://ubuntu.invalid stable main\n")
+            script.write_text(BOOTSTRAP.read_text().replace(". /etc/os-release", '. "' + str(release) + '"')
+                              .replace("install_host_packages /etc/apt", 'install_host_packages "' + str(root) + '"'))
             env = {**os.environ, **HOSTED_VM, "RUNNER_TEMP": directory,
                    "GITHUB_ENV": str(root / "env"), "GITHUB_PATH": str(root / "path")}
             body = '. "$1"; need() { :; }; id() { echo 1001; }; '
@@ -129,7 +157,7 @@ class BootstrapTests(unittest.TestCase):
         for command in ("usermod", "groupmod", "groupadd", "chmod 666", "chmod 0666"):
             self.assertNotIn(command, vm)
         main = source.split("main() {", 1)[1]
-        self.assertLess(main.index('render_kvm_rule "$(id -u)" "$(id -g)"'), main.index("sudo -n apt-get"))
+        self.assertLess(main.index('render_kvm_rule "$(id -u)" "$(id -g)"'), main.index("install_host_packages /etc/apt"))
 
     def test_real_network_gate_has_no_redundant_host_probe(self):
         source = BOOTSTRAP.read_text()

@@ -116,6 +116,17 @@ class SelectedImageLoadTests(unittest.TestCase):
         self.assertEqual(set(self.load(['orchestrator.cluster-lifecycle-sqlite.sh'])),
                          {'python', 'orchestrator-base', 'orchestrator-execute'})
 
+    def test_node_docker_case_uses_the_prepared_docker_archive(self):
+        image = self.images['python']
+        docker_image = {**image, 'archive': 'images/node.docker.tar.gz'}
+        provenance = dict(self.provenance, node_infra={'deploy': 'deploy/node-infra'},
+                          images={'node-infra': {**image, 'archive': 'images/node.oci.tar.gz'},
+                                  'node-infra-docker': docker_image},
+                          helper_contract={'schema': 3, 'helpers': {}})
+        env = workspace.case_environment(self.root, provenance, 'basic.node-infra-docker.sh')
+        self.assertEqual(env['E2E_NODE_INFRA_DOCKER_ARCHIVE'], str(self.root / docker_image['archive']))
+        self.assertEqual(env['E2E_NODE_INFRA_DOCKER_IMAGE'], docker_image['image_id'])
+
     def test_selected_digest_and_native_architecture_still_fail_closed(self):
         with self.assertRaisesRegex(ValueError, 'loaded image differs'):
             self.load(['snapshot.restore.sh'], architecture='arm64')

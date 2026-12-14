@@ -48,7 +48,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$WORKFLOW_SHA"
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo
+          . ci/hosted/bootstrap.sh
+          install_host_packages /etc/apt skopeo
           export DOCKER_CONFIG="$RUNNER_TEMP/published-download-docker"
           mkdir "$DOCKER_CONFIG"
           printf '{"auths":{}}\n' > "$DOCKER_CONFIG/config.json"

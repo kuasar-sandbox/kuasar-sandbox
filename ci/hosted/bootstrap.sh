@@ -40,6 +40,19 @@ select_profile() {
     fi
 }
 
+install_host_packages() {
+    local apt_dir=$1
+    shift
+    local source="$apt_dir/sources.list.d/ubuntu.sources"
+    if [[ ! -s "$source" ]]; then source="$apt_dir/sources.list"; fi
+    [[ -s "$source" ]] || die "Ubuntu package sources are missing in $apt_dir"
+    # All host prerequisites come from Ubuntu. Other runner repositories can
+    # be unavailable independently. Preserve their downloaded package lists.
+    local sources=(-o "Dir::Etc::sourcelist=$source" -o Dir::Etc::sourceparts=-)
+    sudo -n apt-get "${sources[@]}" -o APT::Get::List-Cleanup=false update
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get "${sources[@]}" install -y --no-install-recommends "$@"
+}
+
 # Existing supplemental executors may use a published Workbench from before
 # node-infra. Prepare only this job's owned system container. The staged
 # Workbench offline qualification never calls this compatibility preparation.
@@ -191,8 +204,7 @@ main() {
     if $with_vm; then render_kvm_rule "$(id -u)" "$(id -g)" >/dev/null; fi
     : "${RUNNER_TEMP:?}" "${GITHUB_ENV:?}" "${GITHUB_PATH:?}"
     need sudo curl sha256sum tar python3
-    sudo -n apt-get update
-    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+    install_host_packages /etc/apt "${packages[@]}"
     need git jq python3 flock file /usr/bin/time
     emit KUASAR_HOSTED_ROOT "$(mktemp -d "$RUNNER_TEMP/kuasar-hosted.XXXXXX")"
     mkdir -p "$KUASAR_HOSTED_ROOT/bin" "$KUASAR_HOSTED_ROOT/tarballs" "$KUASAR_HOSTED_ROOT/sources"
