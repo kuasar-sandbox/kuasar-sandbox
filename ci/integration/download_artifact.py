@@ -4,7 +4,7 @@
 The two read-only Twirp methods and protobuf JSON fields follow @actions/artifact
 6.2.1, used by actions/download-artifact at
 3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c. No SDK/HTTP automatic retry is layered
-under the three supervised attempts. Runtime credentials and signed URLs are
+under the supervised transfer attempts. Runtime credentials and signed URLs are
 never written to files or logs.
 """
 import base64
@@ -13,6 +13,7 @@ import errno
 import fnmatch
 import hashlib
 import http.client
+import itertools
 import json
 import multiprocessing
 import os
@@ -465,6 +466,9 @@ def download(spec, destination, *, seconds=ATTEMPT_SECONDS, delays=BACKOFF_SECON
     destination = Path(destination).absolute()
     require(destination.name not in ('', '.', '..') and not os.path.lexists(destination),
             'destination_must_be_new')
+    budget = os.environ.get('INPUT_RETRY-BUDGET-MINUTES', '35')
+    require(re.fullmatch(r'[1-9][0-9]*', budget), 'invalid_retry_budget')
+    overall_deadline = time.monotonic() + 60 * int(budget)
     destination.parent.mkdir(parents=True, exist_ok=True)
     frozen = None
     context = multiprocessing.get_context('fork')
@@ -472,8 +476,7 @@ def download(spec, destination, *, seconds=ATTEMPT_SECONDS, delays=BACKOFF_SECON
     stopped = True
     try:
         (Path(root) / 'archives').mkdir()
-        overall_deadline = time.monotonic() + seconds * (len(delays) + 1) + sum(delays)
-        for number in range(1, len(delays) + 2):
+        for number in itertools.count(1):
             require(time.monotonic() < overall_deadline, 'total_deadline')
             directory = Path(tempfile.mkdtemp(prefix='attempt-', dir=root))
             receiver, sender = context.Pipe(duplex=False)
@@ -528,9 +531,10 @@ def download(spec, destination, *, seconds=ATTEMPT_SECONDS, delays=BACKOFF_SECON
                 return frozen
             log_event(number, started, phase='failed', reason=result['reason'])
             shutil.rmtree(directory)
-            if not result['retryable'] or number > len(delays):
+            if not result['retryable'] or not delays:
                 raise Failure(result['reason'])
-            delay = max(delays[number - 1], result.get('retry_after', 0))
+            # The caller's timeout or cancellation bounds the whole transfer.
+            delay = max(delays[min(number, len(delays)) - 1], result.get('retry_after', 0))
             require(delay < overall_deadline - time.monotonic(), 'total_deadline')
             log_event(number, started, phase='backoff', seconds=delay)
             sleep(delay)
