@@ -201,7 +201,9 @@ class ResumeTests(unittest.TestCase):
     def test_component_stage_recovers_both_before_and_after_release_creation(self):
         plan, plans = self.component()
         for status in (subject.ReleaseStatus(None, None, False), subject.ReleaseStatus(None, SHA, False)):
-            self.assertIn('/actions/jobs/20/rerun', self.resume_component(plan, plans, status)[1][0].args[-2])
+            with patch.object(subject, 'branch_sha') as live_head:
+                self.assertIn('/actions/jobs/20/rerun', self.resume_component(plan, plans, status)[1][0].args[-2])
+            live_head.assert_not_called()
 
     def test_runtime_and_vmlinux_recover_their_actual_workflow_artifact_names(self):
         for name in ('runtime', 'vmlinux'):

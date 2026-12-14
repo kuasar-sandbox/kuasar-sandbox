@@ -1769,6 +1769,24 @@ notes:
             self.assertEqual(gh.call_count, 4)
             self.assertEqual(gh.call_args.args[:3], ('workflow', 'run', 'delete-preview.yml'))
 
+    def test_platform_move_defers_new_component_dispatch_without_spending_budget(self):
+        tag = "v1.2.3-preview.20260909"
+        plan = coordinator.Plan(coordinator.UNIT_BY_NAME["accelerator"], tag, "main", "a" * 40, tag, tag, "publish")
+        state = mock.Mock()
+        state.status.return_value = coordinator.ReleaseStatus(None, None, False)
+        with (
+            mock.patch.object(coordinator, "RepositoryState", return_value=state),
+            mock.patch.object(coordinator, "active_release_run", return_value=None),
+            mock.patch.object(coordinator, "release_runs", return_value=[]),
+            mock.patch.object(coordinator, "branch_sha", return_value="c" * 40) as branch,
+            mock.patch.object(coordinator, "gh") as dispatch,
+        ):
+            with self.assertRaisesRegex(coordinator.Deferred, "moved before accelerator dispatch"):
+                coordinator.ensure_unit(plan, {"accelerator": plan}, "unused", "b" * 40)
+        branch.assert_called_once_with(coordinator.PLATFORM_REPOSITORY, coordinator.PLATFORM_REF)
+        dispatch.assert_not_called()
+        self.assertEqual(coordinator._publication_resumes, {})
+
     def test_component_history_does_not_spend_current_invocation_budget(self):
         tag = "v1.2.3-preview.20260909"
         plan = coordinator.Plan(coordinator.UNIT_BY_NAME["accelerator"], tag, "main", "a" * 40, tag, tag, "publish")
@@ -1779,6 +1797,7 @@ notes:
         with mock.patch.object(coordinator, "RepositoryState", return_value=state), \
              mock.patch.object(coordinator, "active_release_run", return_value=None), \
              mock.patch.object(coordinator, "release_runs", return_value=[failed]), \
+             mock.patch.object(coordinator, "branch_sha", return_value="b" * 40), \
              mock.patch.object(coordinator, "gh") as gh:
             for _ in range(3):
                 self.assertFalse(coordinator.ensure_unit(plan, {"accelerator": plan}, "unused", "b" * 40))
@@ -1853,6 +1872,7 @@ notes:
             mock.patch.object(coordinator, "RepositoryState", return_value=state),
             mock.patch.object(coordinator, "active_release_run", return_value=None),
             mock.patch.object(coordinator, "release_runs", return_value=[cancelled]),
+            mock.patch.object(coordinator, "branch_sha", return_value="d" * 40),
             mock.patch.object(coordinator, "gh") as gh,
         ):
             self.assertFalse(

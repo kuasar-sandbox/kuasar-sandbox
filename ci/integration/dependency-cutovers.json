@@ -1278,9 +1278,9 @@
         "repository": "kuasar-sandbox/sandboxer",
         "pull_request_number": 575,
         "base_ref": "main",
-        "base_sha": "d307260b5c22a398385b4e80a5c370d89be2c102",
-        "head_sha": "6672fd7733a443145edc23ff461d03a2558490bc",
-        "candidate_sha": "3691bdfba0c3ee6764693c35d17806f9309fedd7"
+        "base_sha": "c5fa28bbe6ef92e5b699d61d22a571071e6bfac1",
+        "head_sha": "5d9e47d49f16f78dd2b14288cda5dab85281d51c",
+        "candidate_sha": "9a3a55df0de5ab7e2f48c5614169cee8cc17e1ad"
       },
       "units": {
         "accelerator": {
