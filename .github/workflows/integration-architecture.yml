@@ -234,8 +234,8 @@ jobs:
       - name: Package the admitted node-infra candidate without compilers or credentials
         run: |
           if jq -e '.node_infra' plan/plan.json >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install --yes --no-install-recommends skopeo
+            . framework/ci/hosted/bootstrap.sh
+            install_host_packages /etc/apt skopeo
           fi
           python3 -B framework/ci/integration/package-node-infra.py \
             --plan plan/plan.json --arch "$TARGET_ARCH" --assets assets \

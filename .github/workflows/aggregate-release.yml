@@ -234,8 +234,8 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends skopeo
+          . control/ci/hosted/bootstrap.sh
+          install_host_packages /etc/apt skopeo
           cp fetched/selection.tsv collection-docs-refs.tsv
           printf 'platform\t%s\n' "$VERSION" >> collection-docs-refs.tsv
           E2E_SOURCE_ROOT= E2E_HELPER_ROOT= E2E_WHEEL_ROOT= \
@@ -330,8 +330,8 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends skopeo
+          . control/ci/hosted/bootstrap.sh
+          install_host_packages /etc/apt skopeo
           python3 -B control/ci/integration/transport.py extract transport/fetched.tar inputs
           python3 -B control/ci/integration/transport.py extract "native-helpers/helpers-$TARGET_ARCH.tar" helpers
           python3 -B control/release/build-node-infra.py --platform inputs/fetched/platform \
@@ -591,7 +591,9 @@ jobs:
           python3 -B release/bind-validation.py aggregate-stage validated/plan/plan.json validated/validation.json --workbench "$workbench_results"
 
       - name: Install registry transfer tooling
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo
+        run: |
+          . ci/hosted/bootstrap.sh
+          install_host_packages /etc/apt skopeo
 
       - name: Publish aggregate release
         env:
@@ -651,7 +653,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends skopeo
+          . ci/hosted/bootstrap.sh
+          install_host_packages /etc/apt skopeo
           python3 -B ci/integration/check-published-download.py \
             --version "$VERSION" --root "$RUNNER_TEMP/published-download"
 

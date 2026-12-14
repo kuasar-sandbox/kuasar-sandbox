@@ -303,9 +303,15 @@ def check_aggregate_collection_before_helpers():
         base = fixture.root
         executable = base / 'bin'; executable.mkdir()
         sudo = executable / 'sudo'
-        sudo.write_text('#!/bin/sh\n[ "$1" = apt-get ]\n')
+        sudo.write_text('#!/bin/sh\n[ "$1" = -n ] || exit 1\nshift\n'
+                        'if [ "$1" = env ] && [ "$2" = DEBIAN_FRONTEND=noninteractive ]; then shift 2; fi\n'
+                        '[ "$1" = apt-get ]\n')
         sudo.chmod(0o755)
-        environment = dict(os.environ, PATH=str(executable) + os.pathsep + os.environ['PATH'],
+        apt = executable.parent / 'apt'
+        apt.mkdir()
+        (apt / 'sources.list').write_text('deb https://ubuntu.invalid noble main\n')
+        gather = gather.replace('install_host_packages /etc/apt', 'install_host_packages "$FIXTURE_APT_DIR"')
+        environment = dict(os.environ, PATH=str(executable) + os.pathsep + os.environ['PATH'], FIXTURE_APT_DIR=str(apt),
                            VERSION='release-v1.2.3', E2E_SOURCE_ROOT='/missing-source',
                            E2E_HELPER_ROOT='/missing-helpers', E2E_WHEEL_ROOT='/missing-wheels')
         collector = ('import argparse, json\nfrom pathlib import Path\n'

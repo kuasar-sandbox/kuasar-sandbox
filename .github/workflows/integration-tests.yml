@@ -187,8 +187,8 @@ jobs:
           if [ -f docs-policy/ci/integration/tooling_lane.py ]; then
             # A small control parser dependency, not a product environment.
             if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-              sudo apt-get update
-              sudo apt-get install --yes --no-install-recommends python3-yaml
+              . framework/ci/hosted/bootstrap.sh
+              install_host_packages /etc/apt python3-yaml
             fi
           fi
           if [ -f docs-policy/ci/integration/docs_lane.py ]; then
