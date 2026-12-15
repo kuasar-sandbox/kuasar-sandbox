@@ -162,7 +162,7 @@ raw/
 三类负载.运行 `test/perf/density-perf.sh` 时应显式记录并发,memory zone,resource
 floor/startup/capacity,workload 参数,观察窗口和随机种子.
 
-当前 density harness 不能原样兼容当前 conductor 配置：它仍输出已移除的 `proxy.mode`、`resource_listen.audit_path` 和 `resource_listen.dampening` 字段。默认 `$WORK/run` 也需要满足当前最大 ID 的 Unix socket 路径预算。在 harness 更新并针对精确组件版本验证之前，不得把 `make perf-density` 当作当前 conductor 的验收。
+`test/perf/density-perf.sh` 使用较短的专用 `run_root`（默认 `/run/dp-$$`）以满足最大 ID 的 Unix socket 路径预算，并通过不可变的 ext4 `diff_template` 初始化各沙箱的活跃 upper 层。在引用任何 `make perf-density` 结果前，仍需针对精确组件版本完成验证。
 
 脚本的文本报告采样 host `MemAvailable`、从日志提取的 controller 计数以及 cgroup `memory.events.local`（`high` 和 `oom`，不是 `oom_kill`）。它不能证明 Guest 业务完成，也不收集下列完整的各池和绑定证据。其打印的 `PASS` 和容量推算不是生产容量结论；最终打印的 verdict 本身也不会转换为失败退出状态。除报告外还须保留 stderr 和工作日志（`PERF_KEEP=1` 保留工作目录）。
 
