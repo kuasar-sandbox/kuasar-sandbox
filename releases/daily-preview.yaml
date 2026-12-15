@@ -1,36 +1,48 @@
-version: release-v0.3.1
+version: release-v0.4.0
 delivery: node-infra-v2
-previous_version: release-v0.3.0
-preview_version: preview.20261215
+previous_version: release-v0.3.1
+preview_version: preview.20261216
 components:
-  accelerator: v0.3.0
+  accelerator: v0.4.0-preview.20261216
   connector: v0.2.0
-  sandboxer: v0.3.1
-  orchestrator: v0.3.1
-  runtime: runtime-v0.3.0
+  sandboxer: v0.4.0-preview.20261216
+  orchestrator: v0.4.0-preview.20261216
+  runtime: runtime-v0.3.1-preview.20261216
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
-  accelerator: v0.3.0
+  accelerator: v0.4.0
   connector: v0.3.0
-  sandboxer: v0.3.1
-  orchestrator: v0.3.1
-  runtime: runtime-v0.3.0
+  sandboxer: v0.4.0
+  orchestrator: v0.4.0
+  runtime: runtime-v0.3.1
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.1-preview.20261215
+    # Kuasar Sandbox 0.4.0 Preview
 
-    This selection targets 0.3.1 and follows [release-v0.3.0](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.0). Preview builds are for evaluation only.
+    This preview is for evaluation. It follows [0.3.1](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.1).
 
-    ## Component versions
+    ## Start from a retained checkpoint while data arrives
 
-    | Release unit | Version |
+    Live Export lets a standalone node offer a retained checkpoint as a migration token, a reusable template, or a single workspace disk. A receiver can read blocks on demand while it saves a local copy. The source can resume its own sandbox without changing the retained version.
+
+    Keep the source available until every required receiver reports `liveLocalized: true` and the source has no starting or active sessions. Issuing a Live token does not create a durable copy in shared storage. Use ordinary export when the source must go offline immediately.
+
+    ## Control access and migrate gradually
+
+    Choose an expiry and a concurrent session limit for a publication. Withdraw it to stop new connections while admitted readers finish. Refresh an expired token explicitly before the imported sandbox runs for the first time.
+
+    The listener is disabled by default. Enable it on a protected network after upgrading receivers and draining earlier Live dependencies. Use compatible Guest runtimes and CPUs for memory restore. Live export can shorten time to obtain a token. Time to a usable Guest depends on the workload and network.
+
+    ## Selected components
+
+    | Component | Version |
     |---|---|
-    | Accelerator | [v0.3.0](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.3.0) |
+    | Accelerator | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.4.0-preview.20261216) |
     | Connector | [v0.2.0](https://github.com/kuasar-sandbox/connector/releases/tag/v0.2.0) |
-    | Sandboxer | [v0.3.1](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.3.1) |
-    | Orchestrator | [v0.3.1](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.3.1) |
-    | Guest runtime | [runtime-v0.3.0](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.0) |
+    | Sandboxer | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.4.0-preview.20261216) |
+    | Orchestrator | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.4.0-preview.20261216) |
+    | Guest runtime | [runtime-v0.3.1-preview.20261216](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.1-preview.20261216) |
     | Guest kernel | [vmlinux-v0.1.7](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/vmlinux-v0.1.7) |
 
-    See the [release guide](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/main/docs/release.md) for channel selection and validation.
+    See the [node API guide](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0-preview.20261216/docs/node-api.md) for setup and usage.
