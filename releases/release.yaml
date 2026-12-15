@@ -18,6 +18,7 @@ notes:
     ## Pause, reconnect and export
 
     - **Reconnect and whole-sandbox export.** If the previous runtime is still retiring, an immediate Connect or export can now wait briefly and retry admission against the same paused instance. If retirement is still pending after four backoffs totaling 1.5 seconds, the API returns HTTP 503. The backoff budget excludes cleanup time. Publication itself runs only once. [Orchestrator #660](https://github.com/kuasar-sandbox/orchestrator/pull/660) · [#662](https://github.com/kuasar-sandbox/orchestrator/pull/662)
+    - **Protect the source during resume.** If a resume starts while a migration export is waiting for the previous runtime to retire, the export returns HTTP 409. Even if startup fails and the sandbox returns to the same checkpoint, the old request cannot publish it or delete the source. Check the sandbox state before starting a new export.
     - **Single Workspace export.** Export can read the selected frozen disk from its Checkpoint Holder before local disk replay finishes. Previously, a request in this window could fail with HTTP 503. [Sandboxer #585](https://github.com/kuasar-sandbox/sandboxer/pull/585)
 
     ## Memory checkpoints
@@ -30,6 +31,8 @@ notes:
     Upgrade `node-ctl` and `sandbox-ctl` together. The Workspace export fix is also linked into `node-ctl`. No configuration or checkpoint format migration is required when upgrading from 0.3.0. For earlier versions, review the [0.3.0 upgrade notes](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.0), including the checkpoint memory limit.
 
     Repeated Pause on an already paused sandbox and ordinary Connect to a missing sandbox now return structured E2B errors. After Connect, wait for the sandbox to enter `running` before pausing again. A Pause during startup still returns HTTP 409, which some SDK versions handle incorrectly. [Known SDK limitation](https://github.com/kuasar-sandbox/orchestrator/issues/658)
+
+    **Offline tests with Docker 29.** Use the classic `overlay2` image store in Workbench. With the containerd image store, an offline image can load successfully and a later lookup by its configuration digest can fail. [Known Docker limitation](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577)
 
     ## Component versions
 
