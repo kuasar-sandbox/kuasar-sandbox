@@ -1110,8 +1110,8 @@
         "pull_request_number": 663,
         "base_ref": "main",
         "base_sha": "239de2e0e00dbc236d3dacf73532750588e32f84",
-        "head_sha": "cb1140af3910a00a344deee44214b2c807c24786",
-        "candidate_sha": "32fda5ff22a5c4eaac744c01fe7d455735ef1b87"
+        "head_sha": "101217fae13c2584f61a03e91e03c8db1e617187",
+        "candidate_sha": "5394d4620791e1b63d96cb19acc4ddaed9d4da18"
       },
       "units": {
         "sandboxer": {
