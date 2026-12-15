@@ -1134,6 +1134,68 @@
           ]
         }
       }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/guest-runtime",
+        "pull_request_number": 167,
+        "base_ref": "main",
+        "base_sha": "e7fd73bcef28d88dd8824bdc649e27a06c208614",
+        "head_sha": "513a1f15a2e995b676ff95aacfe25e46029d56a5",
+        "candidate_sha": "765ed629b7acf922008f6e8caf23ec0c267e3a22"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.4.0-preview.20261216",
+          "sha": "7101ba8f7734ed79dddc9a7c5e3dba8179d0efce",
+          "release_id": 484051726,
+          "assets": [
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-aarch64.tar.gz",
+              "id": 887748674,
+              "size": 36818786,
+              "digest": "sha256:5f36475a3a3949b4de4874ec20cdf11ccc10d87d6f361c35a97c8c09664eec1c"
+            },
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-x86_64.tar.gz",
+              "id": 887748841,
+              "size": 40316143,
+              "digest": "sha256:87f43ac929b75aa541fc099efb815bd89b78a0afb3bc2f2cb3c1908e7f82590e"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/sandboxer",
+        "pull_request_number": 588,
+        "base_ref": "main",
+        "base_sha": "fd6d54f9380f89eff72b80401dfc49e2792970f7",
+        "head_sha": "6f5626a6c71683d24995a7edf3c28c7c24c512d0",
+        "candidate_sha": "429d86f26e4438e78699311d36e69adf68df3615"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.4.0-preview.20261216",
+          "sha": "7101ba8f7734ed79dddc9a7c5e3dba8179d0efce",
+          "release_id": 484051726,
+          "assets": [
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-aarch64.tar.gz",
+              "id": 887748674,
+              "size": 36818786,
+              "digest": "sha256:5f36475a3a3949b4de4874ec20cdf11ccc10d87d6f361c35a97c8c09664eec1c"
+            },
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-x86_64.tar.gz",
+              "id": 887748841,
+              "size": 40316143,
+              "digest": "sha256:87f43ac929b75aa541fc099efb815bd89b78a0afb3bc2f2cb3c1908e7f82590e"
+            }
+          ]
+        }
+      }
     }
   ]
 }
