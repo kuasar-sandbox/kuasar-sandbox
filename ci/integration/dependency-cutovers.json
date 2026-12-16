@@ -1272,8 +1272,8 @@
         "pull_request_number": 593,
         "base_ref": "main",
         "base_sha": "f00fa88aa9eb318ac378e19088eb901e4d52e22f",
-        "head_sha": "0a9a4f01b073b3209466e95d5769f63e159ec08a",
-        "candidate_sha": "cef8f5eb9d449ea7b1a9583b9d0dd3520f0fe3e5"
+        "head_sha": "2e58223b71e8a254422f36879d60e2b2bb5c9c1a",
+        "candidate_sha": "02f110eec9bb4e24982f63f487180a6765c177eb"
       },
       "units": {
         "accelerator": {
