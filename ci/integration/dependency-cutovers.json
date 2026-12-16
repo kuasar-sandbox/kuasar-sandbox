@@ -1196,6 +1196,75 @@
           ]
         }
       }
+    },
+    {
+      "candidate": {
+        "repository": "kuasar-sandbox/orchestrator",
+        "pull_request_number": 666,
+        "base_ref": "main",
+        "base_sha": "95e6baacd1d6337541bfc3bf2b7e07b771e03c67",
+        "head_sha": "085e8c05f999c215ab876d93d8c40c036d9346ee",
+        "candidate_sha": "95017329f394d95626fe4bf5b82d036210965785"
+      },
+      "units": {
+        "accelerator": {
+          "tag": "v0.4.0-preview.20261216",
+          "sha": "7101ba8f7734ed79dddc9a7c5e3dba8179d0efce",
+          "release_id": 484051726,
+          "assets": [
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-aarch64.tar.gz",
+              "id": 887748674,
+              "size": 36818786,
+              "digest": "sha256:5f36475a3a3949b4de4874ec20cdf11ccc10d87d6f361c35a97c8c09664eec1c"
+            },
+            {
+              "name": "accelerator-v0.4.0-preview.20261216-linux-x86_64.tar.gz",
+              "id": 887748841,
+              "size": 40316143,
+              "digest": "sha256:87f43ac929b75aa541fc099efb815bd89b78a0afb3bc2f2cb3c1908e7f82590e"
+            }
+          ]
+        },
+        "runtime": {
+          "tag": "runtime-v0.3.1-preview.20261216",
+          "sha": "950122ed78bbba496d03855c25a5b8f842a9e975",
+          "release_id": 484129805,
+          "assets": [
+            {
+              "name": "sandbox-runtime-aarch64-v0.3.1-preview.20261216.tar.gz",
+              "id": 888077796,
+              "size": 50462186,
+              "digest": "sha256:75e11b624aaf56a24405add4bef457f31e6bfcc55bc216b5f885079271a30466"
+            },
+            {
+              "name": "sandbox-runtime-x86_64-v0.3.1-preview.20261216.tar.gz",
+              "id": 888077991,
+              "size": 54715753,
+              "digest": "sha256:732d7f07565d3843f29555f64c3a4742df231165527c58b4258688faa174da53"
+            }
+          ]
+        },
+        "sandboxer": {
+          "tag": "v0.4.0-preview.20261216",
+          "sha": "f00fa88aa9eb318ac378e19088eb901e4d52e22f",
+          "release_id": 484145444,
+          "assets": [
+            {
+              "name": "sandboxer-v0.4.0-preview.20261216-linux-aarch64.tar.gz",
+              "id": 888144951,
+              "size": 17429814,
+              "digest": "sha256:0801f1915bb42b22692cc988ee1d2351321b14585c1916e4bddf2d42f6712a81"
+            },
+            {
+              "name": "sandboxer-v0.4.0-preview.20261216-linux-x86_64.tar.gz",
+              "id": 888145081,
+              "size": 18797725,
+              "digest": "sha256:6401244aa15eb4c2fbc3a2614d6ba75e2e57be3ac5b6eea2594a5c806e677541"
+            }
+          ]
+        }
+      }
     }
   ]
 }
