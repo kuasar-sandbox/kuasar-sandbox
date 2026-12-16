@@ -1202,9 +1202,9 @@
         "repository": "kuasar-sandbox/orchestrator",
         "pull_request_number": 666,
         "base_ref": "main",
-        "base_sha": "95e6baacd1d6337541bfc3bf2b7e07b771e03c67",
-        "head_sha": "0e94adcad4f35c4cf6abdac868873a442d604d61",
-        "candidate_sha": "c0f55eb4d2552e5ade4c04c36b3d7f58792e5425"
+        "base_sha": "ddb89cb968d787436f8389fa99145aaa02abc9d9",
+        "head_sha": "0beab1b404bd7935e1e4b5716eb731cc319f855a",
+        "candidate_sha": "5a499c1956b342ad159bb0e4dd7f5dc692c6f0a1"
       },
       "units": {
         "accelerator": {
