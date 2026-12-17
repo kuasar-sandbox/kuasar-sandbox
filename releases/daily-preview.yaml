@@ -1,12 +1,13 @@
 version: release-v0.4.0
 delivery: node-infra-v2
 previous_version: release-v0.3.1
-preview_version: preview.20261216
+preview_version: preview.20261217
+previous_preview_version: preview.20261216
 components:
   accelerator: v0.4.0-preview.20261216
   connector: v0.2.0
-  sandboxer: v0.4.0-preview.20261216
-  orchestrator: v0.4.0-preview.20261216
+  sandboxer: v0.4.0-preview.20261217
+  orchestrator: v0.4.0-preview.20261217
   runtime: runtime-v0.3.1-preview.20261216
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -18,31 +19,72 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox 0.4.0 Preview
+    # Kuasar Sandbox release-v0.4.0-preview.20261217
 
-    This preview is for evaluation. It follows [0.3.1](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.1).
+    This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    ## Start from a retained checkpoint while data arrives
+    Previous aggregate selection: `release-v0.4.0-preview.20261216`.
 
-    Live Export lets a standalone node offer a retained checkpoint as a migration token, a reusable template, or a single workspace disk. A receiver can read blocks on demand while it saves a local copy. The source can resume its own sandbox without changing the retained version.
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261217/releases/daily-preview.yaml).
 
-    Keep the source available until every required receiver reports `liveLocalized: true` and the source has no starting or active sessions. Issuing a Live token does not create a durable copy in shared storage. Use ordinary export when the source must go offline immediately.
+    ## Component versions
 
-    ## Control access and migrate gradually
-
-    Choose an expiry and a concurrent session limit for a publication. Withdraw it to stop new connections while admitted readers finish. Refresh an expired token explicitly before the imported sandbox runs for the first time.
-
-    The listener is disabled by default. Enable it on a protected network after upgrading receivers and draining earlier Live dependencies. Use compatible Guest runtimes and CPUs for memory restore. Live export can shorten time to obtain a token. Time to a usable Guest depends on the workload and network.
-
-    ## Selected components
-
-    | Component | Version |
+    | Release unit | Version |
     |---|---|
-    | Accelerator | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.4.0-preview.20261216) |
-    | Connector | [v0.2.0](https://github.com/kuasar-sandbox/connector/releases/tag/v0.2.0) |
-    | Sandboxer | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.4.0-preview.20261216) |
-    | Orchestrator | [v0.4.0-preview.20261216](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.4.0-preview.20261216) |
-    | Guest runtime | [runtime-v0.3.1-preview.20261216](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.1-preview.20261216) |
-    | Guest kernel | [vmlinux-v0.1.7](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/vmlinux-v0.1.7) |
+    | `accelerator` | `v0.4.0-preview.20261216` |
+    | `connector` | `v0.2.0` |
+    | `sandboxer` | `v0.4.0-preview.20261217` |
+    | `orchestrator` | `v0.4.0-preview.20261217` |
+    | `runtime` | `runtime-v0.3.1-preview.20261216` |
+    | `vmlinux` | `vmlinux-v0.1.7` |
 
-    See the [node API guide](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0-preview.20261216/docs/node-api.md) for setup and usage.
+    Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
+
+    ## Component updates
+
+    ### accelerator
+
+    Selected version unchanged: `v0.4.0-preview.20261216`.
+
+    ### connector
+
+    Selected version unchanged: `v0.2.0`.
+
+    ### sandboxer
+
+    Selected version: `v0.4.0-preview.20261216` → `v0.4.0-preview.20261217`.
+
+    - fix(checkpoint): open frozen disks without scanning every mapping ([#593](https://github.com/kuasar-sandbox/sandboxer/pull/593), [commit b5304fec41d5](https://github.com/kuasar-sandbox/sandboxer/commit/b5304fec41d50331aa635ca2fe48e35841800e37)).
+    - fix(launch): resolve OCI real-time stop signal names ([#596](https://github.com/kuasar-sandbox/sandboxer/pull/596), [commit a5d1239a05ab](https://github.com/kuasar-sandbox/sandboxer/commit/a5d1239a05ab9604200bd1d0b7dbe5bc84237876)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/f00fa88aa9eb318ac378e19088eb901e4d52e22f...a5d1239a05ab9604200bd1d0b7dbe5bc84237876)
+
+    ### orchestrator
+
+    Selected version: `v0.4.0-preview.20261216` → `v0.4.0-preview.20261217`.
+
+    The version changed without additional repository commits.
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/957d2b948636db880edc7fcef0ea58d04bc27092...957d2b948636db880edc7fcef0ea58d04bc27092)
+
+    ### runtime
+
+    Selected version unchanged: `runtime-v0.3.1-preview.20261216`.
+
+    ### vmlinux
+
+    Selected version unchanged: `vmlinux-v0.1.7`.
+
+    ## Download and use
+
+    - Choose native Linux x86_64 or aarch64 assets. Follow the download guide to verify GitHub asset sizes and SHA-256 digests before use.
+    - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
+    - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
+
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261217/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261217/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+
+    ## Security
+
+    Workbench system mode is a trusted administrator environment with Docker privileged access. Private namespaces/data and owned cleanup do not provide hostile-root confinement.
+
+    Report vulnerabilities privately through [Report a vulnerability](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new), not public issues.
