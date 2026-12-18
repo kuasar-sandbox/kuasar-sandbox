@@ -719,8 +719,8 @@ for workflow in daily-preview.yml daily-preview-branch.yml aggregate-release.yml
 done
 grep -Fq 'refs+=(main)' "$ROOT/.github/workflows/daily-preview.yml" \
   || release_fail "Daily scanner does not include platform main"
-grep -Fq "grep -E '^release/v" "$ROOT/.github/workflows/daily-preview.yml" \
-  || release_fail "Daily scanner does not discover maintenance branches"
+grep -Fq '.github/daily-preview-branches.txt' "$ROOT/.github/workflows/daily-preview.yml" \
+  || release_fail "Daily scanner does not use the explicit maintenance list"
 grep -Fq 'source_sha:' "$ROOT/.github/workflows/aggregate-release.yml" \
   || release_fail "aggregate workflow does not pin its source commit"
 grep -Fq '"$VERSION" --commit' "$ROOT/.github/workflows/aggregate-release.yml" \

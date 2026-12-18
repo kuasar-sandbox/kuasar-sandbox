@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Release admission, idempotent alignment and protected merge boundaries."""
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -113,7 +114,7 @@ class AlignmentTests(unittest.TestCase):
     def test_one_daily_pr_aligns_both_edges_before_freeze(self):
         plans = {'accelerator': plan('accelerator', PRE, '1' * 40, action='publish'),
                  'connector': plan('connector', CORE, '2' * 40),
-                 'sandboxer': plan('sandboxer', OLD, BASE)}
+                 'sandboxer': replace(plan('sandboxer', CORE, BASE), source_ref='release/v0.3.x')}
         old = f'module sandboxer\ngo 1.22\nrequire (\n {ACC} {OLD}\n {CON} {OLD} // indirect\n)\n'
         def contents(c, repo, sha, filename, **kwargs):
             if filename == 'go.sum':
@@ -129,11 +130,11 @@ class AlignmentTests(unittest.TestCase):
               patch.object(coordinator, 'RepositoryState', return_value=state),
               patch.object(alignment, 'ensure_pr', side_effect=coordinator.Pending('waiting')) as submit,
               self.assertRaisesRegex(coordinator.Pending, 'waiting')):
-            alignment.check_plans(coordinator, plans, {'sandboxer': CORE},
+            alignment.check_plans(coordinator, plans, {'sandboxer': 'v0.3.2'},
                                   date='20261112.2', before_alignment=before)
         self.assertEqual(1, submit.call_count)
         _, consumer, base, changed, version, dependencies, _ = submit.call_args.args
-        self.assertEqual((consumer.unit.name, base, version), ('sandboxer', BASE, PRE))
+        self.assertEqual((consumer.unit.name, base, version), ('sandboxer', BASE, 'v0.3.2-preview.20261112.2'))
         self.assertEqual(alignment.policy.managed_requires(changed['go.mod']), {ACC: CORE, CON: CORE})
         self.assertEqual(set(changed['go.sum'].splitlines()), sums(CON, CORE))
         self.assertTrue(all(call.args == (CON, CORE) for call in download.call_args_list))

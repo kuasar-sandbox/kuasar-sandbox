@@ -19,9 +19,10 @@ args = sys.argv[1:]
 def save(): state_file.write_text(json.dumps(s))
 if args[0] == "api":
     endpoint = next(a for a in args if a.startswith("repos/"))
-    if "/branches?" in endpoint:
-        print("\n".join(s["refs"][1:]))
-    elif "/git/ref/heads/" in endpoint:
+    if "/git/ref/heads/" in endpoint:
+        ref = endpoint.split("/git/ref/heads/")[1]
+        if ref not in s["refs"]:
+            raise SystemExit("unexpected branch lookup " + ref)
         print(("a" if not s["dispatches"] else "b") * 40)
     elif "preview-gc.yml" in endpoint:
         runs = [dict(id=999, status="in_progress")] if s.get("gc_once") else []
@@ -54,22 +55,65 @@ else: raise SystemExit("unexpected gh " + repr(args))
 '''
 
 class PreviewScannerTest(unittest.TestCase):
-    def scan(self, outcomes, refs=("main",), gc_seconds=0):
+    def scan(self, outcomes, refs=("main",), gc_seconds=0, *, requested="", listing=None,
+             workflow_ref="refs/heads/main"):
         workflow = (ROOT/".github/workflows/daily-preview.yml").read_text()
         script = textwrap.dedent("          set -euo pipefail\n" + workflow.split("          set -euo pipefail\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            if listing is None:
+                listing = "\n".join(refs[1:])
+            (root/".github").mkdir()
+            (root/".github/daily-preview-branches.txt").write_text(listing)
             (root/"gh").write_text(FAKE_GH)
             (root/"gh").chmod(0o755)
             state = root/"state.json"
             state.write_text(json.dumps(dict(outcomes=outcomes, dispatches=[], refs=refs, gc_once=bool(gc_seconds))))
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        FAKE_GH_ROOT=str(root), GITHUB_REPOSITORY="kuasar-sandbox/kuasar-sandbox",
-                       REQUESTED_DATE="20261008", REQUESTED_REF="main" if len(refs)==1 else "")
-            script = f"sleep() {{ SECONDS=$((SECONDS + {gc_seconds})); }};\n" + script
-            result = subprocess.run(["bash", "-c", script], env=env, text=True,
+                       REQUESTED_DATE="20261008", REQUESTED_REF=requested, GITHUB_REF=workflow_ref)
+            # Unset Bash's live clock so only simulated sleeps consume the wait budget.
+            script = "unset SECONDS; SECONDS=0; " + f"sleep() {{ SECONDS=$((SECONDS + {gc_seconds})); }};\n" + script
+            result = subprocess.run(["bash", "-c", script], cwd=root, env=env, text=True,
                                     capture_output=True, timeout=15)
             return result, json.loads(state.read_text())["dispatches"]
+
+    def test_default_only_dispatches_main_and_enabled_branches(self):
+        for refs in (("main",), ("main", "release/v0.3.x")):
+            with self.subTest(refs=refs):
+                result, dispatches = self.scan(["unchanged"], refs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([d["platform_ref"] for d in dispatches], list(refs))
+                self.assertEqual(dispatches[0]["wait_seconds"], "3000")
+
+    def test_checked_in_list_is_valid(self):
+        listing = (ROOT/".github/daily-preview-branches.txt").read_text()
+        refs = ["main", *filter(None, listing.splitlines())]
+        result, dispatches = self.scan(["closed"], refs, listing=listing)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([d["platform_ref"] for d in dispatches], refs)
+
+    def test_manual_branch_replaces_the_list_for_one_run(self):
+        for ref in ("main", "release/v0.2.x"):
+            with self.subTest(ref=ref):
+                result, dispatches = self.scan(["published"], (ref,), requested=ref,
+                                               listing="release/v0.3.x\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([d["platform_ref"] for d in dispatches], [ref])
+
+    def test_invalid_or_duplicate_entries_fail_before_dispatch(self):
+        for ref in ("main", "release/v0.*", "release/v00.3.x", "release/v0.3.x", "other"):
+            with self.subTest(ref=ref):
+                result, dispatches = self.scan(["closed"], listing="release/v0.3.x\n" + ref)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(dispatches, [])
+
+    def test_invalid_manual_input_and_wrong_workflow_ref_are_rejected(self):
+        for options in (dict(requested="release/v*"), dict(workflow_ref="refs/heads/release/v0.3.x")):
+            with self.subTest(options=options):
+                result, dispatches = self.scan(["closed"], **options)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(dispatches, [])
 
     def test_pending_success_run_resumes_latest_head(self):
         result, dispatches = self.scan(["pending", "published"])

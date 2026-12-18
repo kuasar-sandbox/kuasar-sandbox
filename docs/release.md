@@ -103,7 +103,7 @@ Daily uses the existing CI GitHub App to open alignment PRs. Its component write
 
 ## 3. Branches and version lines
 
-Platform and component `main` now target 0.3.0. New 0.2.x Stable and Preview versions are published from each repository's `release/v0.2.x` maintenance branch, while the 0.1 line remains on `release/v0.1.x`. Each platform branch maintains its own Stable and Daily manifests and may select complete component Releases by exact tags. The mainline Daily manifest targets `release-v0.3.0`; `release/v0.2.x` starts its next Daily version at `release-v0.2.1`.
+Each platform branch maintains its own Stable and Daily manifests and can reuse complete component Releases by exact tag. The platform mainline targets 0.4. New 0.3 Previews for the platform, Sandboxer and Orchestrator come from their respective `release/v0.3.x` branches. Accelerator, Connector and Runtime retain `main` for new 0.3 builds. The 0.1 and 0.2 lines use their own maintenance branches. The Daily schedule does not change Stable admission.
 
 The vmlinux release unit publishes every new kernel from `guest-runtime/main`, including `vmlinux-v0.1.x` versions. A maintenance aggregate pins a complete kernel Release. To select a new kernel in maintenance, publish it from guest-runtime main first, then update the maintenance manifest. Runtime follows the usual component branch rules.
 
@@ -113,10 +113,11 @@ Platform and component maintenance branches need not have matching names. Platfo
 
 ## 4. Daily branch scanning and component selection
 
-`Daily Preview Scanner` runs daily on an Asia/Shanghai schedule, scanning:
+The `Daily Preview Scanner` runs on an Asia/Shanghai schedule. Scheduled runs and manual runs without `platform_ref` scan `main` first, then only the branches in [the maintenance list](../.github/daily-preview-branches.txt) on `main`, in file order. Creating a maintenance branch leaves automatic previews off.
 
-- platform `main`;
-- every platform branch matching `release/vMAJOR.MINOR.x`.
+To enable a branch, submit a PR against `main` adding its exact `release/vMAJOR.MINOR.x` name on a separate line. Remove that line to disable it. An empty file selects only `main`. Blank lines are ignored. Duplicate or invalid names, including wildcards, fail before dispatch. A list-only change does not trigger a new aggregate. Preview GC still checks maintenance manifests independently of this list.
+
+For a single run, use `gh workflow run daily-preview.yml --ref main -f platform_ref=release/v0.2.x`. This selects only the requested branch and leaves the schedule unchanged. The normal release checks still apply. If Stable has closed the current Daily target, advance the branch's Daily manifest to the next version first.
 
 The scanner pins each branch HEAD SHA, then loads the trusted controller from platform `main` to process that SHA. The controller accesses component repositories with a read-only contents GitHub App token. The token is passed only through a subprocess-scoped Git HTTP authorization header, never through remote URLs, repository configuration or logs. All branch coordinators and Preview GC share one GitHub Actions concurrency key, preventing manifest selection from overlapping GC planning/dispatch. The scanner dispatches and waits for branches in order. Cancelled or timed-out branch tasks receive at most three attempts in that scan; later scans recover work that remains incomplete. The controller rechecks the live branch immediately before dispatching a new aggregate stage, after component publication. This check does not invalidate an already accepted immutable stage. If a branch moves during selection, manifest commit or before fresh aggregate dispatch, the current run does not overwrite remote state; the next run starts from the new HEAD. A deterministic failure is recorded while other branches continue, and the scanner reports failure at the end. One broken maintenance line therefore cannot indefinitely starve other branches.
 

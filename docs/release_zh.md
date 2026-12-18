@@ -123,7 +123,7 @@ Daily 通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓�
 
 ## 3. 分支与版本线
 
-平台及组件 `main` 的下一版本为 0.3.0。后续 0.2.x 系列 Stable 和 Preview 使用各仓的 `release/v0.2.x` 维护分支，0.1 系列继续使用 `release/v0.1.x`。平台各分支独立维护正式与 Daily 清单，聚合时均可按精确 tag 复用已发布的完整组件。主干 Daily 清单目标为 `release-v0.3.0`，`release/v0.2.x` 的下一 Daily 版本从 `release-v0.2.1` 开始。
+平台各分支独立维护 Stable 和 Daily 清单，聚合时可按精确标签复用已发布的完整组件。平台主干面向 0.4。平台、Sandboxer 和 Orchestrator 的新 0.3 预览版分别从各仓的 `release/v0.3.x` 构建。Accelerator、Connector 和 Runtime 的新 0.3 版本继续从 `main` 构建。0.1 和 0.2 系列使用各自的维护分支。Daily 调度不改变正式版的发布准入规则。
 
 vmlinux 单元的所有新内核（含 `vmlinux-v0.1.x`）均从 `guest-runtime/main` 发布。维护聚合固定使用清单中已发布的内核。维护线需要新内核时，先在 guest-runtime 主干完成该版本发布，再更新维护清单。runtime 使用通常的组件分支规则。
 
@@ -135,10 +135,11 @@ vmlinux 固定版本。
 
 ## 4. Daily 分支扫描与组件选择
 
-`Daily Preview Scanner` 每天按 Asia/Shanghai 时区定时扫描:
+`Daily Preview Scanner` 按 Asia/Shanghai 时区定时运行。定时运行和未指定 `platform_ref` 的手动运行先扫描 `main`，再按顺序扫描 `main` 上[维护分支名单](../.github/daily-preview-branches.txt)中列出的分支。新建维护分支时默认关闭自动预览。
 
-- 平台 `main`;
-- 所有符合 `release/vMAJOR.MINOR.x` 的平台分支。
+要启用自动预览，请向 `main` 提交 PR，在名单中单独增加一行完整的 `release/vMAJOR.MINOR.x` 分支名。删除该行即可停用。空文件只扫描 `main`，空行会被忽略。重复、非法或含通配符的名称会在派发前报错。仅修改名单不会触发新的聚合构建。Preview GC 仍独立检查各维护分支的清单。
+
+单次运行可使用 `gh workflow run daily-preview.yml --ref main -f platform_ref=release/v0.2.x`。该命令只扫描指定分支，不改变定时名单。原有发布检查仍然生效。如果当前 Daily 目标已发布正式版，需要先把该分支的 Daily 清单推进到下一版本。
 
 scanner 固定每个分支的 HEAD SHA,再从平台 `main` 加载受信任的控制器处理该 SHA。
 控制器使用 GitHub App 的只读 contents Token 访问组件仓;Token 只通过子进程级 Git

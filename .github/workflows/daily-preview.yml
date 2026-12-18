@@ -12,7 +12,7 @@ on:
         required: false
         type: string
       platform_ref:
-        description: Optional single main or release/vMAJOR.MINOR.x branch
+        description: Single branch for this run only (empty uses main and the scheduled maintenance list)
         required: false
         type: string
 
@@ -41,32 +41,38 @@ jobs:
           gh_help="$(gh api --help)"
           [[ "$gh_help" == *--slurp* ]] || { echo "environment gh must support api --slurp" >&2; exit 1; }
 
-      - name: Dispatch one converger per maintained branch
+      - name: Dispatch selected Daily Preview branches
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_DATE: ${{ inputs.date }}
           REQUESTED_REF: ${{ inputs.platform_ref }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] \
+            || { echo "Run the scanner from main and select a branch with platform_ref" >&2; exit 1; }
           date="${REQUESTED_DATE:-$(TZ=Asia/Shanghai date +%Y%m%d)}"
           [[ "$date" =~ ^[0-9]{8}(\.[1-9][0-9]*)?$ ]] \
             || { echo "date must match YYYYMMDD[.N]" >&2; exit 1; }
 
+          maintenance_re='^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.x$'
           refs=()
           if [ -n "$REQUESTED_REF" ]; then
-            [[ "$REQUESTED_REF" = main \
-              || "$REQUESTED_REF" =~ ^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.x$ ]] \
+            [[ "$REQUESTED_REF" = main || "$REQUESTED_REF" =~ $maintenance_re ]] \
               || { echo "platform_ref must be main or release/vMAJOR.MINOR.x" >&2; exit 1; }
             refs+=("$REQUESTED_REF")
           else
             refs+=(main)
-            mapfile -t maintenance_refs < <(
-              gh api --paginate "repos/$GITHUB_REPOSITORY/branches?per_page=100" \
-                --jq '.[].name' \
-                | grep -E '^release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.x$' \
-                | LC_ALL=C sort -u || true
-            )
-            refs+=("${maintenance_refs[@]}")
+            # Only branches explicitly enabled on main share the wait budget.
+            declare -A seen=()
+            while IFS= read -r ref || [[ -n "$ref" ]]; do
+              [[ -n "$ref" ]] || continue
+              [[ "$ref" =~ $maintenance_re ]] \
+                || { echo "Invalid Daily Preview maintenance branch: $ref" >&2; exit 1; }
+              [[ -z "${seen[$ref]:-}" ]] \
+                || { echo "Duplicate Daily Preview maintenance branch: $ref" >&2; exit 1; }
+              seen[$ref]=1
+              refs+=("$ref")
+            done < .github/daily-preview-branches.txt
           fi
 
           # A wall-clock budget includes GC, reused runs and dispatch overhead.

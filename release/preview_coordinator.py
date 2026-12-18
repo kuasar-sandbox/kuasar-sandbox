@@ -1015,7 +1015,7 @@ def platform_changed_since(tag: str, components: dict[str, str],
         return True
     paths = set(run(['git', 'diff', '--name-only', '-z', status.tag_sha, PLATFORM_SHA],
                     cwd=PLATFORM_ROOT).stdout.split('\0')) - {''}
-    paths -= {'releases/release.yaml', 'releases/daily-preview.yaml'}
+    paths -= {'releases/release.yaml', 'releases/daily-preview.yaml', '.github/daily-preview-branches.txt'}
     guides = {'docs/release.md', 'docs/release_zh.md'}
     if paths & guides:
         # Keep this exclusion narrow. Delivered guides, recipes, tests and
@@ -1189,7 +1189,7 @@ def ensure_unit(
         raise Pending(f"successful run is waiting for Release API convergence: {title}")
     if plan.source_ref is None:
         raise Deferred(f"fixed selection is unavailable: {plan.unit.name} {plan.selected}")
-    selection.validate_publication_source(plan.selected, plan.source_ref)
+    selection.validate_publication_source(plan.selected, plan.source_ref, unit=plan.unit.name)
     confirm_producer(plan)
     if branch_sha(PLATFORM_REPOSITORY, PLATFORM_REF) != aggregate_sha:
         raise Deferred(f"platform {PLATFORM_REF} moved before {plan.unit.name} dispatch; resume its fresh head")
@@ -1537,10 +1537,10 @@ def main(deadline: float | None = None) -> str:
                 raise Pending(f'recover the original {name} {plan.selected} publisher before Go alignment')
 
     try:
-        selection.validate_publication_source(base, PLATFORM_REF)
+        selection.validate_publication_source(current_aggregate, PLATFORM_REF)
         for plan in plans.values():
             if plan.action == "publish":
-                selection.validate_publication_source(plan.selected, plan.source_ref)
+                selection.validate_publication_source(plan.selected, plan.source_ref, unit=plan.unit.name)
     except selection.ManifestError as error:
         retain_existing_publishers()
         raise Deferred(str(error)) from error
