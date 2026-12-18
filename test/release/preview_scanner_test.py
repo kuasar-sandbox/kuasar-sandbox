@@ -72,7 +72,8 @@ class PreviewScannerTest(unittest.TestCase):
             env = dict(os.environ, PATH=str(root)+os.pathsep+os.environ["PATH"],
                        FAKE_GH_ROOT=str(root), GITHUB_REPOSITORY="kuasar-sandbox/kuasar-sandbox",
                        REQUESTED_DATE="20261008", REQUESTED_REF=requested, GITHUB_REF=workflow_ref)
-            script = f"sleep() {{ SECONDS=$((SECONDS + {gc_seconds})); }};\n" + script
+            # Unset Bash's live clock so only simulated sleeps consume the wait budget.
+            script = "unset SECONDS; SECONDS=0; " + f"sleep() {{ SECONDS=$((SECONDS + {gc_seconds})); }};\n" + script
             result = subprocess.run(["bash", "-c", script], cwd=root, env=env, text=True,
                                     capture_output=True, timeout=15)
             return result, json.loads(state.read_text())["dispatches"]
