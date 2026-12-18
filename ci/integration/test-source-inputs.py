@@ -257,7 +257,19 @@ class FixedInputs(unittest.TestCase):
                 ('connector', 'v0.3.0', 'main'),
                 ('vmlinux', 'vmlinux-v0.1.7', 'main'),
             ):
-                subject.tag_sources.selection.validate_publication_source(version + suffix, source_ref)
+                subject.tag_sources.selection.validate_publication_source(version + suffix, source_ref, unit=unit)
+
+    def test_only_cut_units_move_their_03_previews_to_maintenance(self):
+        validate = subject.tag_sources.selection.validate_publication_source
+        maintenance = 'release/v0.3.x'
+        for unit in ('sandboxer', 'orchestrator', 'accelerator', 'connector', 'runtime', 'vmlinux'):
+            core = (unit + '-' if unit in ('runtime', 'vmlinux') else '') + 'v0.3.2'
+            for suffix in ('', '-preview.20261218.1'):
+                with self.subTest(unit=unit, suffix=suffix):
+                    owner = maintenance if suffix and unit in ('sandboxer', 'orchestrator') else 'main'
+                    validate(core + suffix, owner, unit=unit)
+                    with self.assertRaisesRegex(ValueError, 'must be published from'):
+                        validate(core + suffix, 'main' if owner == maintenance else maintenance, unit=unit)
 
     def test_producer_missing_branch_does_not_fetch_raw_sha(self):
         producer = self.producer()

@@ -70,6 +70,10 @@ class PlatformDeliveryChanges(unittest.TestCase):
             'docs/release_zh.md': 'maintenance targets 0.2.1\n',
         }))
 
+    def test_only_the_scanner_list_is_excluded_from_github_changes(self):
+        self.assertFalse(self.changed({'.github/daily-preview-branches.txt': 'release/v0.3.x\n'}))
+        self.assertTrue(self.changed({'.github/workflows/daily-preview.yml': 'changed\n'}))
+
     def test_component_selection_and_delivery_changes_still_publish(self):
         selected = dict(self.components, sandboxer='v0.2.1')
         self.assertTrue(self.changed({'releases/daily-preview.yaml': self.manifest.replace('sandboxer: v0.2.0', 'sandboxer: v0.2.1')}, selected))
@@ -338,16 +342,17 @@ class PreviewCoordinatorTest(unittest.TestCase):
                 converge.assert_not_called()
 
     def test_new_mainline_uses_complete_predecessor_without_bootstrap_preview(self):
-        self.next_line('main', 'release-v0.3.0')
+        self.next_line('main', 'release-v0.4.0')
 
     def test_new_maintenance_line_uses_complete_predecessor_without_bootstrap_preview(self):
         self.next_line('release/v0.2.x', 'release-v0.2.1')
+        self.next_line('release/v0.3.x', 'release-v0.3.2')
 
     def test_accepted_publication_is_recovered_before_reporting_unchanged(self):
-        self.next_line('main', 'release-v0.3.0', recover=True)
+        self.next_line('main', 'release-v0.4.0', recover=True)
 
     def test_changed_component_still_selects_a_new_preview(self):
-        self.next_line('main', 'release-v0.3.0', component_changed=True)
+        self.next_line('main', 'release-v0.4.0', component_changed=True)
 
     def test_formal_coordinator_polls_after_pending_api_convergence(self) -> None:
         plans: dict[str, coordinator.Plan] = {}
@@ -650,6 +655,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
         recovery.assert_called_once_with("release-v1.2.3-preview.20260830", "b" * 40)
         plan_units.assert_not_called()
 
+    @mock.patch.object(coordinator, "PLATFORM_REF", "release/v0.3.x")
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_aggregate_lookup_is_exact_for_selected_source(self, live_head) -> None:
         version = "release-v0.3.2-preview.20260831"
@@ -683,6 +689,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
             f"source_sha={sha}",
         )
 
+    @mock.patch.object(coordinator, "PLATFORM_REF", "release/v0.3.x")
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_failed_aggregate_redispatches_a_fresh_exact_stage(self, live_head) -> None:
         version = "release-v0.3.2-preview.20260831"
@@ -721,7 +728,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
 
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_aggregate_history_does_not_spend_current_invocation_budget(self, live_head):
-        version, sha = "release-v0.3.2-preview.20260831", "d" * 40
+        version, sha = "release-v0.4.0-preview.20260831", "d" * 40
         failed = dict(id=20, status="completed", conclusion="failure", run_attempt=99,
                       display_title=coordinator.aggregate_run_title(version, sha))
         with mock.patch.object(coordinator, "platform_release", return_value=coordinator.ReleaseStatus(None, None, False)), \
@@ -1073,7 +1080,10 @@ components:
 
     def test_aggregate_cli_enforces_branch_ownership_for_stable_and_preview(self):
         for suffix in ("", "-preview.20261113"):
-            for core, owner, other in (("0.1.15", "release/v0.1.x", "main"), ("0.2.1", "release/v0.2.x", "main"), ("0.3.0", "main", "release/v0.3.x")):
+            for core, owner, other in (("0.1.15", "release/v0.1.x", "main"),
+                                       ("0.2.1", "release/v0.2.x", "main"),
+                                       ("0.3.2", "release/v0.3.x", "main") if suffix else
+                                       ("0.3.2", "main", "release/v0.3.x")):
                 command = [sys.executable, str(coordinator.CONTROL_ROOT / "release/selection.py"),
                            "--validate-publication-source", "release-v" + core + suffix]
                 with self.subTest(core=core, suffix=suffix):
