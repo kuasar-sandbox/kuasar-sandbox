@@ -1,12 +1,12 @@
 version: release-v0.3.2
 delivery: node-infra-v2
 previous_version: release-v0.3.1
-preview_version: preview.20261218
+preview_version: preview.20261219
 components:
   accelerator: v0.3.0
   connector: v0.2.0
-  sandboxer: v0.3.1
-  orchestrator: v0.3.1
+  sandboxer: v0.3.2-preview.20261219
+  orchestrator: v0.3.2-preview.20261219
   runtime: runtime-v0.3.0
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -17,13 +17,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.2-preview.20261218
+    # Kuasar Sandbox release-v0.3.2-preview.20261219
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.3.1`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261218/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261219/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -31,8 +31,8 @@ notes:
     |---|---|
     | `accelerator` | `v0.3.0` |
     | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.3.1` |
-    | `orchestrator` | `v0.3.1` |
+    | `sandboxer` | `v0.3.2-preview.20261219` |
+    | `orchestrator` | `v0.3.2-preview.20261219` |
     | `runtime` | `runtime-v0.3.0` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -50,11 +50,21 @@ notes:
 
     ### sandboxer
 
-    Selected version unchanged: `v0.3.1`.
+    Selected version: `v0.3.1` → `v0.3.2-preview.20261219`.
+
+    - fix(checkpoint): open frozen disks without scanning every mapping \[0.3.x\] ([#592](https://github.com/kuasar-sandbox/sandboxer/pull/592), [commit 759ca0068a93](https://github.com/kuasar-sandbox/sandboxer/commit/759ca0068a9319cb296c55b45a11ff6a089af4ea)).
+    - fix(launch): resolve OCI real-time stop signal names \[0.3.x\] ([#595](https://github.com/kuasar-sandbox/sandboxer/pull/595), [commit d6632cb3b37e](https://github.com/kuasar-sandbox/sandboxer/commit/d6632cb3b37e15237045e9fa7ef48ffce00e96d0)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/fd6d54f9380f89eff72b80401dfc49e2792970f7...d6632cb3b37e15237045e9fa7ef48ffce00e96d0)
 
     ### orchestrator
 
-    Selected version unchanged: `v0.3.1`.
+    Selected version: `v0.3.1` → `v0.3.2-preview.20261219`.
+
+    - \[release/v0.3.x\] fix(launch): stop managed envd with SIGTERM regardless of the image ([#667](https://github.com/kuasar-sandbox/orchestrator/pull/667), [commit 35fd452506dc](https://github.com/kuasar-sandbox/orchestrator/commit/35fd452506dcd9e5b36cda2986d2074bb95ba694)).
+    - release: align internal Go module versions ([#672](https://github.com/kuasar-sandbox/orchestrator/pull/672), [commit 96bba6e57633](https://github.com/kuasar-sandbox/orchestrator/commit/96bba6e57633b9c40de211be13b30bd973fa37ef)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/f1b07493ba89642f5e293c98e89699ffc6aac448...96bba6e57633b9c40de211be13b30bd973fa37ef)
 
     ### runtime
 
@@ -70,7 +80,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261218/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261218/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261219/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2-preview.20261219/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
