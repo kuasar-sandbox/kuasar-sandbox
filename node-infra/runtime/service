@@ -62,7 +62,10 @@ case "${1:-}" in
         shared="$(jq -er 'if .shared_transit then "yes" else "no" end' /run/node-infra/recovery/connector.json)"
         if [[ "$shared" == yes ]]; then
             # Reserve now. The API verifies the leases and provisions TAPs asynchronously.
-            exec connector-ctl vswitch start --config "$configs" --mode=tap --reserved
+            connector-ctl vswitch start --config "$configs" --mode=tap --reserved
+            # Fail this unit while ExecStopPost still owns rollback if
+            # auto selection changed between preparation and reservation.
+            /usr/libexec/node-infra/node-infra-runtime check --config "$configs"
         fi
         ;;
     ready) exec /usr/libexec/node-infra/node-infra-runtime ready ;;

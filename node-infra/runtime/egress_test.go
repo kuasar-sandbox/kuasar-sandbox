@@ -19,3 +19,17 @@ func TestEgressDeploymentMetadataUsesYAMLAndJSON(t *testing.T) {
 		t.Fatal(metadata, err)
 	}
 }
+
+func TestBorrowedGatewayRequiresExternalInput(t *testing.T) {
+	r := &record{Egress: &egressRecord{Link: &egressLink{GatewayNS: "egress"}}}
+	if err := preflightGateway(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Egress.SharedInterfaces = []string{"out0"}
+	for _, ns := range []namespace{{Name: "egress"}, {Name: "other", External: true}} {
+		r.Namespaces = []namespace{ns}
+		if err := preflightGateway(r); err == nil {
+			t.Fatal("internal gateway accepted without provider namespace")
+		}
+	}
+}

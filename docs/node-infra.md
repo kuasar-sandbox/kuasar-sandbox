@@ -614,14 +614,21 @@ and image before changing modes or downgrading.
 
 A managed gateway can keep its dedicated local pair while sharing the
 outside Linux address. Provision the gateway uplink in the provider namespace
-before preparation. Omit its address, MTU, Pool addresses and Pool next hop in the gateway
+before preparation. With a local pair, provide the external gateway namespace as
+an input. Preflight checks each borrowed device there before creating the pair.
+Without a local pair it checks the primary namespace. Each borrowed gateway
+device must be UP with exactly one usable IPv4 prefix. Health checks include
+the real uplink carrier. Restoring carrier allows automatic re-evaluation.
+Omit its address, MTU, Pool addresses and Pool next hop in the gateway
 configuration and reserve the intended `snat_ports`. Schema 3 records
 `egress.shared_interfaces` independently of `shared_transit`. The recovery
 directory retains `egress-<generation>.json` alongside `connector.json`.
 Every service start checks the gateway namespace, ifindex, MAC and IPv4 prefix.
 After a hard stop the original image uses the retained namespace and recorded
 program and device identities to remove its filters and private pairs before
-releasing the local pair. If an identity differs, preserve the handles and
+releasing the local pair. The original device can stay DOWN for cleanup.
+After a host reboot, recovery archives the matching generation's journal with
+the Connector record and verifies both digests. If an identity differs, preserve the handles and
 restore the original device before retrying recovery. Never remove an interface
 by name alone.
 

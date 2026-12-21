@@ -282,6 +282,12 @@ def check_transit(descriptor, links):
     shared_egress = descriptor.get('egress', {}).get('shared_interfaces', [])
     require((shared is not None or bool(shared_egress)) == (descriptor.get('schema') == 3),
             'invalid shared transit record or shared Egress schema')
+    if local and shared_egress:
+        gateway = local.get('gateway_netns')
+        matches = [ns for ns in descriptor.get('namespaces', []) if ns.get('name') == gateway]
+        require(gateway and len(matches) == 1 and matches[0].get('external') is True and
+                matches[0].get('input_inode') and matches[0].get('input_device'),
+                'shared Egress requires an external gateway namespace')
     if shared is not None:
         require(not transit and not local, 'shared transit cannot use a managed handoff')
         matches = [x for x in links if x['ifname'] == shared['name']]
@@ -507,6 +513,23 @@ class Instance:
         safe_path(str(history.parent))
         require(not history.is_symlink() and not self.connector.is_symlink(), 'linked reboot archive or Connector record')
         snapshot = dict(applied, error='')
+
+        def gateway_journal(raw):
+            record = json.loads(raw)
+            generation = record.get('generation')
+            if generation is None and not (record.get('egress') or {}).get('shared_interfaces'):
+                return None  # Legacy record without a per-generation journal.
+            require(isinstance(generation, str) and re.fullmatch(r'[0-9a-f]{32}', generation),
+                    'invalid Connector archive generation')
+            return self.recovery / f'egress-{generation}.json'
+
+        def journal_digest(path):
+            require(not path.is_symlink(), 'linked reboot Gateway journal')
+            if not path.exists():
+                return None
+            require(path.is_file(), 'invalid reboot Gateway journal')
+            return hash_bytes(path.read_bytes())
+
         if not history.exists():
             history.parent.mkdir(mode=0o700, exist_ok=True)
             temporary = Path(tempfile.mkdtemp(prefix='.' + applied['generation'] + '-', dir=history.parent))
@@ -514,8 +537,11 @@ class Instance:
                 # Publish the ownership snapshot and directory together; there
                 # is never an unowned empty final directory to guess about.
                 save(temporary / 'applied.json', snapshot)
-                save(temporary / 'connector-sha256.json',
-                     hash_bytes(self.connector.read_bytes()) if self.connector.exists() else None)
+                raw = self.connector.read_bytes() if self.connector.exists() else None
+                save(temporary / 'connector-sha256.json', hash_bytes(raw) if raw is not None else None)
+                journal = gateway_journal(raw) if raw is not None else None
+                if journal is not None and (journal.exists() or journal.is_symlink()):
+                    save(temporary / 'egress-sha256.json', journal_digest(journal))
                 require(not history.exists(), 'foreign reboot archive appeared')
                 temporary.rename(history)
                 sync_directory(history.parent)
@@ -528,11 +554,27 @@ class Instance:
         archived = history / 'connector.json'
         if self.connector.exists():
             require(hash_bytes(self.connector.read_bytes()) == digest, 'reboot Connector record changed')
-            require(not archived.exists(), 'duplicate reboot Connector record')
+            require(not archived.exists() and not archived.is_symlink(), 'duplicate reboot Connector record')
             self.connector.rename(archived)
         require((not archived.exists() and digest is None) or
                 (archived.is_file() and not archived.is_symlink() and hash_bytes(archived.read_bytes()) == digest),
                 'reboot archive Connector identity differs')
+        if digest is not None:
+            # On retry the Connector record may already be in history.
+            # Derive the only eligible file from its verified inner generation.
+            raw = archived.read_bytes()
+            require(hash_bytes(raw) == digest, 'reboot Connector record changed')
+            journal = gateway_journal(raw)
+            if journal is not None:
+                target = history / journal.name
+                receipt = history / 'egress-sha256.json'
+                expected = json_file(receipt) if receipt.exists() or receipt.is_symlink() else None
+                current = journal_digest(journal)
+                if current is not None:
+                    require(current == expected, 'reboot Gateway journal changed')
+                    require(not target.exists() and not target.is_symlink(), 'duplicate reboot Gateway journal')
+                    journal.rename(target)
+                require(journal_digest(target) == expected, 'reboot archive Gateway identity differs')
         sync_directory(history)
         sync_directory(history.parent)
         if self.recovery.exists():

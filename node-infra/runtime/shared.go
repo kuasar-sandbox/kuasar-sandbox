@@ -53,7 +53,16 @@ func (r *record) validateTransitRecord() error {
 }
 
 func inspectShared(name string, fixed *net.IPNet) (*sharedTransit, error) {
-	l, err := netlink.LinkByName(name)
+	handle, err := netlink.NewHandle(unix.NETLINK_ROUTE)
+	if err != nil {
+		return nil, err
+	}
+	defer handle.Close()
+	return inspectSharedAt(handle, name, fixed)
+}
+
+func inspectSharedAt(handle *netlink.Handle, name string, fixed *net.IPNet) (*sharedTransit, error) {
+	l, err := handle.LinkByName(name)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +70,7 @@ func inspectShared(name string, fixed *net.IPNet) (*sharedTransit, error) {
 	if a.Flags&net.FlagUp == 0 || a.Flags&net.FlagLoopback != 0 || len(a.HardwareAddr) != 6 {
 		return nil, fmt.Errorf("shared transit %s must be an UP Ethernet device", name)
 	}
-	ips, err := netlink.AddrList(l, netlink.FAMILY_V4)
+	ips, err := handle.AddrList(l, netlink.FAMILY_V4)
 	if err != nil {
 		return nil, err
 	}

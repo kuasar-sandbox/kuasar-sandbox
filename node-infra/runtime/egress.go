@@ -131,6 +131,24 @@ func describeEgress(r *record) (*egressRecord, error) {
 	result.Link = &link
 	return result, nil
 }
+
+type sharedLinkStatus struct {
+	Up      bool   `json:"up"`
+	Carrier bool   `json:"carrier"`
+	MTU     int    `json:"uplink_mtu"`
+	Error   string `json:"mtu_error"`
+}
+
+func (s sharedLinkStatus) check(name string) error {
+	if !s.Up || !s.Carrier {
+		return fmt.Errorf("shared Egress %s has no active uplink", name)
+	}
+	if s.MTU < 68 || s.Error != "" {
+		return fmt.Errorf("shared Egress %s has no confirmed path MTU: %s", name, s.Error)
+	}
+	return nil
+}
+
 func sharedEgress(r *record) bool {
 	return r.Egress != nil && len(r.Egress.SharedInterfaces) > 0
 }
@@ -197,14 +215,11 @@ func egressReady(r *record) error {
 		return nil
 	}
 	var status struct {
-		PID        int             `json:"pid"`
-		NativePID  int             `json:"native_pid"`
-		Generation uint64          `json:"configuration_generation"`
-		Disabled   map[string]bool `json:"disabled_interfaces"`
-		Shared     map[string]struct {
-			MTU   int    `json:"uplink_mtu"`
-			Error string `json:"mtu_error"`
-		} `json:"shared_uplinks"`
+		PID        int                         `json:"pid"`
+		NativePID  int                         `json:"native_pid"`
+		Generation uint64                      `json:"configuration_generation"`
+		Disabled   map[string]bool             `json:"disabled_interfaces"`
+		Shared     map[string]sharedLinkStatus `json:"shared_uplinks"`
 		Interfaces []struct {
 			Up      bool `json:"up"`
 			Carrier bool `json:"carrier"`
@@ -249,8 +264,8 @@ func egressReady(r *record) error {
 		}
 	}
 	for name, s := range status.Shared {
-		if s.MTU < 68 || s.Error != "" {
-			return fmt.Errorf("shared Egress %s has no confirmed path MTU: %s", name, s.Error)
+		if err := s.check(name); err != nil {
+			return err
 		}
 	}
 	for _, port := range status.Interfaces {

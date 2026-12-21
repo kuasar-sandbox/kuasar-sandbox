@@ -481,10 +481,10 @@ func prepare(explicit string, retained bool) error {
 	if r.SwitchNetNS == "" {
 		return errors.New("node-infra requires an internal switch namespace")
 	}
-	// A container-local /run cannot retain the gateway journal or namespace
+	// A container-local /run cannot retain shared ownership records or namespace
 	// handles after a hard stop. Require preparation by the external owner.
-	if sharedEgress(r) && !retained {
-		return errors.New("shared Egress requires host preparation with retained recovery handles")
+	if (r.Shared != nil || sharedEgress(r)) && !retained {
+		return errors.New("shared networking requires host preparation with retained recovery handles")
 	}
 	// The host mounts a private bpffs; mounting an unrecorded replacement here
 	// would hide pins from the host's recovery container.

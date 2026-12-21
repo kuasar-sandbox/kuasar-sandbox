@@ -88,13 +88,16 @@ func TestSharedPoolHealth(t *testing.T) {
 		healthy      bool
 	}{
 		{"dedicated", `{}`, true},
-		{"geneve-only", `{"eth0":{"geneve_interface":"p1","uplink_mtu":1350}}`, true},
-		{"missing geneve MTU", `{"eth0":{"geneve_interface":"p1"}}`, false},
-		{"geneve path failure", `{"eth0":{"geneve_interface":"p1","uplink_mtu":1350,"mtu_error":"route changed"}}`, false},
+		{"geneve-only", `{"eth0":{"up":true,"carrier":true,"geneve_interface":"p1","uplink_mtu":1350}}`, true},
+		{"missing geneve MTU", `{"eth0":{"up":true,"carrier":true,"geneve_interface":"p1"}}`, false},
+		{"geneve path failure", `{"eth0":{"up":true,"carrier":true,"geneve_interface":"p1","uplink_mtu":1350,"mtu_error":"route changed"}}`, false},
 		{"missing expected uplink", `{}`, false},
-		{"pool", `{"eth0/pool":{"pool_interface":"p0","uplink_mtu":1450}}`, true},
-		{"missing MTU", `{"eth0/pool":{"pool_interface":"p0"}}`, false},
-		{"stale MTU", `{"eth0/pool":{"pool_interface":"p0","uplink_mtu":1450,"mtu_error":"route changed"}}`, false},
+		{"pool", `{"eth0/pool":{"up":true,"carrier":true,"pool_interface":"p0","uplink_mtu":1450}}`, true},
+		{"missing borrowed link state", `{"eth0/pool":{"pool_interface":"p0","uplink_mtu":1450}}`, false},
+		{"borrowed link down", `{"eth0/pool":{"up":false,"carrier":true,"uplink_mtu":1450}}`, false},
+		{"peer disconnected", `{"eth0/pool":{"up":true,"carrier":false,"uplink_mtu":1450}}`, false},
+		{"missing MTU", `{"eth0/pool":{"up":true,"carrier":true,"pool_interface":"p0"}}`, false},
+		{"stale MTU", `{"eth0/pool":{"up":true,"carrier":true,"pool_interface":"p0","uplink_mtu":1450,"mtu_error":"route changed"}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := fmt.Sprintf(`{"pid":%d,"native_pid":%d,"configuration_generation":1,"interfaces":[{"up":true,"carrier":true}],"shared_uplinks":%s}`, pid, pid, tc.shared)

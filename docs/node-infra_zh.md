@@ -434,7 +434,7 @@ geneve_port_base: 61000
 
 `node-infra-network.service` 持有共享交换机的端口托管进程。重启 `connector-vswitch.service` 保留端口占用。健康检查同时核对主口身份、地址、共享数据路径和网关状态。设备替换或端口托管丢失后，用原镜像清理，再按新设备重新预检。共享主口写入版本 3 的 `shared_transit` 记录，清理不会迁移、关闭或重配主口。老版本会拒绝此记录。切换模式或降级前先停止实例，使用原工具和镜像完成恢复，再替换配置。
 
-托管网关可以保留本地专用 pair，出口复用 Linux 的地址。准备前由提供方在网关网络命名空间内配好上联。网关配置省略上联地址、MTU、Pool 地址和下一跳，指定预留的 `snat_ports`。版本 3 单独记录 `egress.shared_interfaces`，与 `shared_transit` 相互独立。恢复目录在 `connector.json` 旁保留 `egress-<generation>.json`。服务每次启动都核对网关网络命名空间、ifindex、MAC 和 IPv4 前缀。实例强杀后，原镜像进入保留的网络命名空间，按记录的程序和设备身份回收自有过滤器和私有设备对，再释放本地 pair。身份不符时保留句柄，恢复原设备后重试，禁止仅凭名称删除设备。
+托管网关可以保留本地专用 pair，出口复用 Linux 的地址。使用本地 pair 时必须提供外部网关网络命名空间，预检会在创建 pair 前进入该空间只读检查主口。无本地 pair 时检查主网络命名空间。每个借入的网关主口必须是 UP 且恰有一个可用的 IPv4 前缀。健康检查读取真实上联的载波状态，链路恢复后自动复查。网关配置省略上联地址、MTU、Pool 地址和下一跳，指定预留的 `snat_ports`。版本 3 单独记录 `egress.shared_interfaces`，与 `shared_transit` 相互独立。恢复目录在 `connector.json` 旁保留 `egress-<generation>.json`。服务每次启动都核对网关网络命名空间、ifindex、MAC 和 IPv4 前缀。实例强杀后，原镜像进入保留的网络命名空间，按记录的程序和设备身份回收自有过滤器和私有设备对，再释放本地 pair。回收时原主口可保持 DOWN。宿主重启后只归档本代网关日志及 Connector 记录，并核验两者的摘要。身份不符时保留句柄，恢复原设备后重试，禁止仅凭名称删除设备。
 
 Docker 借入 transit 或共享 Egress 时，在第一次启动前显式准备保留句柄。这个路径接受本地
 rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络。使用专用链路的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并

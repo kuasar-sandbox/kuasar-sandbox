@@ -65,6 +65,12 @@ class DeploymentTests(unittest.TestCase):
     def test_shared_egress_generation_retains_dedicated_transit_contract(self):
         managed = dict(schema=3, transit={'name': 'egress-tx'},
                        egress={'link': {'gateway_netns': 'egress'}, 'shared_interfaces': ['out0']})
+        external = dict(name='egress', external=True, input_inode=123, input_device=4)
+        for inputs in ([], [dict(external, name='other')], [dict(external, external=False)],
+                       [dict(external, input_inode=0)], [external, external]):
+            with self.assertRaisesRegex(ValueError, 'external gateway namespace'):
+                ctl.check_transit(dict(managed, namespaces=inputs), [])
+        managed['namespaces'] = [external]
         self.assertIsNone(ctl.check_transit(managed, []))
         with self.assertRaises(ValueError):
             ctl.check_transit(managed, [{'ifname': 'egress-tx'}])
@@ -95,10 +101,13 @@ class DeploymentTests(unittest.TestCase):
             with self.subTest(mode=mode), self.assertRaises(ValueError):
                 ctl.bindings(self.rendered().replace('KillMode=mixed', 'KillMode=' + mode), 'test')
 
-    def check_fixture(self, network, transit, *, up=False, missing=False, wrong_namespace=False):
+    def check_fixture(self, network, transit, *, up=False, missing=False, wrong_namespace=False, gateway=None):
         selected = {'network': network, 'netns': '/proc/self/ns/net', 'image': 'image', 'volumes': [], 'values': {}}
         descriptor = {'transit': {'name': 'uplink' if transit else ''},
                       'main_netns_inode': Path('/proc/self/ns/net').stat().st_ino + int(wrong_namespace)}
+        if gateway is not None:
+            descriptor.update(schema=3, transit={'name': 'egress-tx'}, namespaces=gateway,
+                              egress={'link': {'gateway_netns': 'egress'}, 'shared_interfaces': ['out0']})
         links = [{'ifname': 'lo', 'flags': ['UP']}, {'ifname': 'arbitrary-ingress', 'flags': ['UP']}]
         if transit and not missing:
             links.append({'ifname': 'uplink', 'flags': ['UP'] if up else [], 'address': '02:00:00:00:00:01'})
@@ -129,6 +138,15 @@ class DeploymentTests(unittest.TestCase):
              patch.object(ctl, 'mount_at', return_value={'type': 'nsfs'}), \
              patch.object(ctl, 'run', side_effect=command):
             return self.node.check()
+
+    def test_shared_gateway_check_requires_provider_in_selected_namespace(self):
+        for network in ('host', 'ns:/run/netns/custom'):
+            with self.subTest(network=network):
+                with self.assertRaisesRegex(ValueError, 'external gateway namespace'):
+                    self.check_fixture(network, False, gateway=[])
+                provider = dict(name='egress', external=True, input_inode=13, input_device=4)
+                _, _, device = self.check_fixture(network, False, gateway=[provider])
+                self.assertIsNone(device)
 
     def test_check_four_combinations_without_fixed_ingress(self):
         for network in ('host', 'ns:/run/netns/custom'):
@@ -289,21 +307,28 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(ctl.json_file(self.node.applied)['state'], 'running')
 
     def test_reboot_archive_retries_each_interruption(self):
-        for boundary in ('directory', 'connector', 'current-record'):
+        for boundary in ('directory', 'connector', 'gateway', 'current-record'):
             with self.subTest(boundary=boundary):
                 node = ctl.Instance(boundary)
                 node.directory.mkdir()
                 applied = {'schema': 1, 'state': 'running', 'owner': 'ours', 'generation': 'old',
                            'boot_id': 'old-boot', 'tool': str(Path(ctl.__file__).resolve())}
                 ctl.save(node.applied, applied)
-                ctl.save(node.connector, {'state': 'running', 'main_netns_inode': 123})
+                generation = '1' * 32
+                ctl.save(node.connector, {'state': 'running', 'main_netns_inode': 123, 'generation': generation,
+                                          'egress': {'shared_interfaces': ['out0']}})
+                journal = node.recovery / f'egress-{generation}.json'
+                other = node.recovery / ('egress-' + '2' * 32 + '.json')
+                ctl.save(journal, {'Bindings': ['out0']})
+                ctl.save(other, {'Bindings': ['different']})
                 history = node.directory / 'history/old'
                 rename, save = Path.rename, ctl.save
 
                 def interrupted_rename(source, target):
                     result = rename(source, target)
                     if (boundary == 'directory' and target == history or
-                            boundary == 'connector' and source == node.connector):
+                            boundary == 'connector' and source == node.connector or
+                            boundary == 'gateway' and source == journal):
                         raise SystemExit('injected death after rename')
                     return result
 
@@ -323,6 +348,46 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
                 self.assertEqual(ctl.json_file(history / 'connector.json')['main_netns_inode'], 123)
                 self.assertFalse(node.connector.exists())
+                self.assertFalse(journal.exists())
+                archived = history / journal.name
+                self.assertEqual(ctl.json_file(archived), {'Bindings': ['out0']})
+                self.assertEqual(ctl.json_file(history / 'egress-sha256.json'), ctl.hash_bytes(archived.read_bytes()))
+                self.assertEqual(ctl.json_file(other), {'Bindings': ['different']})
+
+    def test_reboot_archive_rejects_unverified_journal_path(self):
+        applied = {'generation': 'old'}
+        generation = 'a' * 32
+        journal = self.node.recovery / f'egress-{generation}.json'
+        ctl.save(self.node.connector, {'generation': '../other'})
+        with self.assertRaisesRegex(ValueError, 'invalid Connector archive generation'):
+            self.node.archive_boot(applied)
+        ctl.save(self.node.connector, {'generation': generation})
+        journal.symlink_to(self.node.connector)
+        with self.assertRaisesRegex(ValueError, 'linked reboot Gateway journal'):
+            self.node.archive_boot(applied)
+        self.assertTrue(self.node.connector.is_file())
+        self.assertTrue(journal.is_symlink())
+        self.assertFalse((self.node.directory / 'history/old').exists())
+
+    def test_reboot_archive_rejects_changed_gateway_journal(self):
+        applied = {'generation': 'old'}
+        generation = 'a' * 32
+        journal = self.node.recovery / f'egress-{generation}.json'
+        ctl.save(self.node.connector, {'generation': generation})
+        ctl.save(journal, {'Bindings': ['first']})
+        rename = Path.rename
+
+        def changed(source, target):
+            result = rename(source, target)
+            if source == self.node.connector:
+                ctl.save(journal, {'Bindings': ['changed']})
+            return result
+
+        with patch.object(Path, 'rename', changed):
+            with self.assertRaisesRegex(ValueError, 'Gateway journal changed'):
+                self.node.archive_boot(applied)
+        self.assertTrue(journal.exists())
+        self.assertFalse((self.node.directory / 'history/old' / journal.name).exists())
 
     def test_foreign_reboot_archive_is_never_overwritten(self):
         applied = {'state': 'running', 'owner': 'ours', 'generation': 'old', 'boot_id': 'old-boot'}

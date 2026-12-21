@@ -13,6 +13,7 @@ import (
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,6 +35,61 @@ func returnNetworks(cfg *vswitch.Config) []*net.IPNet {
 
 func overlaps(a, b *net.IPNet) bool { return a.Contains(b.IP) || b.Contains(a.IP) }
 
+// Inspect borrowed devices in the provider namespace before creating
+// any local wiring. PrepareShared independently checks and saves ownership.
+func preflightGateway(r *record) error {
+	if !sharedEgress(r) {
+		return nil
+	}
+	var handle *netlink.Handle
+	var err error
+	if localEgress(r) {
+		name := r.Egress.Link.GatewayNS
+		var input *namespace
+		for i := range r.Namespaces {
+			if r.Namespaces[i].Name == name && r.Namespaces[i].External {
+				input = &r.Namespaces[i]
+				break
+			}
+		}
+		if input == nil {
+			return fmt.Errorf("shared Egress requires external gateway namespace %q", name)
+		}
+		ns, err := netns.GetFromPath(filepath.Join(inputsRoot, name))
+		if err != nil {
+			return err
+		}
+		defer ns.Close()
+		var st unix.Stat_t
+		if err := unix.Fstat(int(ns), &st); err != nil {
+			return err
+		}
+		if st.Dev != input.InputDevice || st.Ino != input.InputInode {
+			return fmt.Errorf("gateway namespace input %s changed", name)
+		}
+		handle, err = netlink.NewHandleAt(ns, unix.NETLINK_ROUTE)
+		if err != nil {
+			return err
+		}
+	} else {
+		handle, err = netlink.NewHandle(unix.NETLINK_ROUTE)
+		if err != nil {
+			return err
+		}
+	}
+	defer handle.Close()
+	for _, name := range r.Egress.SharedInterfaces {
+		link, err := inspectSharedAt(handle, name, nil)
+		if err != nil {
+			return fmt.Errorf("shared Egress %s: %w", name, err)
+		}
+		if len(link.Addresses) != 1 {
+			return fmt.Errorf("shared Egress %s requires one usable IPv4 prefix", name)
+		}
+	}
+	return nil
+}
+
 func preflight(r *record) error {
 	cfg, err := vswitch.LoadConfigFile(strings.Join(r.ConfigPaths, ":"))
 	if err != nil {
@@ -46,6 +102,9 @@ func preflight(r *record) error {
 		}
 	}
 	if err := externalInputs(r); err != nil {
+		return err
+	}
+	if err := preflightGateway(r); err != nil {
 		return err
 	}
 	for _, m := range r.Management {
