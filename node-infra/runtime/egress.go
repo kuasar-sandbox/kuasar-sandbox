@@ -97,7 +97,7 @@ func describeEgress(r *record) (*egressRecord, error) {
 	if err := decoder.Decode(&link); err != nil {
 		return nil, err
 	}
-	if link.OwnerNS != "" || link.Switch != r.SwitchName || link.SwitchNS != r.SwitchNetNS || link.Transit != r.Transit.Name {
+	if r.Shared != nil || link.OwnerNS != "" || link.Switch != r.SwitchName || link.SwitchNS != r.SwitchNetNS || link.Transit != r.Transit.Name {
 		return nil, errors.New("local Egress must use the retained primary owner and selected switch/transit")
 	}
 	for _, name := range []string{link.Name, link.GatewayNS, link.Transit, link.Gateway} {
@@ -169,6 +169,11 @@ func egressReady(r *record) error {
 		NativePID  int             `json:"native_pid"`
 		Generation uint64          `json:"configuration_generation"`
 		Disabled   map[string]bool `json:"disabled_interfaces"`
+		Shared     map[string]struct {
+			Outside string `json:"pool_interface"`
+			MTU     int    `json:"uplink_mtu"`
+			Error   string `json:"mtu_error"`
+		} `json:"shared_uplinks"`
 		Interfaces []struct {
 			Up      bool `json:"up"`
 			Carrier bool `json:"carrier"`
@@ -203,6 +208,11 @@ func egressReady(r *record) error {
 	for name, disabled := range status.Disabled {
 		if disabled {
 			return fmt.Errorf("Egress interface %s requires controlled recovery", name)
+		}
+	}
+	for name, s := range status.Shared {
+		if s.Outside != "" && (s.MTU < 68 || s.Error != "") {
+			return fmt.Errorf("shared Pool %s has no confirmed path MTU: %s", name, s.Error)
 		}
 	}
 	for _, port := range status.Interfaces {

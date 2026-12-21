@@ -274,6 +274,30 @@ def memory_bytes(value):
     return int(float(match[1]) * 1024 ** ('KMGTPE'.find(match[2].upper()) + 1 if match[2] else 0))
 
 
+def check_transit(descriptor, links):
+    """Return only a dedicated device that cleanup must recover DOWN."""
+    transit = descriptor['transit']['name']
+    shared = descriptor.get('shared_transit')
+    local = descriptor.get('egress', {}).get('link')
+    require((shared is not None) == (descriptor.get('schema') == 3), 'invalid shared transit record')
+    if shared is not None:
+        require(not transit and not local, 'shared transit cannot use a managed handoff')
+        matches = [x for x in links if x['ifname'] == shared['name']]
+        require(len(matches) == 1 and 'UP' in matches[0]['flags'] and
+                matches[0].get('address') == shared['mac'] and
+                matches[0].get('ifindex') == shared['ifindex'] and shared.get('addresses'),
+                'shared transit identity changed or device is down')
+        return None
+    matches = [x for x in links if x['ifname'] == transit]
+    if local:
+        require(not matches, 'managed Egress transit conflicts with an existing device')
+    elif transit:
+        require(len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
+                'transit input is missing, UP, or lacks a MAC identity')
+        return matches[0]
+    return None
+
+
 def check_budget(data, cpu_limit, memory_limit):
     pools = data.get('pools')
     if not data.get('enabled') or not pools:
@@ -604,13 +628,7 @@ class Instance:
                                     '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'preflight').stdout)
         require(descriptor['main_netns_inode'] == selected['primary_inode'],
                 'Podman and node-infra-ctl selected different primary namespaces; use the local runner context')
-        transit = descriptor['transit']['name']
-        matches = [x for x in links if x['ifname'] == transit]
-        if descriptor.get('egress', {}).get('link'):
-            require(not matches, 'managed Egress transit conflicts with an existing device')
-        elif transit:
-            require(len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
-                    'transit input is missing, UP, or lacks a MAC identity')
+        managed = check_transit(descriptor, links)
         budget = json.loads(run(self.runtime, 'run', '--rm', '--pull=never', '--network=none',
                                 '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         limits = selected['values']
@@ -618,7 +636,7 @@ class Instance:
         cpu_limit = float(quota[:-1]) / 100 if re.fullmatch(r'\d+(?:\.\d+)?%', quota) else None
         report = check_budget(budget, cpu_limit, memory_bytes(one(limits, 'Service', 'MemoryMax', '')))
         selected['budget'] = report
-        return selected, descriptor, matches[0] if matches else None
+        return selected, descriptor, managed
 
     def prepare(self):
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
@@ -667,6 +685,8 @@ class Instance:
                         '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles')
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
+        require(record.get('shared_transit') == descriptor.get('shared_transit'),
+                'shared transit changed between preflight and prepare')
         for namespace in record['namespaces']:
             pin = pins / namespace['name']
             require(mount_at(pin).get('type') == 'nsfs' and pin.stat().st_ino == namespace['inode'],
@@ -986,20 +1006,14 @@ class DockerInstance(Instance):
                 'Docker daemon and controller use different primary namespaces')
         links = json.loads(run('ip', '-j', 'link', 'show').stdout)
         require(any(x['ifname'] == 'lo' and 'UP' in x['flags'] for x in links), 'primary loopback is not UP')
-        transit = descriptor['transit']['name']
-        matches = [x for x in links if x['ifname'] == transit]
-        if descriptor.get('egress', {}).get('link'):
-            require(not matches, 'managed Egress transit conflicts with an existing device')
-        else:
-            require(not transit or len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
-                    'transit is missing, UP or lacks a MAC identity')
+        managed = check_transit(descriptor, links)
         budget = json.loads(run('docker', 'run', '--rm', '--pull=never', '--network=none',
             '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         host = container['HostConfig']
         cpu = host.get('NanoCpus', 0) / 1e9 or (host['CpuQuota'] / host['CpuPeriod']
               if host.get('CpuQuota', 0) > 0 and host.get('CpuPeriod', 0) > 0 else None)
         selected['budget'] = check_budget(budget, cpu, host.get('Memory') or None)
-        return selected, descriptor, matches[0] if matches else None
+        return selected, descriptor, managed
 
     def helper_arguments(self, arguments):
         primary = self.run / 'primary'

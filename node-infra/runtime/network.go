@@ -39,6 +39,12 @@ func preflight(r *record) error {
 	if err != nil {
 		return err
 	}
+	if r.Shared != nil {
+		r.Shared, err = inspectShared(r.Shared.Name, cfg.TransitAddr)
+		if err != nil {
+			return err
+		}
+	}
 	if err := externalInputs(r); err != nil {
 		return err
 	}

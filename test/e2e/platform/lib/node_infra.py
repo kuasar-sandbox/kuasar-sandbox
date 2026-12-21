@@ -89,13 +89,15 @@ def fixture_mac(name):
 
 
 class Node:
-    def __init__(self, fixture, index, *, extension=False, pools=False, host=False, transit=True, gateway=False):
+    def __init__(self, fixture, index, *, extension=False, pools=False, host=False, transit=True, gateway=False, shared=False):
         self.fixture, self.index = fixture, index
         self.name = fixture.key + str(index)
         self.container = self.service = 'node-infra-' + self.name
         self.service += '.service'
         self.netns = 'node-infra-' + self.name
         self.host, self.with_transit = host, transit
+        self.shared = shared
+        self.geneve_base = 61000 if shared else 50000
         self.mmds_vip = '169.254.169.254'
         self.network = ['ip'] if host else ['ip', '-n', self.netns]
         self.transit_name = self.name + 't' if host else 'uplink0'
@@ -167,6 +169,11 @@ class Node:
                 command(*self.network, 'route', 'add', 'default', 'via', host, 'dev', 'ingress0')
             else:
                 self.transit, self.transit_host = guest, host
+                if self.shared:
+                    command(*self.network, 'addr', 'add', guest + '/30', 'dev', self.transit_name)
+                    command(*self.network, 'link', 'set', self.transit_name, 'up')
+                    self.borrowed_index = json.loads(command(*self.network, '-j', 'link', 'show',
+                                                              self.transit_name).stdout)[0]['ifindex']
                 self.original_transit = inside_mac
                 actual = json.loads(command(*self.network, '-j', 'link', 'show', self.transit_name).stdout)[0]['address']
                 require(actual == self.original_transit,
@@ -231,15 +238,29 @@ class Node:
         if self.with_transit:
             connector.update(transit_dev=self.transit_name, transit_dev_addr=self.transit + '/30:' + self.transit_host,
                              transit_dev_mtu='auto')
+            if self.shared:
+                connector.update(transit_dev_mode='shared', transit_dev_addr='auto')
         write_json(self.config / 'connector-vswitch/conf.d/90-instance.yaml', connector)
         if self.gateway:
             write_json(self.config / 'connector-vswitch/conf.d/95-transit-test.yaml',
-                       {'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': 50000})
+                       {'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': self.geneve_base})
         write_json(self.config / 'manifest.yaml', {'manifest': {'key': ''}, 'store': {'endpoint': ''},
                                                   'cache': {'endpoint': ''}, 'crypto': {'local': 'off', 'chunk': 'aes', 'manifest': 'aes'},
                                                   'chunker': {'mode': 'cdc', 'cdc': {'min': '128KiB', 'avg': '512KiB', 'max': '1MiB'}}})
 
+    def _prepare_build(self):
+        # The fixture mount is read-only. A Build needs the source image and
+        # its output in the instance's writable publication directory.
+        (self.data / 'data').mkdir(parents=True, mode=0o700, exist_ok=True)
+        shutil.copytree(self.fixture.inputs / 'publications', self.data / 'data/publications')
+        write_json(self.config / 'node-conductor/conf.d/95-build.yaml',
+                   {'builder': {'diff_template': '/run/node-infra/fixtures/overlay.ext4'},
+                    'checkpoint': {'remote': {'ref_location_parent': 'file:///var/lib/node-infra/publications',
+                                              'manifest': True}}})
+
     def _install(self):
+        if self.shared and self.pools:
+            self._prepare_build()
         template = (self.fixture.deploy / 'templates/node-infra.container').read_text()
         values = {'NAME': self.name, 'IMAGE': self.fixture.image,
                   'CONFIG_ROOT': str(self.config), 'DATA_ROOT': str(self.data / 'data'), 'RUN_ROOT': str(self.run)}
@@ -395,21 +416,25 @@ class Node:
                 'sandbox transit identity did not reach the native slot')
         slot = active[0]
         network = ['ip', '-n', self.gateway]
+        if self.gateway_process is not None:
+            # A restore may allocate another slot and hence a new UDP port.
+            command(*network, 'link', 'delete', 'guest0')
         command(*network, 'link', 'add', 'guest0', 'type', 'geneve', 'id', '100',
-                'remote', self.transit, 'dstport', 50000 + slot['slot_id'])
+                'remote', self.transit, 'dstport', self.geneve_base + slot['slot_id'])
         command(*network, 'link', 'set', 'guest0', 'address', '02:00:00:00:fd:01')
         command(*network, 'addr', 'add', '10.231.0.1/24', 'dev', 'guest0')
         command(*network, 'link', 'set', 'guest0', 'up')
         command(*network, 'neigh', 'replace', '10.231.0.2', 'lladdr', slot['port_mac'],
                 'nud', 'permanent', 'dev', 'guest0')
-        ready = self.fixture.work / (self.name + '-gateway.ready')
-        self.gateway_log = (self.fixture.output / (self.name + '-gateway.log')).open('w')
-        self.gateway_process = subprocess.Popen(
-            ['ip', 'netns', 'exec', self.gateway, sys.executable, '-B',
-             str(Path(__file__).with_name('node_infra_gateway.py')), str(ready), self.fixture.key],
-            stdout=self.gateway_log, stderr=subprocess.STDOUT)
-        wait_for('owned GENEVE gateway listener',
-                 lambda: ready.is_file() and self.gateway_process.poll() is None)
+        if self.gateway_process is None:
+            ready = self.fixture.work / (self.name + '-gateway.ready')
+            self.gateway_log = (self.fixture.output / (self.name + '-gateway.log')).open('w')
+            self.gateway_process = subprocess.Popen(
+                ['ip', 'netns', 'exec', self.gateway, sys.executable, '-B',
+                 str(Path(__file__).with_name('node_infra_gateway.py')), str(ready), self.fixture.key],
+                stdout=self.gateway_log, stderr=subprocess.STDOUT)
+            wait_for('owned GENEVE gateway listener',
+                     lambda: ready.is_file() and self.gateway_process.poll() is None)
         target = 'http://10.231.0.1:18080/'
         actual = self.guest(sandbox, '/egress?' + urllib.parse.urlencode({'url': target}))
         require(actual.decode() == self.fixture.key, 'guest transit traffic did not reach the owned host listener')
@@ -468,7 +493,13 @@ class Node:
             require(link['address'] == self.original_transit,
                     f'original transit did not return to the main namespace: expected {self.original_transit}, '
                     f"got {link['address']}")
-            require('UP' not in link['flags'], 'returned transit must be DOWN for the next native start')
+            if self.shared:
+                require('UP' in link['flags'] and link['ifindex'] == self.borrowed_index,
+                        'borrowed transit changed identity or went down')
+                ips = json.loads(command(*self.network, '-j', '-4', 'addr', 'show', self.transit_name).stdout)
+                require(self.transit in {a['local'] for a in ips[0]['addr_info']}, 'borrowed address lost')
+            else:
+                require('UP' not in link['flags'], 'returned transit must be DOWN for the next native start')
         else:
             applied = json.loads((self.data / 'applied.json').read_text()) if (self.data / 'applied.json').exists() else {}
             require(applied.get('transit') is None, 'no-transit instance recorded a fictitious device')
@@ -904,6 +935,24 @@ def deploy_case(fixture):
     node.assert_restored(sandbox, memory=False)
     node.api('DELETE', '/sandboxes/' + sandbox['sandboxID'], expected=204)
     node.stop()
+    node.remove()
+
+    # Keep the existing dedicated case. Exercise the independent main
+    # device through a real TAP guest and retained-container recovery.
+    shared = Node(fixture, 1, gateway=True, shared=True, pools=True)
+    shared.start()
+    applied = json.loads((shared.data / 'applied.json').read_text())
+    require(applied.get('transit') is None and applied['descriptor']['shared_transit']['ifindex']
+            == shared.borrowed_index, 'borrowed transit recorded as a handoff')
+    shared.assert_build()
+    guest = shared.create()
+    shared.write_marker(guest)
+    shared.assert_native_exec(guest)
+    shared.assert_transit(guest)
+    for memory in (True, False):
+        shared.assert_restored(guest, memory=memory)
+        shared.assert_transit(guest)
+    shared.stop(hard=True)
 
 
 def config_case(fixture):

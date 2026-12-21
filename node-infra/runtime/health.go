@@ -97,6 +97,9 @@ func health() error {
 	if err != nil {
 		return err
 	}
+	if err := sharedReady(r); err != nil {
+		return err
+	}
 	if err := egressReady(r); err != nil {
 		return err
 	}

@@ -47,7 +47,16 @@ case "${1:-}" in
         /usr/libexec/node-infra/node-infra-runtime check --config "$configs"
         exec connector-ctl vswitch serve --config "$configs" --tapfd-listen=/run/connector-vswitch/tapfd.sock
         ;;
-    prepare) exec /usr/libexec/node-infra/node-infra-runtime prepare --config "$(config_list /etc/connector-vswitch vswitch.yaml)" ;;
+    prepare)
+        configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
+        /usr/libexec/node-infra/node-infra-runtime prepare --config "$configs"
+        # Run the lease holder under the persistent network unit. Restarting
+        # the API service must not kill it or release a retained switch's ports.
+        shared="$(jq -er 'if .shared_transit then "yes" else "no" end' /run/node-infra/recovery/connector.json)"
+        if [[ "$shared" == yes ]]; then
+            exec connector-ctl vswitch start --config "$configs" --mode=tap
+        fi
+        ;;
     ready) exec /usr/libexec/node-infra/node-infra-runtime ready ;;
     cleanup) exec /usr/libexec/node-infra/node-infra-runtime cleanup --internal --force ;;
     drain) exec /usr/libexec/node-infra/node-infra-runtime drain --timeout=120s ;;

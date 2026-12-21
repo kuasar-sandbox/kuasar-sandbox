@@ -58,22 +58,23 @@ type management struct {
 // Record is also the read-only describe output. It is written before namespace
 // creation or transit handoff, and survives destruction of the container layer.
 type record struct {
-	Egress         *egressRecord `json:"egress,omitempty"`
-	Schema         int           `json:"schema"`
-	Generation     string        `json:"generation,omitempty"`
-	BootID         string        `json:"boot_id,omitempty"`
-	Retained       bool          `json:"retained,omitempty"`
-	ConsumerUnits  []string      `json:"consumer_units,omitempty"`
-	State          string        `json:"state"`
-	SwitchName     string        `json:"switch_name"`
-	SwitchNetNS    string        `json:"switch_netns"`
-	PortNetNS      string        `json:"port_netns"`
-	Namespaces     []namespace   `json:"namespaces"`
-	Transit        transit       `json:"transit"`
-	Management     []management  `json:"management"`
-	MainNetNSInode uint64        `json:"main_netns_inode"`
-	ConfigPaths    []string      `json:"config_paths"`
-	ConfigSHA256   string        `json:"config_sha256"`
+	Egress         *egressRecord  `json:"egress,omitempty"`
+	Schema         int            `json:"schema"`
+	Generation     string         `json:"generation,omitempty"`
+	BootID         string         `json:"boot_id,omitempty"`
+	Retained       bool           `json:"retained,omitempty"`
+	ConsumerUnits  []string       `json:"consumer_units,omitempty"`
+	State          string         `json:"state"`
+	SwitchName     string         `json:"switch_name"`
+	SwitchNetNS    string         `json:"switch_netns"`
+	PortNetNS      string         `json:"port_netns"`
+	Namespaces     []namespace    `json:"namespaces"`
+	Transit        transit        `json:"transit"`
+	Shared         *sharedTransit `json:"shared_transit,omitempty"`
+	Management     []management   `json:"management"`
+	MainNetNSInode uint64         `json:"main_netns_inode"`
+	ConfigPaths    []string       `json:"config_paths"`
+	ConfigSHA256   string         `json:"config_sha256"`
 }
 
 func main() {
@@ -210,6 +211,11 @@ func describe(explicit string) (*record, error) {
 		return nil, err
 	}
 	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths}
+	if cfg.TransitDevMode == "shared" {
+		r.Schema = 3
+		r.Transit = transit{}
+		r.Shared = &sharedTransit{Name: cfg.TransitDev}
+	}
 	r.Egress, err = describeEgress(r)
 	if err != nil {
 		return nil, err
@@ -287,10 +293,13 @@ func readRecord() (*record, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
 	}
-	if r.Schema != 1 && r.Schema != 2 {
+	if r.Schema != 1 && r.Schema != 2 && r.Schema != 3 {
 		return nil, fmt.Errorf("unsupported recovery record schema %d", r.Schema)
 	}
-	if r.Schema == 2 {
+	if err := r.validateTransitRecord(); err != nil {
+		return nil, err
+	}
+	if r.Schema >= 2 {
 		generation, err := hex.DecodeString(r.Generation)
 		if err != nil || len(generation) != 16 || len(r.Generation) != 32 {
 			return nil, errors.New("invalid recovery generation")
@@ -347,7 +356,7 @@ func checkConfiguration(explicit string) error {
 	// Ordinary component restart keeps its switch. Changing the resource
 	// identities requires an instance replacement so old resources are not
 	// abandoned under a different switch name or namespace.
-	if r.SwitchName != wanted.SwitchName || r.SwitchNetNS != wanted.SwitchNetNS || r.PortNetNS != wanted.PortNetNS || r.Transit.Name != wanted.Transit.Name || len(r.Namespaces) != len(wanted.Namespaces) || len(r.Management) != len(wanted.Management) {
+	if r.SwitchName != wanted.SwitchName || r.SwitchNetNS != wanted.SwitchNetNS || r.PortNetNS != wanted.PortNetNS || !sameTransit(r, wanted) || len(r.Namespaces) != len(wanted.Namespaces) || len(r.Management) != len(wanted.Management) {
 		return errors.New("Connector resource identities changed; replace the instance after cleanup")
 	}
 	for i := range r.Namespaces {
@@ -588,6 +597,9 @@ func ready(timeout time.Duration) error {
 					}
 				}
 				if healthy && status.PortsAvailable+status.PortsUsed > 0 {
+					if err := sharedReady(r); err != nil {
+						return err
+					}
 					if err := egressReady(r); err != nil {
 						last = err
 						time.Sleep(200 * time.Millisecond)
@@ -726,6 +738,12 @@ func lookupTransit(r *record) (netlink.Link, netlink.Link, *netlink.Handle, erro
 }
 
 func verifyTransit(r *record, restore bool) error {
+	if r.Shared != nil {
+		if restore {
+			return nil
+		}
+		return r.Shared.verify()
+	}
 	if localEgress(r) {
 		return verifyEgressLink(r)
 	}
@@ -830,8 +848,12 @@ func cleanup(force, internal bool) error {
 	}
 	// Check conflicts before native Stop: native stop can ignore EEXIST and
 	// unpin metadata even when its transit device did not return.
-	if err := verifyTransit(r, false); err != nil {
-		return err
+	// A missing or replaced borrowed device cannot be restored. Stop
+	// only the private resources recorded by Connector in this case.
+	if r.Shared == nil {
+		if err := verifyTransit(r, false); err != nil {
+			return err
+		}
 	}
 	args := []string{"vswitch", "stop"}
 	if force {

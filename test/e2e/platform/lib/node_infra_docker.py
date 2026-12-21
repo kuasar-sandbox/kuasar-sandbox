@@ -30,11 +30,7 @@ class DockerNode(Node):
         # deliberately no install/prepare helper or host node-infra service.
         (self.data / 'data').mkdir(parents=True, mode=0o700)
         if self.pools:
-            shutil.copytree(self.fixture.inputs / 'publications', self.data / 'data/publications')
-            write_json(self.config / 'node-conductor/conf.d/95-build.yaml',
-                       {'builder': {'diff_template': '/run/node-infra/fixtures/overlay.ext4'},
-                        'checkpoint': {'remote': {'ref_location_parent': 'file:///var/lib/node-infra/publications',
-                                                  'manifest': True}}})
+            self._prepare_build()
             write_json(self.config / 'connector-vswitch/conf.d/96-otlp.yaml',
                        {'mgmt_services': ['169.254.169.254:80:127.0.0.1:19254',
                                           '169.254.169.254:4318:127.0.0.1:4318']})

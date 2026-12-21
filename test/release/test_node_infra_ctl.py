@@ -49,6 +49,19 @@ class DeploymentTests(unittest.TestCase):
             self.assertNotEqual(ctl.DockerInstance.fingerprint(created), ctl.DockerInstance.fingerprint(changed))
         self.assertIsNone(started['HostConfig']['OomKillDisable'])
 
+    def test_borrowed_main_device_never_enters_handoff_journal(self):
+        shared = dict(name='eth0', mac='02:00:00:00:00:01', ifindex=2, addresses=['192.0.2.1/32'])
+        descriptor = dict(schema=3, transit={'name': ''}, shared_transit=shared)
+        device = dict(ifname='eth0', flags=['UP'], ifindex=2, address=shared['mac'])
+        self.assertIsNone(ctl.check_transit(descriptor, [device]))
+        for links in ([], [dict(device, flags=[])], [dict(device, ifindex=3)], [dict(device, address='other')]):
+            with self.assertRaises(ValueError):
+                ctl.check_transit(descriptor, links)
+        for bad in (dict(descriptor, schema=2), dict(descriptor, transit={'name': 'eth0'}),
+                    dict(descriptor, egress={'link': {'name': 'local'}})):
+            with self.assertRaises(ValueError):
+                ctl.check_transit(bad, [device])
+
     def test_host_and_explicit_namespace_bindings(self):
         host = ctl.bindings(self.rendered(), 'test')
         self.assertEqual((host['network'], host['netns']), ('host', '/proc/self/ns/net'))
