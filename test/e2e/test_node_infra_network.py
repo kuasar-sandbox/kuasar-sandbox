@@ -123,6 +123,19 @@ class FixtureNetworkTests(unittest.TestCase):
                             self.assertIn(('ip', 'link', 'set', node.name + '1h', 'netns', node.gateway), calls)
                             self.assertIn(tuple(node.network + ['link', 'set', node.transit_name, 'mtu', '1600']), calls)
 
+    def test_native_gateway_metadata_does_not_create_a_linux_gateway(self):
+        node = self.node(transit=False)
+        node.fixture.template = 'guest'
+        node.sandboxes = []
+        with patch.object(node, 'wait_capacity'), patch.object(node, 'guest', return_value=True), \
+                patch.object(node, 'api', return_value='{}') as api:
+            node.create(native_gateway='198.18.0.1')
+            metadata = api.call_args.args[2]['metadata']['kuasar-sandbox.network']
+            self.assertEqual(json.loads(metadata)['transit_gateway_ip'], '198.18.0.1')
+            self.assertIsNone(node.gateway)
+            node.create()
+            self.assertNotIn('metadata', api.call_args.args[2])
+
     def test_changed_mac_before_handoff_is_not_adopted_as_expected(self):
         node = self.node()
         with self.assertRaisesRegex(RuntimeError, 'fixture transit MAC changed before handoff'):

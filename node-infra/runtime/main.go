@@ -137,7 +137,7 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if command == "check" {
-		return checkConfiguration(*config)
+		return checkConfiguration(*config, false)
 	}
 	if command != "prepare" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
@@ -219,6 +219,9 @@ func describe(explicit string) (*record, error) {
 	r.Egress, err = describeEgress(r)
 	if err != nil {
 		return nil, err
+	}
+	if sharedEgress(r) {
+		r.Schema = 3
 	}
 	names := map[string]bool{}
 	if localEgress(r) {
@@ -335,7 +338,7 @@ func readRecord() (*record, error) {
 	return &r, nil
 }
 
-func checkConfiguration(explicit string) error {
+func checkConfiguration(explicit string, beforeActivation bool) error {
 	r, err := readRecord()
 	if err != nil {
 		return err
@@ -382,6 +385,15 @@ func checkConfiguration(explicit string) error {
 	}
 	if current != r.MainNetNSInode {
 		return errors.New("instance main network namespace changed")
+	}
+	if err := sharedEgressCommand(r, "check"); err != nil {
+		return err
+	}
+	if r.Shared != nil {
+		if beforeActivation {
+			return verifySelection(r.Shared, wanted.ConfigPaths)
+		}
+		return checkActiveTransit(r, false)
 	}
 	return verifyTransit(r, false)
 }
@@ -455,7 +467,7 @@ func prepare(explicit string, retained bool) error {
 			if old.ConfigSHA256 != wanted.ConfigSHA256 {
 				return errors.New("configuration changed after host preparation")
 			}
-			return checkConfiguration(explicit)
+			return checkConfiguration(explicit, true)
 		}
 		return errors.New("previous Connector generation needs cleanup before preparation")
 	}
@@ -468,6 +480,11 @@ func prepare(explicit string, retained bool) error {
 	}
 	if r.SwitchNetNS == "" {
 		return errors.New("node-infra requires an internal switch namespace")
+	}
+	// A container-local /run cannot retain the gateway journal or namespace
+	// handles after a hard stop. Require preparation by the external owner.
+	if sharedEgress(r) && !retained {
+		return errors.New("shared Egress requires host preparation with retained recovery handles")
 	}
 	// The host mounts a private bpffs; mounting an unrecorded replacement here
 	// would hide pins from the host's recovery container.
@@ -557,6 +574,9 @@ func prepare(explicit string, retained bool) error {
 			return err
 		}
 		r.Transit.MAC, r.Transit.OriginalIfindex = link.Attrs().HardwareAddr.String(), link.Attrs().Index
+	}
+	if err := sharedEgressCommand(r, "prepare"); err != nil {
+		return err
 	}
 	r.State = "prepared"
 	return writeRecord(r)
@@ -822,6 +842,13 @@ func cleanup(force, internal bool) error {
 	if err := validateNamespaces(r); err != nil {
 		return err
 	}
+	// A prepared instance may have lost all container-local runtime files.
+	// Keep the pins and the local pair until exact shared cleanup succeeds.
+	if r.State != "preparing" && r.State != "releasing" {
+		if err := sharedEgressCommand(r, "cleanup"); err != nil {
+			return err
+		}
+	}
 	// A killed namespace publisher may leave its reserved, empty mount target.
 	// Remove it before native Stop or transit/peer lookup tries to enter it.
 	// validateNamespaces and the boot/generation owner guard run first.
@@ -931,6 +958,11 @@ func cleanup(force, internal bool) error {
 			return err
 		}
 		if err := os.Remove(filepath.Join(namespaceRoot, ".node-infra-owner")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if sharedEgress(r) {
+		if err := os.Remove(sharedStatePath(r)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

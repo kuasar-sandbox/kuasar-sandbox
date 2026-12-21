@@ -188,12 +188,12 @@ class DockerNode(Node):
 class RetainedDockerNode(DockerNode):
     retained = True
 
-    def __init__(self, fixture, index):
+    def __init__(self, fixture, index, *, transit=True):
         self.engine_environment = os.environ.copy()
         self.bridge, self.netns_inputs, self.identity = False, {}, None
         self.extra_mounts, self.failed_start = [], False
         self.recovery_pending = False
-        Node.__init__(self, fixture, index, host=True, transit=True)
+        Node.__init__(self, fixture, index, host=True, transit=transit)
 
     def status(self):
         result = command(self.fixture.ctl, 'status', '--runtime', 'docker', '--name', self.name,
@@ -449,8 +449,9 @@ def run_cases(fixture):
         copy_case(fixture)
         external_case(fixture)
         if (fixture.bin / "connector-vpp").is_file():
-            from node_infra_native_egress import native_case
+            from node_infra_native_egress import native_case, shared_case
             native_case(fixture, DockerNode)
+            shared_case(fixture, RetainedDockerNode)
         cgroupfs_case(fixture)
         retained = RetainedDockerNode(fixture, 0)
         for hard in (False, True):

@@ -595,6 +595,14 @@ Check the process file descriptor limits inside the instance. Budget one
 descriptor per reserved Geneve port and one per TCP port, UDP port and Echo
 ID in a shared Pool. Allow additional headroom for reloads and diagnostics.
 
+The network unit uses `vswitch start --reserved` to establish the switch
+and leases. The API provisions TAPs asynchronously. Readiness requires at
+least one available or occupied port. With automatic selection, changing
+the IPv4 set between preparation and activation requires new preparation.
+A fixed prefix selects only that address. The actual leased addresses are
+reported in `transit_dev_addresses`. Additional Linux addresses after
+activation remain available to applications.
+
 The lease holder runs under `node-infra-network.service` and remains alive
 when `connector-vswitch.service` restarts. Health checks cover the borrowed
 identity, addresses, shared path and gateway status. After a device replacement
@@ -604,10 +612,23 @@ device in place with its original state and configuration. Older helpers
 reject that schema. Stop and recover the old instance with its pinned tools
 and image before changing modes or downgrading.
 
-For Docker with borrowed transit, explicitly prepare retained handles before the
+A managed gateway can keep its dedicated local pair while sharing the
+outside Linux address. Provision the gateway uplink in the provider namespace
+before preparation. Omit its address, MTU, Pool addresses and Pool next hop in the gateway
+configuration and reserve the intended `snat_ports`. Schema 3 records
+`egress.shared_interfaces` independently of `shared_transit`. The recovery
+directory retains `egress-<generation>.json` alongside `connector.json`.
+Every service start checks the gateway namespace, ifindex, MAC and IPv4 prefix.
+After a hard stop the original image uses the retained namespace and recorded
+program and device identities to remove its filters and private pairs before
+releasing the local pair. If an identity differs, preserve the handles and
+restore the original device before retrying recovery. Never remove an interface
+by name alone.
+
+For Docker with borrowed transit or shared Egress, explicitly prepare retained handles before the
 first start. This optional path accepts a complete, never-started container ID
 from the local rootful Docker daemon. It uses native host networking; ordinary
-bridge development remains available without borrowed transit. Keep the normal
+bridge development remains available with dedicated links. Keep the normal
 image entrypoint, no automatic restart/auto-remove, and the three recovery binds.
 Use a dedicated native cgroup parent so recovery can prove that all old consumers
 have ended even when the caller dies immediately after `docker start`:

@@ -5,8 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kuasar-sandbox/connector/pkg/vswitch"
+	"github.com/vishvananda/netlink"
 )
 
 func TestBorrowedTransitIsNotLegacyHandoff(t *testing.T) {
@@ -84,7 +88,10 @@ func TestSharedPoolHealth(t *testing.T) {
 		healthy      bool
 	}{
 		{"dedicated", `{}`, true},
-		{"geneve-only", `{"eth0":{"geneve_interface":"p1"}}`, true},
+		{"geneve-only", `{"eth0":{"geneve_interface":"p1","uplink_mtu":1350}}`, true},
+		{"missing geneve MTU", `{"eth0":{"geneve_interface":"p1"}}`, false},
+		{"geneve path failure", `{"eth0":{"geneve_interface":"p1","uplink_mtu":1350,"mtu_error":"route changed"}}`, false},
+		{"missing expected uplink", `{}`, false},
 		{"pool", `{"eth0/pool":{"pool_interface":"p0","uplink_mtu":1450}}`, true},
 		{"missing MTU", `{"eth0/pool":{"pool_interface":"p0"}}`, false},
 		{"stale MTU", `{"eth0/pool":{"pool_interface":"p0","uplink_mtu":1450,"mtu_error":"route changed"}}`, false},
@@ -94,10 +101,88 @@ func TestSharedPoolHealth(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "status.json"), []byte(raw), 0600); err != nil {
 				t.Fatal(err)
 			}
+			r.Egress.SharedInterfaces = []string{"eth0"}
+			if tc.name == "dedicated" {
+				r.Egress.SharedInterfaces = nil
+			}
 			err := egressReady(r)
-			if (err == nil) != tc.healthy || (err != nil && !strings.Contains(err.Error(), "eth0/pool")) {
+			if (err == nil) != tc.healthy || (err != nil && !strings.Contains(err.Error(), "eth0")) {
 				t.Fatalf("health: %v", err)
 			}
 		})
+	}
+}
+
+func TestSharedEgressRecoverySchema(t *testing.T) {
+	r := &record{Schema: 3, Generation: strings.Repeat("a", 32), Transit: transit{Name: "egress-tx"},
+		Egress: &egressRecord{SharedInterfaces: []string{"out0"}, Link: &egressLink{GatewayNS: "egress"}}}
+	if err := r.validateTransitRecord(); err != nil {
+		t.Fatal(err)
+	}
+	if !sharedEgress(r) || !localEgress(r) || filepath.Base(sharedStatePath(r)) != "egress-"+r.Generation+".json" {
+		t.Fatal("missing managed gateway journal")
+	}
+	other := *r.Egress
+	other.SharedInterfaces = []string{"out1"}
+	if sameEgress(r.Egress, &other) {
+		t.Fatal("accepted a different shared interface")
+	}
+	for _, schema := range []int{1, 2} {
+		r.Schema = schema
+		if r.validateTransitRecord() == nil {
+			t.Fatal("old schema with shared Egress")
+		}
+	}
+	r.Schema = 3
+	r.Egress.Link = nil
+	if err := r.validateTransitRecord(); err != nil {
+		t.Fatal(err)
+	}
+	r.Egress.SharedInterfaces = []string{"../out0"}
+	if r.validateTransitRecord() == nil {
+		t.Fatal("invalid shared interface accepted")
+	}
+}
+
+func TestPreparedTransitAddressSelection(t *testing.T) {
+	a, err := netlink.ParseAddr("198.18.0.1/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := netlink.ParseAddr("198.18.0.4/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := selectedAddresses([]netlink.Addr{*a}, nil)
+	changed := []netlink.Addr{*b, *a}
+	if !slices.Equal(initial, []string{"198.18.0.1/24"}) || slices.Equal(initial, selectedAddresses(changed, nil)) {
+		t.Fatal("auto mode ignored an additional address")
+	}
+	if !slices.Equal(initial, selectedAddresses(changed, a.IPNet)) {
+		t.Fatal("fixed mode adopted another address")
+	}
+	if !slices.Equal(selectedAddresses(changed, nil), selectedAddresses([]netlink.Addr{*a, *b}, nil)) {
+		t.Fatal("address order changed the selected set")
+	}
+}
+
+func TestActiveTransitMatchesPreparedLeases(t *testing.T) {
+	r := &record{SwitchName: "sw0", Shared: &sharedTransit{Name: "wan0", Addresses: []string{"198.18.0.1/24"}}}
+	s := &vswitch.StatusOutput{TransitDevMode: "shared", TransitDev: "wan0", TransitDevAddresses: r.Shared.Addresses}
+	// API startup may precede TAP provisioning. Readiness must still wait.
+	if checkTransitLeases(r, s, false) != nil || checkTransitLeases(r, s, true) == nil {
+		t.Fatal("unexpected readiness while provisioning ports")
+	}
+	s.Conditions = []vswitch.Condition{{Type: vswitch.ConditionReady, Status: vswitch.ConditionTrue}}
+	if err := checkTransitLeases(r, s, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range [][]string{nil, {"198.18.0.4/32"}, {"198.18.0.1/24", "198.18.0.4/32"}} {
+		s.TransitDevAddresses = got
+		for _, ready := range []bool{false, true} {
+			if checkTransitLeases(r, s, ready) == nil {
+				t.Fatalf("accepted active leases %v during readiness=%t", got, ready)
+			}
+		}
 	}
 }

@@ -279,7 +279,9 @@ def check_transit(descriptor, links):
     transit = descriptor['transit']['name']
     shared = descriptor.get('shared_transit')
     local = descriptor.get('egress', {}).get('link')
-    require((shared is not None) == (descriptor.get('schema') == 3), 'invalid shared transit record')
+    shared_egress = descriptor.get('egress', {}).get('shared_interfaces', [])
+    require((shared is not None or bool(shared_egress)) == (descriptor.get('schema') == 3),
+            'invalid shared transit record or shared Egress schema')
     if shared is not None:
         require(not transit and not local, 'shared transit cannot use a managed handoff')
         matches = [x for x in links if x['ifname'] == shared['name']]
@@ -687,6 +689,9 @@ class Instance:
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
         require(record.get('shared_transit') == descriptor.get('shared_transit'),
                 'shared transit changed between preflight and prepare')
+        require(record.get('egress', {}).get('shared_interfaces') ==
+                descriptor.get('egress', {}).get('shared_interfaces'),
+                'shared Egress changed between preflight and prepare')
         for namespace in record['namespaces']:
             pin = pins / namespace['name']
             require(mount_at(pin).get('type') == 'nsfs' and pin.stat().st_ino == namespace['inode'],

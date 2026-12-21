@@ -62,6 +62,21 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ctl.check_transit(bad, [device])
 
+    def test_shared_egress_generation_retains_dedicated_transit_contract(self):
+        managed = dict(schema=3, transit={'name': 'egress-tx'},
+                       egress={'link': {'gateway_netns': 'egress'}, 'shared_interfaces': ['out0']})
+        self.assertIsNone(ctl.check_transit(managed, []))
+        with self.assertRaises(ValueError):
+            ctl.check_transit(managed, [{'ifname': 'egress-tx'}])
+        for version in (1, 2):
+            with self.assertRaises(ValueError):
+                ctl.check_transit(dict(managed, schema=version), [])
+        standalone = dict(managed, egress={'shared_interfaces': ['out0']})
+        link = {'ifname': 'egress-tx', 'address': '02:00:00:00:00:02', 'flags': []}
+        self.assertEqual(ctl.check_transit(standalone, [link]), link)
+        with self.assertRaises(ValueError):
+            ctl.check_transit(standalone, [dict(link, flags=['UP'])])
+
     def test_host_and_explicit_namespace_bindings(self):
         host = ctl.bindings(self.rendered(), 'test')
         self.assertEqual((host['network'], host['netns']), ('host', '/proc/self/ns/net'))

@@ -36,11 +36,18 @@ case "${1:-}" in
     telemetry) exec node-ctl telemetry serve --config "$(config_list /etc/node-telemetry telemetry.yaml)" ;;
     egress)
         /usr/libexec/node-infra/node-infra-runtime check --config "$(config_list /etc/connector-vswitch vswitch.yaml)"
+        record=/run/node-infra/recovery/connector.json
+        extra=()
+        shared_count=$(jq -er '(.egress.shared_interfaces // []) | length' "$record")
+        if (( shared_count > 0 )); then
+            generation=$(jq -er '.generation' "$record")
+            extra=(--shared-state "/run/node-infra/recovery/egress-$generation.json")
+        fi
         if [[ -f /etc/connector-egress/link.json ]]; then
             gateway_ns=$(jq -er '.gateway_netns' /etc/connector-egress/link.json)
-            exec ip netns exec "$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml
+            exec ip netns exec "$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         fi
-        exec connector-ctl egress serve --config /etc/connector-egress/gateway.yaml
+        exec connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         ;;
     connector)
         configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
@@ -54,7 +61,8 @@ case "${1:-}" in
         # the API service must not kill it or release a retained switch's ports.
         shared="$(jq -er 'if .shared_transit then "yes" else "no" end' /run/node-infra/recovery/connector.json)"
         if [[ "$shared" == yes ]]; then
-            exec connector-ctl vswitch start --config "$configs" --mode=tap
+            # Reserve now. The API verifies the leases and provisions TAPs asynchronously.
+            exec connector-ctl vswitch start --config "$configs" --mode=tap --reserved
         fi
         ;;
     ready) exec /usr/libexec/node-infra/node-infra-runtime ready ;;

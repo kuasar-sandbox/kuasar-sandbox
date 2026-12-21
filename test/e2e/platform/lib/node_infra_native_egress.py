@@ -6,45 +6,55 @@ from node_infra import command, require, wait_for, write_json
 from node_infra_egress import ExternalEgress
 
 
+def write_policy(path, value):
+    path.write_text('# Egress YAML configuration\n'+''.join(key+': '+json.dumps(item)+'\n' for key,item in value.items()))
+
+
+def configure_native(node, provider):
+    node.netns_inputs['egress'] = Path('/run/netns') / provider.name
+    config = node.config / 'connector-egress'
+    config.mkdir()
+    node.extra_mounts.append((config, '/etc/connector-egress'))
+    area = {'vni': 100, 'pools': [{'name': 'public', 'interface': 'out0', 'next_hop': '192.0.2.1', 'addresses': ['192.0.2.2'],
+                                'max_connections': 1024}],
+            'acl': [{'destination': '192.0.2.1/32', 'protocol': 'any', 'action': 'allow'}],
+            'routes': [{'destination': '0.0.0.0/0', 'pool': 'public'}]}
+    outside = {'name': 'out0', 'address': '192.0.2.2/30', 'mtu': 1500}
+    if provider.shared:
+        area['pools'] = [{'name': 'public', 'interface': 'out0', 'max_connections': 64}]
+        outside = {'name': 'out0', 'snat_ports': ['40000-40063']}
+    write_policy(config / 'area.yaml', area)
+    write_policy(config / 'gateway.yaml', {
+        'name': 'local', 'runtime_dir': '/run/connector-egress/local',
+        'interfaces': [{'name': 'egress-rx', 'address': '198.18.0.1/24', 'mtu': 9000},
+                       outside],
+        'attachments': [{'name': 'sw0', 'interface': 'egress-rx', 'peer': ['198.18.0.2'],
+                         'locator': 'port', 'inner_mtu': 1500}],
+        'area_files': ['area.yaml']})
+    write_json(config / 'link.json', {
+        'name': 'local', 'owner_netns': '', 'gateway_netns': 'egress',
+        'switch_netns': 'sw0-switch', 'switch': 'sw0', 'transit': 'egress-tx',
+        'gateway': 'egress-rx', 'mtu': 9000,
+        'state_dir': '/run/node-infra/recovery/egress-link',
+        'gateway_runtime_dir': '/run/connector-egress/local'})
+    write_json(node.config / 'connector-vswitch/conf.d/95-native-egress.yaml', {
+        'transit_dev': 'egress-tx', 'transit_dev_addr': '198.18.0.2/24:198.18.0.1',
+        'transit_dev_mtu': 'auto', 'generation_bits': 4,
+        'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': 50000})
+    return config, area
+
+
 def native_case(fixture, node_type):
-    def write_policy(path, value):
-        path.write_text('# Egress YAML configuration\n'+''.join(key+': '+json.dumps(item)+'\n' for key,item in value.items()))
     provider = ExternalEgress(fixture, native=True)
     node = None
     clean = False
     try:
         node = node_type(fixture, 0, bridge=True)
-        node.netns_inputs['egress'] = Path('/run/netns') / provider.name
-        config = node.config / 'connector-egress'
-        config.mkdir()
-        node.extra_mounts.append((config, '/etc/connector-egress'))
-        area = {'vni': 100, 'pools': [{'name': 'public', 'interface': 'out0', 'next_hop': '192.0.2.1', 'addresses': ['192.0.2.2'],
-                                    'max_connections': 1024}],
-                'acl': [{'destination': '192.0.2.1/32', 'protocol': 'any', 'action': 'allow'}],
-                'routes': [{'destination': '0.0.0.0/0', 'pool': 'public'}]}
-        write_policy(config / 'area.yaml', area)
-        write_policy(config / 'gateway.yaml', {
-            'name': 'local', 'runtime_dir': '/run/connector-egress/local',
-            'interfaces': [{'name': 'egress-rx', 'address': '198.18.0.1/24', 'mtu': 9000},
-                           {'name': 'out0', 'address': '192.0.2.2/30', 'mtu': 1500}],
-            'attachments': [{'name': 'sw0', 'interface': 'egress-rx', 'peer': ['198.18.0.2'],
-                             'locator': 'port', 'inner_mtu': 1500}],
-            'area_files': ['area.yaml']})
-        write_json(config / 'link.json', {
-            'name': 'local', 'owner_netns': '', 'gateway_netns': 'egress',
-            'switch_netns': 'sw0-switch', 'switch': 'sw0', 'transit': 'egress-tx',
-            'gateway': 'egress-rx', 'mtu': 9000,
-            'state_dir': '/run/node-infra/recovery/egress-link',
-            'gateway_runtime_dir': '/run/connector-egress/local'})
-        write_json(node.config / 'connector-vswitch/conf.d/95-native-egress.yaml', {
-            'transit_dev': 'egress-tx', 'transit_dev_addr': '198.18.0.2/24:198.18.0.1',
-            'transit_dev_mtu': 'auto', 'generation_bits': 4,
-            'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': 50000})
+        config, area = configure_native(node, provider)
         # Use the existing sandbox's Geneve metadata contract, without a new
         # gateway lifecycle interface. The gateway observes its first packet.
-        node.gateway, node.transit_host = 'egress', '198.18.0.1'
         node.start()
-        guest = node.create()
+        guest = node.create(native_gateway='198.18.0.1')
         provider.traffic(node, guest)
         runtime = '/run/connector-egress/local/status.json'
         def status():
@@ -79,7 +89,7 @@ def native_case(fixture, node_type):
         require(actual['ifindex'] == pair['ifindex'] and actual['address'] == pair['address'],
                 'gateway process restart replaced the shared pair')
         node.api('DELETE', '/sandboxes/' + guest['sandboxID'], expected=204)
-        new_guest = node.create()
+        new_guest = node.create(native_gateway='198.18.0.1')
         provider.traffic(node, new_guest)
         write_json(fixture.output / 'native-egress.json', {
             'traffic': 'TCP/UDP SNAT and return passed', 'reload': 'Area file without process replacement',
@@ -94,3 +104,86 @@ def native_case(fixture, node_type):
             node.remove()
         if clean:
             provider.close()
+
+
+def shared_case(fixture, node_type):
+    """Run the managed local pair against an externally owned Linux SNAT uplink."""
+    provider = ExternalEgress(fixture, native=True, shared=True)
+    node = None
+    try:
+        node = node_type(fixture, 0, transit=False)
+        configure_native(node, provider)
+        generations = []
+        for cycle in range(2):
+            node.start()
+            guest = node.create(native_gateway='198.18.0.1')
+            provider.traffic(node, guest, f'shared-{cycle}-new')
+            if cycle == 0:
+                node.write_marker(guest)
+                for memory in (False, True):
+                    node.assert_restored(guest, memory=memory)
+                    provider.traffic(node, guest, 'shared-memory' if memory else 'shared-cold')
+                node.execute('systemctl', 'restart', 'connector-egress.service')
+                wait_for('same shared gateway recovers', lambda: node.status()['ready'])
+                provider.traffic(node, guest, 'shared-restart')
+            recovery = node.data / 'recovery'
+            record = json.loads((recovery / 'connector.json').read_text())
+            require(record['schema'] == 3 and record['egress']['shared_interfaces'] == ['out0'],
+                    'missing shared Egress deployment identity')
+            generation = record['generation']
+            require(generation not in generations, 'reused a recovery generation')
+            generations.append(generation)
+            journal = recovery / f'egress-{generation}.json'
+            saved = json.loads(journal.read_text())
+            require(saved['Owners'][0]['Namespace'] == provider.before[provider.name]['inode']
+                    and saved['Bindings'][0]['Filter'] > 0, 'gateway state missing from recovery')
+            node.stop(hard=True)
+            require(not journal.exists(), 'gateway journal remains after external recovery')
+            provider.unchanged(f'shared-kill-{cycle}')
+
+        node.start()
+        unit = 'connector-egress.service'
+        node.execute('systemctl', 'stop', unit)
+        # Preserve the original veth so that cleanup can verify it afterwards.
+        def ip(*args):
+            return command('ip', '-n', provider.name, *args)
+        original = json.loads(ip('-j', 'link', 'show', 'out0').stdout)[0]
+        ip('link', 'set', 'out0', 'down')
+        ip('link', 'set', 'out0', 'name', 'old-out0')
+        try:
+            ip('link', 'add', 'out0', 'address', original['address'], 'type', 'dummy')
+            ip('addr', 'add', '192.0.2.2/30', 'dev', 'out0')
+            ip('link', 'set', 'out0', 'up')
+            replacement = json.loads(ip('-j', 'link', 'show', 'out0').stdout)[0]
+            require(replacement['ifindex'] != original['ifindex'], 'replacement reused ifindex')
+            node.execute('systemctl', 'start', unit, check=False)
+            def refused():
+                log = node.execute('journalctl', '-u', unit, '--no-pager', '-o', 'cat').stdout
+                return 'shared gateway out0 identity changed' in log
+            wait_for('reject automatic adoption of replacement', refused, timeout=30)
+            require(not node.status()['ready'], 'replacement was admitted')
+            node.execute('systemctl', 'stop', unit, check=False)
+            hooks = command('ip', 'netns', 'exec', provider.name, 'tc', '-j', 'filter',
+                            'show', 'dev', 'out0', 'ingress').stdout
+            require(not json.loads(hooks), 'replacement acquired a TC filter')
+        finally:
+            # Only remove the dummy created in this fixture.
+            if 'replacement' in locals():
+                current = json.loads(ip('-j', 'link', 'show', 'out0').stdout)[0]
+                require(current['ifindex'] == replacement['ifindex'], 'test replacement changed')
+                ip('link', 'del', 'out0')
+            ip('link', 'set', 'old-out0', 'name', 'out0')
+            ip('link', 'set', 'out0', 'up')
+        provider.wait_original_uplink()
+        node.execute('systemctl', 'reset-failed', unit, check=False)
+        node.execute('systemctl', 'start', unit)
+        wait_for('original shared uplink resumes', lambda: node.status()['ready'])
+        node.stop()
+        provider.unchanged('shared-stop')
+        write_json(fixture.output / 'native-shared-egress.json',
+                   {'generations': generations, 'rejected_ifindex': replacement['ifindex'],
+                    'original_ifindex': original['ifindex']})
+    finally:
+        if node is not None:
+            node.remove()
+        provider.close()

@@ -430,11 +430,14 @@ geneve_port_base: 61000
 
 共享模式需要包含该能力的 Connector 和配套 node-infra 镜像。先在主网络空间配置 IPv4 地址、路由及回程。按实际网关选源，并按隧道预算配置 Guest MTU。核对主口现有 TC、CNI 和 NetworkPolicy 的双向实际挂点。重定向命中的包可能跳过后续分类器或常规 Linux 转发链。不得依赖未经过的策略。托管本地 Egress 使用专用 pair，Pool 上联可在网关侧独立配置共享模式。检查实例内进程的文件描述符上限。每个 Geneve 预留端口、每个共享 Pool 的 TCP 端口、UDP 端口和 Echo ID 各占一个文件描述符，还需为重载和诊断预留余量。
 
+网络单元用 `vswitch start --reserved` 初始化共享交换机并持有租约，API 服务异步创建 TAP。至少有一个可用或已使用端口后才能就绪。自动选址时，准备与激活之间 IPv4 集合变化需要重新准备。显式选址只核对指定地址和前缀。状态字段 `transit_dev_addresses` 显示实际持有租约的地址。激活后新增的地址仍可供普通应用使用。
+
 `node-infra-network.service` 持有共享交换机的端口托管进程。重启 `connector-vswitch.service` 保留端口占用。健康检查同时核对主口身份、地址、共享数据路径和网关状态。设备替换或端口托管丢失后，用原镜像清理，再按新设备重新预检。共享主口写入版本 3 的 `shared_transit` 记录，清理不会迁移、关闭或重配主口。老版本会拒绝此记录。切换模式或降级前先停止实例，使用原工具和镜像完成恢复，再替换配置。
 
-Docker 借入 transit 时，在第一次启动前显式准备保留句柄。这个可选路径接受本地
-rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络；不借入
-transit 的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并
+托管网关可以保留本地专用 pair，出口复用 Linux 的地址。准备前由提供方在网关网络命名空间内配好上联。网关配置省略上联地址、MTU、Pool 地址和下一跳，指定预留的 `snat_ports`。版本 3 单独记录 `egress.shared_interfaces`，与 `shared_transit` 相互独立。恢复目录在 `connector.json` 旁保留 `egress-<generation>.json`。服务每次启动都核对网关网络命名空间、ifindex、MAC 和 IPv4 前缀。实例强杀后，原镜像进入保留的网络命名空间，按记录的程序和设备身份回收自有过滤器和私有设备对，再释放本地 pair。身份不符时保留句柄，恢复原设备后重试，禁止仅凭名称删除设备。
+
+Docker 借入 transit 或共享 Egress 时，在第一次启动前显式准备保留句柄。这个路径接受本地
+rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络。使用专用链路的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并
 提供三个恢复绑定。使用专用原生 cgroup parent，即使调用方在 `docker start` 后
 立即退出，恢复仍可证明旧消费者已经全部结束：
 

@@ -319,13 +319,13 @@ class Node:
                     headers={'Host': f'8000-{sandbox["sandboxID"]}.node-infra.test',
                              'X-Access-Token': sandbox['forwardAccessToken']})
 
-    def create(self, template=None):
+    def create(self, template=None, *, native_gateway=None):
         self.wait_capacity('sandbox')
         request = {'templateID': template or self.fixture.template, 'timeout': 600}
-        if self.gateway:
+        if self.gateway or native_gateway:
             request['metadata'] = {'kuasar-sandbox.network': json.dumps({
                 'inner_ip': '10.231.0.2/24', 'nexthop': '10.231.0.1',
-                'transit_gateway_ip': self.transit_host, 'transit_geneve_vni': 100,
+                'transit_gateway_ip': native_gateway or self.transit_host, 'transit_geneve_vni': 100,
                 'transit_mac': '02:00:00:00:fd:01'})}
         sandbox = json.loads(self.api('POST', '/sandboxes', request, 201))
         self.sandboxes.append(sandbox)
@@ -953,6 +953,71 @@ def deploy_case(fixture):
         shared.assert_restored(guest, memory=memory)
         shared.assert_transit(guest)
     shared.stop(hard=True)
+    shared_identity_cases(shared)
+
+
+def shared_identity_cases(node):
+    """Keep the original hook on a renamed or readdressed fixture veth."""
+    require(node.shared and not node.host, 'requires a private borrowed transit fixture')
+    dev = node.transit_name
+    def ip(*args):
+        return command(*node.network, *args)
+    def tc(*args):
+        return command('ip', 'netns', 'exec', node.netns, 'tc', *args)
+    def hooks(name):
+        rows = json.loads(tc('-j', 'filter', 'show', 'dev', name, 'ingress').stdout)
+        return [(r['kind'], r['pref'], r.get('options', {}).get('id')) for r in rows]
+    def snapshot():
+        devices = json.loads(ip('-j', '-4', 'addr', 'show').stdout)
+        routes = json.loads(ip('-j', '-4', 'route', 'show', 'table', 'all').stdout)
+        return {'links': [d for d in devices if d['ifname'] in (dev, 'old-uplink')],
+                'routes': [r for r in routes if r.get('dev') in (dev, 'old-uplink')]}
+
+    # Run in this Node's private namespace. Leave a third-party classifier
+    # in place across both restarts and compare the provider's changed state.
+    if not any(row.get('kind') == 'clsact' for row in json.loads(tc('-j','qdisc','show','dev',dev).stdout)):
+        tc('qdisc','add','dev',dev,'clsact')
+    tc('filter','add','dev',dev,'ingress','pref','97','protocol','ip','matchall','action','pass')
+    baseline = hooks(dev)
+    for kind in ('mac', 'rename'):
+        node.start()
+        require(any(row[0] == 'bpf' for row in hooks(dev)), 'fixture lacks live Worker ingress')
+        original = dev
+        replacement = None
+        try:
+            ip('link', 'set', dev, 'down')
+            if kind == 'mac':
+                ip('link', 'set', dev, 'address', '02:00:00:00:fa:17')
+            else:
+                ip('link', 'set', dev, 'name', 'old-uplink')
+                original = 'old-uplink'
+                ip('link', 'add', dev, 'address', node.original_transit, 'type', 'dummy')
+                replacement = json.loads(ip('-j','link','show',dev).stdout)[0]['ifindex']
+                tc('qdisc','add','dev',dev,'clsact')
+                tc('filter','add','dev',dev,'ingress','pref','98','protocol','ip','matchall','action','pass')
+                new_hooks = hooks(dev)
+            ip('link','set',original,'up')
+            wait_for('original veth carrier after fixture link change', lambda: 'LOWER_UP' in
+                     json.loads(ip('-j', 'link', 'show', original).stdout)[0]['flags'], timeout=15)
+            expected = snapshot()
+            command('podman','kill','--signal','KILL',node.container)
+            wait_for('Worker recovery on ' + kind, node._stopped, timeout=STOP_TIMEOUT)
+            require(hooks(original) == baseline, 'own filter leaked or borrowed filter changed')
+            require(snapshot() == expected, 'borrowed addresses or routes changed during cleanup')
+            if replacement is not None:
+                require(hooks(dev) == new_hooks, 'replacement filters changed')
+            write_json(node.fixture.output / node.name / ('worker-' + kind + '.json'), expected)
+        finally:
+            if replacement is not None:
+                require(json.loads(ip('-j','link','show',dev).stdout)[0]['ifindex'] == replacement,
+                        'replacement device changed during test')
+                ip('link','del',dev)
+            ip('link','set',original,'down')
+            if original != dev:
+                ip('link','set',original,'name',dev)
+            ip('link','set',dev,'address',node.original_transit)
+            ip('link','set',dev,'up')
+        node.assert_returned()
 
 
 def config_case(fixture):

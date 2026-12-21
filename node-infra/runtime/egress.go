@@ -35,8 +35,9 @@ type egressLink struct {
 	GatewayRuntimeDir string `json:"gateway_runtime_dir"`
 }
 type egressRecord struct {
-	RuntimeDir string      `json:"runtime_dir"`
-	Link       *egressLink `json:"link,omitempty"`
+	SharedInterfaces []string    `json:"shared_interfaces,omitempty"`
+	RuntimeDir       string      `json:"runtime_dir"`
+	Link             *egressLink `json:"link,omitempty"`
 }
 
 type egressMetadata struct {
@@ -73,8 +74,16 @@ func describeEgress(r *record) (*egressRecord, error) {
 		return nil, err
 	}
 	// The selected Connector parser remains the schema authority.
-	if output, err := exec.Command(connector, "egress", "validate", "--config", egressConfigPath).CombinedOutput(); err != nil {
+	output, err := exec.Command(connector, "egress", "validate", "--config", egressConfigPath).CombinedOutput()
+	if err != nil {
 		return nil, fmt.Errorf("Egress configuration: %w: %s", err, output)
+	}
+	var validated struct {
+		Valid            bool     `json:"valid"`
+		SharedInterfaces []string `json:"shared_interfaces"`
+	}
+	if err := json.Unmarshal(output, &validated); err != nil || !validated.Valid {
+		return nil, errors.New("invalid Egress validation result")
 	}
 	gateway, err := readEgressMetadata(data)
 	if err != nil {
@@ -83,7 +92,7 @@ func describeEgress(r *record) (*egressRecord, error) {
 	if gateway.RuntimeDir == "" {
 		gateway.RuntimeDir = filepath.Join("/run/connector-egress", gateway.Name)
 	}
-	result := &egressRecord{RuntimeDir: gateway.RuntimeDir}
+	result := &egressRecord{RuntimeDir: gateway.RuntimeDir, SharedInterfaces: validated.SharedInterfaces}
 	data, err = os.ReadFile(egressLinkPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return result, nil
@@ -122,6 +131,29 @@ func describeEgress(r *record) (*egressRecord, error) {
 	result.Link = &link
 	return result, nil
 }
+func sharedEgress(r *record) bool {
+	return r.Egress != nil && len(r.Egress.SharedInterfaces) > 0
+}
+func sharedStatePath(r *record) string {
+	return filepath.Join(filepath.Dir(recordPath), "egress-"+r.Generation+".json")
+}
+
+// Run the selected image's Connector in the actual borrowed namespace.
+// External cleanup may have no configuration or previous /run directory.
+func sharedEgressCommand(r *record, operation string) error {
+	if !sharedEgress(r) {
+		return nil
+	}
+	args := []string{connector, "egress", "shared", operation, "--state", sharedStatePath(r)}
+	if operation != "cleanup" {
+		args = append(args, "--config", egressConfigPath)
+	}
+	if localEgress(r) {
+		args = append([]string{"ip", "netns", "exec", r.Egress.Link.GatewayNS}, args...)
+	}
+	return execute(args[0], args[1:]...)
+}
+
 func sameEgress(a, b *egressRecord) bool { return reflect.DeepEqual(a, b) }
 func localEgress(r *record) bool         { return r.Egress != nil && r.Egress.Link != nil }
 func savedEgressLink(r *record) (string, error) {
@@ -170,9 +202,8 @@ func egressReady(r *record) error {
 		Generation uint64          `json:"configuration_generation"`
 		Disabled   map[string]bool `json:"disabled_interfaces"`
 		Shared     map[string]struct {
-			Outside string `json:"pool_interface"`
-			MTU     int    `json:"uplink_mtu"`
-			Error   string `json:"mtu_error"`
+			MTU   int    `json:"uplink_mtu"`
+			Error string `json:"mtu_error"`
 		} `json:"shared_uplinks"`
 		Interfaces []struct {
 			Up      bool `json:"up"`
@@ -210,9 +241,16 @@ func egressReady(r *record) error {
 			return fmt.Errorf("Egress interface %s requires controlled recovery", name)
 		}
 	}
+	for _, name := range r.Egress.SharedInterfaces {
+		_, geneve := status.Shared[name]
+		_, pool := status.Shared[name+"/pool"]
+		if !geneve && !pool {
+			return fmt.Errorf("missing shared Egress status for %s", name)
+		}
+	}
 	for name, s := range status.Shared {
-		if s.Outside != "" && (s.MTU < 68 || s.Error != "") {
-			return fmt.Errorf("shared Pool %s has no confirmed path MTU: %s", name, s.Error)
+		if s.MTU < 68 || s.Error != "" {
+			return fmt.Errorf("shared Egress %s has no confirmed path MTU: %s", name, s.Error)
 		}
 	}
 	for _, port := range status.Interfaces {
