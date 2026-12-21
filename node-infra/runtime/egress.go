@@ -3,6 +3,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,12 +63,38 @@ func readEgressMetadata(data []byte) (egressMetadata, error) {
 	return result, err
 }
 
+// These files may not exist when the deployment preflight runs.
+func reservedLinkComponent(name string) bool {
+	switch name {
+	case filepath.Base(recordPath), "egress-link.json", ".lock":
+		return true
+	}
+	const prefix, suffix = "egress-", ".json"
+	if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
+		return false
+	}
+	generation, err := hex.DecodeString(name[len(prefix) : len(name)-len(suffix)])
+	return err == nil && len(generation) == 16
+}
+
+func linkRelativePath(root, dir string) (string, error) {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsAbs(dir) || rel == "." || !filepath.IsLocal(rel) || strings.Contains(dir+"/", "/../") {
+		return "", errors.New("local Egress state_dir must be inside the retained node recovery directory")
+	}
+	return rel, nil
+}
+
 // Keep the exact config spelling in the record. Inspect existing components
 // before allowing prepare to create directories below the recovery root.
 func validateLinkStateDir(root, dir string) error {
-	rel, err := filepath.Rel(root, dir)
-	if err != nil || !filepath.IsAbs(dir) || rel == "." || !filepath.IsLocal(rel) || strings.Contains(dir+"/", "/../") {
-		return errors.New("local Egress state_dir must be inside the retained node recovery directory")
+	rel, err := linkRelativePath(root, dir)
+	if err != nil {
+		return err
+	}
+	first, _, _ := strings.Cut(rel, "/")
+	if reservedLinkComponent(first) {
+		return fmt.Errorf("local Egress state_dir conflicts with reserved recovery file %s", first)
 	}
 	path := root
 	for _, part := range strings.Split(rel, "/") {
@@ -81,6 +108,12 @@ func validateLinkStateDir(root, dir string) error {
 		}
 		if !info.IsDir() {
 			return errors.New("local Egress state_dir must not traverse a symlink or file")
+		}
+		if path == filepath.Clean(dir) {
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
+				return errors.New("local Egress state_dir must be a private directory owned by the current user")
+			}
 		}
 	}
 	return nil
@@ -209,7 +242,79 @@ func savedEgressLink(r *record) (string, error) {
 	}
 	return path, nil
 }
+
+// Before state_dir validation, prepare could publish the outer handles
+// then fail to create its lock below an existing recovery file. That file
+// cannot contain a pair record. Only recover this case if there is no
+// recorded transit, switch pin or endpoint in any retained namespace.
+func blockedInitialPair(r *record) (bool, error) {
+	if r.Schema < 2 || r.Egress.Link.StateDir == "" || (r.State != "preparing" && r.State != "releasing" && r.State != "stopped") ||
+		r.Transit.MAC != "" || r.Transit.OriginalIfindex != 0 {
+		return false, nil
+	}
+	root := filepath.Dir(recordPath)
+	rel, err := linkRelativePath(root, r.Egress.Link.StateDir)
+	if err != nil {
+		return false, err
+	}
+	first, _, _ := strings.Cut(rel, "/")
+	if !reservedLinkComponent(first) {
+		return false, nil
+	}
+	info, err := os.Lstat(filepath.Join(root, first))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.IsDir() {
+		// An older, non-colliding generation may have a real pair record here.
+		return false, nil
+	}
+	if !info.Mode().IsRegular() {
+		return false, errors.New("unexpected type for reserved local Egress path")
+	}
+	if _, err := os.Lstat(filepath.Join(bpfRoot, r.SwitchName)); !errors.Is(err, os.ErrNotExist) {
+		return false, errors.New("cannot confirm absence of the local switch")
+	}
+	main, moved, h, err := lookupTransit(r)
+	if h != nil {
+		defer h.Close()
+	}
+	if err != nil {
+		return false, err
+	}
+	if main != nil || moved != nil {
+		return false, errors.New("unexpected local transit during initial recovery")
+	}
+	ns, err := netns.GetFromName(r.Egress.Link.GatewayNS)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer ns.Close()
+	peer, err := netlink.NewHandleAt(ns)
+	if err != nil {
+		return false, err
+	}
+	defer peer.Close()
+	_, err = peer.LinkByName(r.Egress.Link.Gateway)
+	var missing netlink.LinkNotFoundError
+	if !errors.As(err, &missing) {
+		return false, errors.New("cannot confirm absence of local Gateway endpoint")
+	}
+	return true, nil
+}
+
 func egressLinkCommand(r *record, operation string) error {
+	if operation == "uninstall" {
+		if blocked, err := blockedInitialPair(r); err != nil || blocked {
+			return err
+		}
+	}
 	path, err := savedEgressLink(r)
 	if err != nil {
 		return err
@@ -219,6 +324,9 @@ func egressLinkCommand(r *record, operation string) error {
 func verifyEgressLink(r *record) error {
 	if !localEgress(r) || r.State == "releasing" {
 		return nil
+	}
+	if blocked, err := blockedInitialPair(r); err != nil || blocked {
+		return err
 	}
 	if _, err := os.Stat(filepath.Join(r.Egress.Link.StateDir, "state.json")); errors.Is(err, os.ErrNotExist) && r.State == "preparing" {
 		return nil

@@ -12,12 +12,21 @@ func TestLinkStateDir(t *testing.T) {
 	if err := os.Symlink(root, filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	for _, suffix := range []string{"/nested/hosting/", "/nested//hosting", "/nested/./hosting", "/nested/with space"} {
+	if err := os.Mkdir(filepath.Join(root, "public"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "public"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "private"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"/private/", "/public/subdir", "/nested/connector.json", "/egress-link", "/nested/hosting/", "/nested//hosting", "/nested/./hosting", "/nested/with space"} {
 		if err := validateLinkStateDir(root, root+suffix); err != nil {
 			t.Fatal(suffix, err)
 		}
 	}
-	for _, suffix := range []string{"", "/x/../dir", "/../another", "/linked/dir"} {
+	for _, suffix := range []string{"", "/x/../dir", "/../another", "/linked/dir", "/public", "/connector.json", "/connector.json/sub", "//./egress-link.json/custom", "/egress-link.json", "/.lock", "/.lock/file", "/egress-0123456789abcdef0123456789abcdef.json/custom"} {
 		if err := validateLinkStateDir(root, root+suffix); err == nil {
 			t.Fatal(suffix, "accepted")
 		}
