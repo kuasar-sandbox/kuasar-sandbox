@@ -530,6 +530,46 @@ class Instance:
             require(path.is_file(), 'invalid reboot Gateway journal')
             return hash_bytes(path.read_bytes())
 
+        def local_pair(raw):
+            record = json.loads(raw)
+            link = (record.get('egress') or {}).get('link')
+            if link is None:
+                return None
+            root = Path('/run/node-infra/recovery')
+            location = link.get('state_dir') or str(root / 'egress-link')
+            directory = Path(location)
+            require(directory != root and root in directory.parents and '..' not in directory.parts
+                    and str(directory) == location, 'invalid local pair archive directory')
+            path = self.recovery / directory.relative_to(root) / 'state.json'
+            safe_path(str(path))
+            return path
+
+        def pair_identity(path, raw):
+            require(not path.is_symlink(), 'linked local pair state')
+            if not path.exists():
+                return None
+            info = path.lstat()
+            require(path.is_file() and info.st_nlink == 1 and info.st_uid == os.geteuid(),
+                    'invalid local pair state file')
+            data = path.read_bytes()
+            state, record = json.loads(data), json.loads(raw)
+            link = record['egress']['link']
+            require(state.get('config') == link and isinstance(state.get('installed'), bool),
+                    'local pair configuration changed')
+            # Match the recorded namespaces only. Never open a namespace from the new boot.
+            primary = record.get('main_netns_inode')
+            gateways = [ns for ns in record.get('namespaces', []) if ns['name'] == link.get('gateway_netns')]
+            owner = state.get('Owner', {})
+            gateway = state.get('Gateway', {})
+            require(primary and owner.get('inode') == primary and len(gateways) == 1
+                    and owner.get('dev') and owner['dev'] == gateways[0].get('device'),
+                    'local pair owner differs')
+            if state['installed'] or gateway.get('inode'):
+                ns = gateways[0]
+                require(ns.get('inode') and ns.get('device') and gateway.get('inode') == ns['inode']
+                        and gateway.get('dev') == ns['device'], 'local pair gateway differs')
+            return dict(device=info.st_dev, inode=info.st_ino, sha256=hash_bytes(data))
+
         if not history.exists():
             history.parent.mkdir(mode=0o700, exist_ok=True)
             temporary = Path(tempfile.mkdtemp(prefix='.' + applied['generation'] + '-', dir=history.parent))
@@ -542,6 +582,9 @@ class Instance:
                 journal = gateway_journal(raw) if raw is not None else None
                 if journal is not None and (journal.exists() or journal.is_symlink()):
                     save(temporary / 'egress-sha256.json', journal_digest(journal))
+                pair = local_pair(raw) if raw is not None else None
+                if pair is not None:
+                    save(temporary / 'egress-pair-identity.json', pair_identity(pair, raw))
                 require(not history.exists(), 'foreign reboot archive appeared')
                 temporary.rename(history)
                 sync_directory(history.parent)
@@ -561,7 +604,7 @@ class Instance:
                 'reboot archive Connector identity differs')
         if digest is not None:
             # On retry the Connector record may already be in history.
-            # Derive the only eligible file from its verified inner generation.
+            # Derive eligible files from its verified inner generation and link configuration.
             raw = archived.read_bytes()
             require(hash_bytes(raw) == digest, 'reboot Connector record changed')
             journal = gateway_journal(raw)
@@ -575,6 +618,18 @@ class Instance:
                     require(not target.exists() and not target.is_symlink(), 'duplicate reboot Gateway journal')
                     journal.rename(target)
                 require(journal_digest(target) == expected, 'reboot archive Gateway identity differs')
+            pair = local_pair(raw)
+            if pair is not None:
+                target = history / 'egress-pair.json'
+                expected = json_file(history / 'egress-pair-identity.json')
+                current = pair_identity(pair, raw)
+                if current is not None:
+                    require(expected == current, 'reboot local pair state changed')
+                    require(not target.exists() and not target.is_symlink(), 'duplicate local pair state')
+                    pair.rename(target)
+                require(pair_identity(target, raw) == expected, 'reboot archive local pair identity differs')
+                if expected is not None:
+                    sync_directory(pair.parent)
         sync_directory(history)
         sync_directory(history.parent)
         if self.recovery.exists():

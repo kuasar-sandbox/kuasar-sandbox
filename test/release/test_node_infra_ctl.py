@@ -354,6 +354,72 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(ctl.json_file(history / 'egress-sha256.json'), ctl.hash_bytes(archived.read_bytes()))
                 self.assertEqual(ctl.json_file(other), {'Bindings': ['different']})
 
+    def test_reboot_archives_local_pair_in_its_original_generation(self):
+        for suffix in ('egress-link', 'nested/hosting'):
+            with self.subTest(suffix=suffix):
+                node = ctl.Instance(suffix.split('/')[-1])
+                node.directory.mkdir()
+                applied = dict(schema=1, state='running', owner='ours', generation='old',
+                               boot_id='old-boot', tool=str(Path(ctl.__file__).resolve()))
+                ctl.save(node.applied, applied)
+                link = dict(state_dir='/run/node-infra/recovery/' + suffix, gateway_netns='egress',
+                            name='local', transit='egress-tx', gateway='egress-rx')
+                gen = '3' * 32
+                ctl.save(node.connector, dict(generation=gen, main_netns_inode=123,
+                         namespaces=[dict(name='egress', device=4, inode=456)],
+                         egress=dict(link=link, shared_interfaces=['out0'])))
+                local = node.recovery / suffix / 'state.json'
+                ctl.save(local, dict(config=link, installed=True, Owner=dict(dev=4, inode=123),
+                                     Gateway=dict(dev=4, inode=456)))
+                other = node.recovery / 'other/state.json'
+                ctl.save(other, {'name': 'unrelated'})
+                journal = node.recovery / ('egress-' + gen + '.json')
+                ctl.save(journal, {'Bindings': ['out0']})
+                history = node.directory / 'history/old'
+                rename = Path.rename
+
+                def interrupt(source, target):
+                    result = rename(source, target)
+                    if source == local:
+                        raise SystemExit('after pair state rename')
+                    return result
+
+                with patch.object(node, 'installed', return_value={'owner': 'ours'}), \
+                     patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                     patch.object(ctl, 'run') as command:
+                    with patch.object(Path, 'rename', interrupt), self.assertRaises(SystemExit):
+                        node.recover()
+                    self.assertEqual(ctl.json_file(node.applied)['state'], 'running')
+                    # Even an identical copy is not the same file on a retry.
+                    archived = history / 'egress-pair.json'
+                    original = history / 'kept'
+                    archived.rename(original)
+                    archived.write_bytes(original.read_bytes())
+                    with self.assertRaisesRegex(ValueError, 'pair identity differs'):
+                        node.recover()
+                    self.assertEqual(ctl.json_file(node.applied)['state'], 'running')
+                    original.replace(archived)
+                    node.recover()
+                    node.recover()
+                    command.assert_not_called()
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+                self.assertFalse(local.exists())
+                self.assertFalse(journal.exists())
+                self.assertEqual(ctl.json_file(other), {'name': 'unrelated'})
+                self.assertTrue(ctl.json_file(history / 'egress-pair.json')['installed'])
+                self.assertTrue((history / journal.name).exists())
+
+    def test_reboot_rejects_foreign_local_pair(self):
+        pair = self.node.recovery / 'egress-link/state.json'
+        ctl.save(pair, dict(config={'name': 'another'}, installed=True))
+        for path in ('/run/node-infra/recovery/egress-link', '/run/node-infra/recovery/../other', '/tmp/other'):
+            with self.subTest(path=path):
+                ctl.save(self.node.connector, dict(egress=dict(link=dict(state_dir=path, name='local'))))
+                with self.assertRaises(ValueError):
+                    self.node.archive_boot({'generation': 'old'})
+                self.assertTrue(pair.is_file())
+                self.assertTrue(self.node.connector.is_file())
+
     def test_reboot_archive_rejects_unverified_journal_path(self):
         applied = {'generation': 'old'}
         generation = 'a' * 32

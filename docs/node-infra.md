@@ -628,7 +628,9 @@ After a hard stop the original image uses the retained namespace and recorded
 program and device identities to remove its filters and private pairs before
 releasing the local pair. The original device can stay DOWN for cleanup.
 After a host reboot, recovery archives the matching generation's journal with
-the Connector record and verifies both digests. If an identity differs, preserve the handles and
+the Connector record and verifies both digests. For a local pair, recovery also
+checks the recorded configuration, namespace identities, file identity and
+digest before archiving `state.json`. If an identity differs, preserve the handles and
 restore the original device before retrying recovery. Never remove an interface
 by name alone.
 
