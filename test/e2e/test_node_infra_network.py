@@ -123,6 +123,15 @@ class FixtureNetworkTests(unittest.TestCase):
                             self.assertIn(('ip', 'link', 'set', node.name + '1h', 'netns', node.gateway), calls)
                             self.assertIn(tuple(node.network + ['link', 'set', node.transit_name, 'mtu', '1600']), calls)
 
+    def test_provider_filter_identity_includes_nested_and_flat_program_ids(self):
+        header = {'kind': 'bpf', 'protocol': 'ip', 'pref': 1, 'chain': 0}
+        for fields in ({'prog': {'id': 42}, 'bpf_name': 'ch1'}, {'id': 42, 'name': 'ch1'}):
+            output = json.dumps([header, header | {'options': fields}])
+            with patch.object(subject, 'command', return_value=SimpleNamespace(stdout=output)):
+                summary, live = subject.ingress_filters('fixture', 'out0')
+            self.assertIsNone(summary['id'])
+            self.assertEqual((live['pref'], live['id'], live['name']), (1, 42, 'ch1'))
+
     def test_native_gateway_metadata_does_not_create_a_linux_gateway(self):
         node = self.node(transit=False)
         node.fixture.template = 'guest'

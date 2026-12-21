@@ -9,7 +9,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from node_infra import command, require, wait_for, write_json
+from node_infra import command, ingress_filters, require, wait_for, write_json
 
 
 def target(ready, report_port=False):
@@ -107,11 +107,7 @@ class ExternalEgress:
                         for row in rows]
             result[label] = rows
         if self.shared and namespace == self.name:
-            filters = json.loads(command('ip', 'netns', 'exec', namespace, 'tc', '-j', 'filter',
-                                         'show', 'dev', 'out0', 'ingress').stdout)
-            result['filters'] = [{k: row.get(k) for k in ('kind', 'protocol', 'pref', 'chain')} |
-                                 {k: row.get('options', {}).get(k) for k in ('handle', 'id', 'name')}
-                                 for row in filters]
+            result['filters'] = ingress_filters(namespace, 'out0')
         result['rules'] = command('ip', 'netns', 'exec', namespace, 'nft', '-s', 'list', 'ruleset').stdout
         return result
 

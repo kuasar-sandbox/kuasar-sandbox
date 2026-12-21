@@ -956,6 +956,21 @@ def deploy_case(fixture):
     shared_identity_cases(shared)
 
 
+def ingress_filters(namespace, device):
+    rows = json.loads(command('ip', 'netns', 'exec', namespace, 'tc', '-j', 'filter',
+                              'show', 'dev', device, 'ingress').stdout)
+    filters = []
+    for row in rows:
+        options = row.get('options', {})
+        # iproute2 can nest BPF identity under prog. The classifier
+        # summary row has no program and must not count as a live hook.
+        program = options.get('prog', {})
+        filters.append({key: row.get(key) for key in ('kind', 'protocol', 'pref', 'chain')} |
+                       {'handle': options.get('handle'), 'id': program.get('id', options.get('id')),
+                        'name': options.get('bpf_name', options.get('name'))})
+    return filters
+
+
 def shared_identity_cases(node):
     """Keep the original hook on a renamed or readdressed fixture veth."""
     require(node.shared and not node.host, 'requires a private borrowed transit fixture')
@@ -965,8 +980,7 @@ def shared_identity_cases(node):
     def tc(*args):
         return command('ip', 'netns', 'exec', node.netns, 'tc', *args)
     def hooks(name):
-        rows = json.loads(tc('-j', 'filter', 'show', 'dev', name, 'ingress').stdout)
-        return [(r['kind'], r['pref'], r.get('options', {}).get('id')) for r in rows]
+        return ingress_filters(node.netns, name)
     def snapshot():
         devices = json.loads(ip('-j', '-4', 'addr', 'show').stdout)
         routes = json.loads(ip('-j', '-4', 'route', 'show', 'table', 'all').stdout)
@@ -981,7 +995,7 @@ def shared_identity_cases(node):
     baseline = hooks(dev)
     for kind in ('mac', 'rename'):
         node.start()
-        require(any(row[0] == 'bpf' for row in hooks(dev)), 'fixture lacks live Worker ingress')
+        require(any(f['kind'] == 'bpf' and f['id'] for f in hooks(dev)), 'fixture lacks live Worker ingress')
         original = dev
         replacement = None
         try:

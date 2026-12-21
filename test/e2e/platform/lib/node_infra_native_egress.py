@@ -136,7 +136,13 @@ def shared_case(fixture, node_type):
             journal = recovery / f'egress-{generation}.json'
             saved = json.loads(journal.read_text())
             require(saved['Owners'][0]['Namespace'] == provider.before[provider.name]['inode']
-                    and saved['Bindings'][0]['Filter'] > 0, 'gateway state missing from recovery')
+                    and len(saved['Bindings']) == 1, 'gateway state missing from recovery')
+            binding = saved['Bindings'][0]
+            live = provider.snapshot_plane(provider.name)
+            require(any(f['kind'] == 'bpf' and f['id'] == binding['Filter']
+                        and f['pref'] == binding['FilterPriority'] for f in live['filters']),
+                    'retained filter does not match live provider ingress')
+            write_json(fixture.output / f'shared-live-{cycle}.json', live)
             node.stop(hard=True)
             require(not journal.exists(), 'gateway journal remains after external recovery')
             provider.unchanged(f'shared-kill-{cycle}')
