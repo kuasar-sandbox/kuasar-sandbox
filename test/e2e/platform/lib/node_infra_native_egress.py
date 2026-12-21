@@ -126,6 +126,20 @@ def shared_case(fixture, node_type):
                 node.execute('systemctl', 'restart', 'connector-egress.service')
                 wait_for('same shared gateway recovers', lambda: node.status()['ready'])
                 provider.traffic(node, guest, 'shared-restart')
+                # Drop carrier only, leaving the borrowed interface UP and
+                # the private receiver untouched throughout the outage.
+                before = provider.snapshot_plane(provider.name)['filters']
+                target = ['ip', '-n', provider.target, 'link', 'set', 'target0']
+                command(*target, 'down')
+                try:
+                    wait_for('shared Pool carrier down', lambda: not node.status()['ready'])
+                    link = json.loads(command('ip', '-n', provider.name, '-j', 'link', 'show', 'out0').stdout)[0]
+                    require('UP' in link['flags'] and 'LOWER_UP' not in link['flags'], 'uplink mismatch during outage')
+                finally:
+                    command(*target, 'up')
+                wait_for('shared Pool carrier recovers', lambda: node.status()['ready'])
+                require(provider.snapshot_plane(provider.name)['filters'] == before, 'carrier change replaced TC')
+                provider.traffic(node, guest, 'shared-carrier-restored')
             recovery = node.data / 'recovery'
             record = json.loads((recovery / 'connector.json').read_text())
             require(record['schema'] == 3 and record['egress']['shared_interfaces'] == ['out0'],
@@ -143,7 +157,21 @@ def shared_case(fixture, node_type):
                         and f['pref'] == binding['FilterPriority'] for f in live['filters']),
                     'retained filter does not match live provider ingress')
             write_json(fixture.output / f'shared-live-{cycle}.json', live)
-            node.stop(hard=True)
+            if cycle == 1:
+                command('ip', '-n', provider.name, 'link', 'set', 'out0', 'down')
+            try:
+                # RetainedDockerNode.stop invokes host recovery twice.
+                node.stop(hard=True)
+                if cycle == 1:
+                    restored = provider.snapshot_plane(provider.name)
+                    out = next(link for link in restored['links'] if link['ifname'] == 'out0')
+                    require('UP' not in out['flags'] and out['ifindex'] == binding['Main']['Index'] and
+                            restored['filters'] == provider.before[provider.name]['filters'],
+                            'recovery changed the DOWN provider or left an owned hook')
+            finally:
+                if cycle == 1:
+                    command('ip', '-n', provider.name, 'link', 'set', 'out0', 'up')
+                    provider.wait_original_uplink()
             require(not journal.exists(), 'gateway journal remains after external recovery')
             provider.unchanged(f'shared-kill-{cycle}')
 

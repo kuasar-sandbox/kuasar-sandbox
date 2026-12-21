@@ -949,6 +949,7 @@ def deploy_case(fixture):
     shared.write_marker(guest)
     shared.assert_native_exec(guest)
     shared.assert_transit(guest)
+    shared_api_restart(shared, guest)
     for memory in (True, False):
         shared.assert_restored(guest, memory=memory)
         shared.assert_transit(guest)
@@ -969,6 +970,61 @@ def ingress_filters(namespace, device):
                        {'handle': options.get('handle'), 'id': program.get('id', options.get('id')),
                         'name': options.get('bpf_name', options.get('name'))})
     return filters
+
+
+def shared_api_restart(node, guest):
+    """Stop the real API while a guest and the network unit remain live."""
+    require(node.shared and not node.host, 'shared API restart needs a private fixture')
+    unit = 'connector-vswitch.service'
+    token = node.state(guest)
+    ctl = '/opt/node-infra/bin/connector-ctl'
+    slots = json.loads(node.execute(ctl, 'vswitch', 'show', 'slots', 'sw0').stdout)
+    active, = [s for s in slots if s['allocated'] and s['inner_ip'] == '10.231.0.2']
+    port = node.geneve_base + active['slot_id']
+
+    def identity():
+        hooks = [f for f in ingress_filters(node.netns, node.transit_name) if f['kind'] == 'bpf' and f['id']]
+        require(hooks, 'shared ingress classifier absent')
+        pins = node.execute('stat', '-Lc', '%i', '/sys/fs/bpf/sw0').stdout.strip()
+        instances = node.execute('systemctl', 'show', 'node-infra-network.service',
+                                 '-p', 'InvocationID', '--value').stdout.strip()
+        require(instances, 'network unit is no longer active')
+        return {'ingress': hooks, 'pins': pins, 'network_unit': instances}
+
+    def held():
+        command('ip', 'netns', 'exec', node.netns, sys.executable, '-c', """
+import errno, socket, sys
+for port in sorted({int(sys.argv[2]), int(sys.argv[3])}):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind((sys.argv[1], port))
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+        else:
+            raise AssertionError(f'Geneve port {port} was released')
+""", node.transit, node.geneve_base, port)
+
+    before = identity()
+    held()
+    node.execute('systemctl', 'stop', unit)
+    require(node.execute('systemctl', 'is-active', unit, check=False).stdout.strip() == 'inactive',
+            'API unit did not stop')
+    held()
+    require(identity() == before, 'API stop changed the network unit, switch or TC program')
+    # Requires= can stop the management units together with their API.
+    node.execute('systemctl', 'start', unit, 'node-conductor.service', 'node-proxy.service')
+    wait_for('shared API readiness', lambda: node.status()['ready'])
+    wait_for('guest after shared API restart', lambda: node.api('GET', '/sandboxes/' + guest['sandboxID']))
+    held()
+    require(identity() == before, 'API restart replaced network resources')
+    current = json.loads(node.execute(ctl, 'vswitch', 'show', 'slots', 'sw0').stdout)
+    require(active in current, 'API restart changed guest attachment')
+    after = node.state(guest)
+    require((after['token'], after['boot_id']) == (token['token'], token['boot_id']),
+            'shared API restart replaced the guest')
+    node.assert_transit(guest)
+    write_json(node.fixture.output / node.name / 'shared-api-restart.json', dict(before, guest_port=port))
 
 
 def shared_identity_cases(node):
