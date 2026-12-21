@@ -62,6 +62,30 @@ func readEgressMetadata(data []byte) (egressMetadata, error) {
 	return result, err
 }
 
+// Keep the exact config spelling in the record. Inspect existing components
+// before allowing prepare to create directories below the recovery root.
+func validateLinkStateDir(root, dir string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsAbs(dir) || rel == "." || !filepath.IsLocal(rel) || strings.Contains(dir+"/", "/../") {
+		return errors.New("local Egress state_dir must be inside the retained node recovery directory")
+	}
+	path := root
+	for _, part := range strings.Split(rel, "/") {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return errors.New("local Egress state_dir must not traverse a symlink or file")
+		}
+	}
+	return nil
+}
+
 func describeEgress(r *record) (*egressRecord, error) {
 	data, err := os.ReadFile(egressConfigPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -121,9 +145,8 @@ func describeEgress(r *record) (*egressRecord, error) {
 	if link.StateDir == "" {
 		link.StateDir = filepath.Join(stateRoot, "egress-link")
 	}
-	relative, err := filepath.Rel(stateRoot, link.StateDir)
-	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, "../") || !filepath.IsAbs(link.StateDir) {
-		return nil, errors.New("local Egress state_dir must be inside the retained node recovery directory")
+	if err := validateLinkStateDir(stateRoot, link.StateDir); err != nil {
+		return nil, err
 	}
 	if link.GatewayRuntimeDir != result.RuntimeDir {
 		return nil, errors.New("local Egress runtime directory mismatch")

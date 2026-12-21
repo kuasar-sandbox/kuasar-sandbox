@@ -355,9 +355,10 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(ctl.json_file(other), {'Bindings': ['different']})
 
     def test_reboot_archives_local_pair_in_its_original_generation(self):
-        for suffix in ('egress-link', 'nested/hosting'):
+        for index, suffix in enumerate(('egress-link', 'nested/hosting', 'nested/hosting/',
+                                        'nested//hosting', 'nested/./hosting', 'nested/with space')):
             with self.subTest(suffix=suffix):
-                node = ctl.Instance(suffix.split('/')[-1])
+                node = ctl.Instance('pair' + str(index))
                 node.directory.mkdir()
                 applied = dict(schema=1, state='running', owner='ours', generation='old',
                                boot_id='old-boot', tool=str(Path(ctl.__file__).resolve()))
@@ -412,7 +413,9 @@ class DeploymentTests(unittest.TestCase):
     def test_reboot_rejects_foreign_local_pair(self):
         pair = self.node.recovery / 'egress-link/state.json'
         ctl.save(pair, dict(config={'name': 'another'}, installed=True))
-        for path in ('/run/node-infra/recovery/egress-link', '/run/node-infra/recovery/../other', '/tmp/other'):
+        (self.node.recovery / 'redirect').symlink_to(pair.parent, target_is_directory=True)
+        for path in ('/run/node-infra/recovery/egress-link', '/run/node-infra/recovery/../other',
+                     '/run/node-infra/recovery/redirect', '/run/node-infra/recovery/a/../b', '/tmp/other'):
             with self.subTest(path=path):
                 ctl.save(self.node.connector, dict(egress=dict(link=dict(state_dir=path, name='local'))))
                 with self.assertRaises(ValueError):

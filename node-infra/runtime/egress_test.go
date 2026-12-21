@@ -1,7 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestLinkStateDir(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink(root, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"/nested/hosting/", "/nested//hosting", "/nested/./hosting", "/nested/with space"} {
+		if err := validateLinkStateDir(root, root+suffix); err != nil {
+			t.Fatal(suffix, err)
+		}
+	}
+	for _, suffix := range []string{"", "/x/../dir", "/../another", "/linked/dir"} {
+		if err := validateLinkStateDir(root, root+suffix); err == nil {
+			t.Fatal(suffix, "accepted")
+		}
+	}
+}
 
 func TestEgressDeploymentMetadataUsesYAMLAndJSON(t *testing.T) {
 	for _, input := range []string{

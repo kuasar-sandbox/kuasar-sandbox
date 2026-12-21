@@ -537,11 +537,13 @@ class Instance:
                 return None
             root = Path('/run/node-infra/recovery')
             location = link.get('state_dir') or str(root / 'egress-link')
-            directory = Path(location)
-            require(directory != root and root in directory.parents and '..' not in directory.parts
-                    and str(directory) == location, 'invalid local pair archive directory')
+            # Match filepath.Join for addressing only. The original spelling
+            # remains part of the saved Connector and pair identities.
+            require(isinstance(location, str) and location.startswith('/'), 'invalid local pair archive directory')
+            directory = Path('/' + location.lstrip('/'))
+            require(root in directory.parents and '..' not in directory.parts, 'invalid local pair archive directory')
             path = self.recovery / directory.relative_to(root) / 'state.json'
-            safe_path(str(path))
+            require(path.resolve() == path, 'linked local pair archive path')
             return path
 
         def pair_identity(path, raw):
