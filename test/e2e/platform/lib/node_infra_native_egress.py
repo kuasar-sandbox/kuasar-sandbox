@@ -112,7 +112,13 @@ def shared_case(fixture, node_type):
     node = None
     try:
         node = node_type(fixture, 0, transit=False)
-        configure_native(node, provider)
+        config, _ = configure_native(node, provider)
+        # The native decoder accepts a single case variant. Service startup
+        # must consume the validated record, including on a gateway restart.
+        path = config / 'link.json'
+        link = json.loads(path.read_text())
+        link['Gateway_NetNS'] = link.pop('gateway_netns')
+        write_json(path, link)
         generations = []
         for cycle in range(2):
             node.start()
@@ -144,6 +150,8 @@ def shared_case(fixture, node_type):
             record = json.loads((recovery / 'connector.json').read_text())
             require(record['schema'] == 3 and record['egress']['shared_interfaces'] == ['out0'],
                     'missing shared Egress deployment identity')
+            require(record['egress']['link']['gateway_netns'] == 'egress',
+                    'missing canonical gateway namespace')
             generation = record['generation']
             require(generation not in generations, 'reused a recovery generation')
             generations.append(generation)

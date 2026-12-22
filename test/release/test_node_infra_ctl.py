@@ -265,6 +265,76 @@ class DeploymentTests(unittest.TestCase):
                 self.node.recover()
             execute.assert_called_once_with(applied['tool'], [applied['tool'], 'recover', '--name', 'test'])
 
+    def test_recovery_keeps_original_tool_image_and_nonempty_mounts(self):
+        for adapter in (ctl.Instance, ctl.DockerInstance):
+            for mount in ('netns', 'bpf'):
+                with self.subTest(runtime=adapter.runtime, mount=mount):
+                    self.check_retained_cleanup(adapter, mount)
+
+    def check_retained_cleanup(self, adapter, mount):
+        node = adapter(adapter.runtime + '-' + mount)
+        node.lock_fd = -1  # No subprocess runs in this command-selection test.
+        primary = node.run / 'primary'
+        tool = '/opt/old/bin/node-infra-ctl'
+        old, new = 'sha256:' + '1' * 64, 'sha256:' + '2' * 64
+        ctl.save(node.run / 'owner.json', {'owner': 'ours', 'generation': 'g1'})
+        primary.touch()
+        ctl.save(node.applied, dict(schema=1, state='prepared', owner='ours', generation='g1',
+                                    boot_id=ctl.boot_id(), runtime=node.runtime, tool=tool, image=old,
+                                    mounts={}, primary_inode=primary.stat().st_ino))
+        ctl.save(node.connector, {'state': 'prepared'})
+        leftover = node.run / mount / 'gw-data'
+        leftover.mkdir(parents=True)
+        installed = dict(owner='ours', image=new)
+        with patch.object(node, 'installed', return_value=installed), \
+             patch.object(ctl.os, 'execv', side_effect=SystemExit) as execute:
+            with self.assertRaises(SystemExit):
+                node.recover()
+            args = [tool, 'recover', '--name', node.name]
+            if node.runtime == 'docker':
+                args += ['--runtime', 'docker']
+            execute.assert_called_once_with(tool, args)
+
+        helpers = {}
+        creates = []
+
+        def inspect(kind, identity):
+            if kind == 'image':
+                self.assertEqual(identity, old)
+                return {'Id': old}
+            return helpers.get(identity)
+
+        def command(runtime, operation, *args, **kwargs):
+            self.assertEqual(runtime, node.runtime)
+            if operation == 'create':
+                creates.append(args)
+                self.assertIn(old, args)
+                self.assertNotIn(new, args)
+                self.assertIn('cleanup', args)
+                labels = dict(args[i+1].split('=', 1) for i, v in enumerate(args) if v == '--label')
+                helpers[args[args.index('--name')+1]] = dict(Id='id', Image=old, Config=dict(Labels=labels))
+            elif operation == 'start':
+                ctl.save(node.connector, {'state': 'cleaned'})
+            else:
+                self.assertEqual(operation, 'rm')
+                helpers.clear()
+
+        with patch.object(ctl, '__file__', tool), patch.object(node, 'installed', return_value=installed), \
+             patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+             patch.object(ctl, 'mount_at', return_value=None), patch.object(node, 'inspect', side_effect=inspect), \
+             patch.object(ctl, 'run', side_effect=command):
+            for _ in range(2):
+                with self.assertRaisesRegex(ValueError, 'owned recovery resources remain'):
+                    node.recover()
+                self.assertTrue(leftover.is_dir())
+                self.assertNotEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+            leftover.rmdir()
+            node.recover()
+            node.recover()
+        self.assertEqual(len(creates), 3)
+        self.assertFalse(node.run.exists())
+        self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+
     def test_live_consumer_failure_retains_every_recovery_input(self):
         applied = {'schema': 1, 'state': 'running', 'owner': 'ours', 'tool': str(Path(ctl.__file__).resolve())}
         ctl.save(self.node.applied, applied)

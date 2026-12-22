@@ -150,6 +150,14 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 			dir = filepath.Join(target, rel)
 		}
 	}
+	// The outer deployment can release these mounts only when empty.
+	// Even a new, unrelated directory would strand the generation.
+	dir = filepath.Clean(dir)
+	for _, mount := range []string{namespaceRoot, bpfRoot} {
+		if dir == mount || firstChild(mount, dir) != "" {
+			return fmt.Errorf("Egress runtime_dir overlaps reserved recovery mount %s", mount)
+		}
+	}
 	if path := runtimeBlocker(root, dir, ""); path != "" {
 		return fmt.Errorf("Egress runtime_dir conflicts with retained file %s", path)
 	}

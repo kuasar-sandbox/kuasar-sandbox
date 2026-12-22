@@ -43,8 +43,9 @@ case "${1:-}" in
             generation=$(jq -er '.generation' "$record")
             extra=(--shared-state "/run/node-infra/recovery/egress-$generation.json")
         fi
-        if [[ -f /etc/connector-egress/link.json ]]; then
-            gateway_ns=$(jq -er '.gateway_netns' /etc/connector-egress/link.json)
+        # check compared the parsed configuration with this canonical record.
+        gateway_ns=$(jq -er 'if .egress.link == null then "" else .egress.link.gateway_netns | select(type == "string" and length > 0) end' "$record")
+        if [[ -n "$gateway_ns" ]]; then
             exec ip netns exec "$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         fi
         exec connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -85,6 +86,14 @@ func TestLocalLinkPreflight(t *testing.T) {
 	if err != nil || link.StateDir != filepath.Join(root, "egress-link") {
 		t.Fatalf("default state: %+v %v", link, err)
 	}
+	alternate := bytes.Replace(encode(valid), []byte("gateway_netns"), []byte("Gateway_NetNS"), 1)
+	canonical, err := parseLocalLink(r, alternate, root, runtimeDir)
+	if err != nil || canonical.GatewayNS != valid.GatewayNS || !bytes.Contains(encode(*canonical), []byte(`"gateway_netns":"gw"`)) {
+		t.Fatalf("canonical gateway: %+v %v", canonical, err)
+	}
+	if _, err := parseLocalLink(r, append([]byte(`{"gateway_netns":"gw",`), alternate[1:]...), root, runtimeDir); err == nil {
+		t.Fatal("accepted duplicate gateway names")
+	}
 	for _, edit := range []func(*egressLink){
 		func(c *egressLink) { c.Name = "_local" },
 		func(c *egressLink) { c.Gateway = "abcdefghijklmnop" },
@@ -123,6 +132,23 @@ func TestGatewayRuntimePaths(t *testing.T) {
 	}
 	if err := os.Symlink(root, filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
+	}
+	for _, pair := range []string{"", state} {
+		for _, mount := range []string{namespaceRoot, bpfRoot} {
+			for _, suffix := range []string{"", "//.", "/gw-data", "/a/b"} {
+				if err := validate(mount+suffix, pair); err == nil {
+					t.Errorf("accepted protected mount %s%s", mount, suffix)
+				}
+			}
+			if err := validate(mount+"-node-infra-test", pair); err != nil {
+				t.Error("adjacent path", err)
+			}
+		}
+		if target, err := filepath.EvalSymlinks("/var/run"); err == nil && target == "/run" {
+			if err := validate("/var//run/netns/./gw-data", pair); err == nil {
+				t.Error("accepted alias of namespace mount")
+			}
+		}
 	}
 	for _, name := range []string{"connector.json", "connector.json/child", "egress-link.json", ".lock/child", "egress-0123456789abcdef0123456789abcdef.json/sub", "egress-link/state.json", "egress-link//./lock/x", "egress-link/lock", "linked/custom", "gateway/../other"} {
 		if err := validate(root+"/"+name, state); err == nil {
