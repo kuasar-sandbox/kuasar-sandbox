@@ -282,12 +282,18 @@ def check_transit(descriptor, links):
     shared_egress = descriptor.get('egress', {}).get('shared_interfaces', [])
     require((shared is not None or bool(shared_egress)) == (descriptor.get('schema') == 3),
             'invalid shared transit record or shared Egress schema')
-    if local and shared_egress:
+    if local:
         gateway = local.get('gateway_netns')
         matches = [ns for ns in descriptor.get('namespaces', []) if ns.get('name') == gateway]
-        require(gateway and len(matches) == 1 and matches[0].get('external') is True and
-                matches[0].get('input_inode') and matches[0].get('input_device'),
-                'shared Egress requires an external gateway namespace')
+        if shared_egress:
+            require(gateway and len(matches) == 1 and matches[0].get('external') is True and
+                    matches[0].get('input_inode') and matches[0].get('input_device'),
+                    'shared Egress requires an external gateway namespace')
+        primary = descriptor.get('main_netns_inode')
+        for ns in matches:
+            if primary and ns.get('external'):
+                require(ns.get('input_inode') != primary,
+                        'local Egress gateway must use a distinct network namespace from the primary owner')
     if shared is not None:
         require(not transit and not local, 'shared transit cannot use a managed handoff')
         matches = [x for x in links if x['ifname'] == shared['name']]

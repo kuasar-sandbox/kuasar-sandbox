@@ -24,13 +24,14 @@ def configure_native(node, provider):
         area['pools'] = [{'name': 'public', 'interface': 'out0', 'max_connections': 64}]
         outside = {'name': 'out0', 'snat_ports': ['40000-40063']}
     write_policy(config / 'area.yaml', area)
-    write_policy(config / 'gateway.yaml', {
+    gateway = {
         'name': 'local', 'runtime_dir': '/run/connector-egress/local',
         'interfaces': [{'name': 'egress-rx', 'address': '198.18.0.1/24', 'mtu': 9000},
                        outside],
         'attachments': [{'name': 'sw0', 'interface': 'egress-rx', 'peer': ['198.18.0.2'],
                          'locator': 'port', 'inner_mtu': 1500}],
-        'area_files': ['area.yaml']})
+        'area_files': ['area.yaml']}
+    write_policy(config / 'gateway.yaml', gateway)
     write_json(config / 'link.json', {
         'name': 'local', 'owner_netns': '', 'gateway_netns': 'egress',
         'switch_netns': 'sw0-switch', 'switch': 'sw0', 'transit': 'egress-tx',
@@ -41,7 +42,7 @@ def configure_native(node, provider):
         'transit_dev': 'egress-tx', 'transit_dev_addr': '198.18.0.2/24:198.18.0.1',
         'transit_dev_mtu': 'auto', 'generation_bits': 4,
         'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': 50000})
-    return config, area
+    return config, area, gateway
 
 
 def native_case(fixture, node_type):
@@ -50,7 +51,7 @@ def native_case(fixture, node_type):
     clean = False
     try:
         node = node_type(fixture, 0, bridge=True)
-        config, area = configure_native(node, provider)
+        config, area, gateway = configure_native(node, provider)
         # Use the existing sandbox's Geneve metadata contract, without a new
         # gateway lifecycle interface. The gateway observes its first packet.
         node.start()
@@ -75,6 +76,19 @@ def native_case(fixture, node_type):
         wait_for('controlled gateway recovery', lambda: node.status()['ready'])
         provider.traffic(node, guest)
         initial = status()
+        unit = 'connector-egress.service'
+        write_policy(config / 'gateway.yaml', dict(gateway, attachments=[]))
+        try:
+            rejected = node.execute('systemctl', 'reload', unit, check=False)
+            require(rejected.returncode != 0, 'local pair accepted removal of its last attachment')
+            provider.traffic(node, guest)
+            current = status()
+            require(current['pid'] == initial['pid'] and
+                    current['configuration_generation'] == initial['configuration_generation'],
+                    'refused receiver update changed the running configuration')
+        finally:
+            write_policy(config / 'gateway.yaml', gateway)
+        print('PASS: rejected last receiver removal preserves the local generation and guest traffic', flush=True)
         area['pools'][0]['max_connections'] = 2048
         write_policy(config / 'area.yaml', area)
         node.execute('systemctl', 'reload', 'connector-egress.service')
@@ -112,7 +126,7 @@ def shared_case(fixture, node_type):
     node = None
     try:
         node = node_type(fixture, 0, transit=False)
-        config, _ = configure_native(node, provider)
+        config, _, _ = configure_native(node, provider)
         # The native decoder accepts a single case variant. Service startup
         # must consume the validated record, including on a gateway restart.
         path = config / 'link.json'

@@ -63,6 +63,26 @@ func checkFragmentOwner(worker, gateway *sharedTransit) error {
 }
 
 func preflightGateway(r *record) error {
+	var input *namespace
+	if localEgress(r) {
+		// The CLI fills MainNetNSInode after preflight. Compare the live
+		// handle here, including pairs with dedicated external exits.
+		for i := range r.Namespaces {
+			ns := &r.Namespaces[i]
+			if ns.Name != r.Egress.Link.GatewayNS || !ns.External {
+				continue
+			}
+			var current unix.Stat_t
+			if err := unix.Stat("/proc/self/ns/net", &current); err != nil {
+				return err
+			}
+			if current.Dev == ns.InputDevice && current.Ino == ns.InputInode {
+				return errors.New("local Egress gateway must use a distinct network namespace from the primary owner")
+			}
+			input = ns
+			break
+		}
+	}
 	if !sharedEgress(r) {
 		return nil
 	}
@@ -72,13 +92,6 @@ func preflightGateway(r *record) error {
 	if localEgress(r) {
 		worker = nil // A managed pair receives in a different namespace.
 		name := r.Egress.Link.GatewayNS
-		var input *namespace
-		for i := range r.Namespaces {
-			if r.Namespaces[i].Name == name && r.Namespaces[i].External {
-				input = &r.Namespaces[i]
-				break
-			}
-		}
 		if input == nil {
 			return fmt.Errorf("shared Egress requires external gateway namespace %q", name)
 		}

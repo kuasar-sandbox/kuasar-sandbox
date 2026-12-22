@@ -216,7 +216,7 @@ func describe(explicit string) (*record, error) {
 		r.Transit = transit{}
 		r.Shared = &sharedTransit{Name: cfg.TransitDev}
 	}
-	r.Egress, err = describeEgress(r)
+	r.Egress, err = describeEgress(r, cfg)
 	if err != nil {
 		return nil, err
 	}

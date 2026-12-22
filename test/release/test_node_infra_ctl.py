@@ -75,6 +75,11 @@ class DeploymentTests(unittest.TestCase):
                 ctl.check_transit(dict(managed, namespaces=inputs), [])
         managed['namespaces'] = [external]
         self.assertIsNone(ctl.check_transit(managed, []))
+        dedicated = dict(managed, schema=2, egress={'link': managed['egress']['link']})
+        for descriptor in (managed, dedicated):
+            with self.assertRaisesRegex(ValueError, 'distinct network namespace'):
+                ctl.check_transit(dict(descriptor, main_netns_inode=123), [])
+            self.assertIsNone(ctl.check_transit(dict(descriptor, main_netns_inode=124), []))
         with self.assertRaises(ValueError):
             ctl.check_transit(managed, [{'ifname': 'egress-tx'}])
         for version in (1, 2):

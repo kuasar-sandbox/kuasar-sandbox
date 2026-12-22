@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kuasar-sandbox/connector/pkg/egress"
+	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
 )
@@ -60,7 +61,10 @@ func validateLinkStateDir(root, dir string) error {
 	if err != nil {
 		return err
 	}
-	first, _, _ := strings.Cut(rel, "/")
+	first, err := egress.PlannedChild(root, dir)
+	if err != nil {
+		return err
+	}
 	if reservedLinkComponent(first) {
 		return fmt.Errorf("local Egress state_dir conflicts with reserved recovery file %s", first)
 	}
@@ -91,30 +95,27 @@ func checkPrivatePath(root, rel string) error {
 	return nil
 }
 
-// The first relative component is significant even if neither the
-// directory nor its future files exist yet.
-func firstChild(parent, dir string) string {
-	rel, err := filepath.Rel(parent, dir)
-	if err != nil || rel == "." || !filepath.IsLocal(rel) {
-		return ""
+// Look up reserved files by directory identity as well as their spelling.
+// The recovery root and runtime can be two mounts of a single directory.
+func runtimeBlocker(root, dir, state string) (string, error) {
+	first, err := egress.PlannedChild(root, dir)
+	if err != nil {
+		return "", err
 	}
-	first, _, _ := strings.Cut(rel, "/")
-	return first
-}
-
-func runtimeBlocker(root, dir, state string) string {
-	if first := firstChild(root, dir); reservedLinkComponent(first) {
-		return filepath.Join(root, first)
+	if reservedLinkComponent(first) {
+		return filepath.Join(root, first), nil
 	}
 	if state != "" {
-		switch firstChild(state, dir) {
-		case "state.json":
-			return filepath.Join(state, "state.json")
-		case "lock":
-			return filepath.Join(state, "lock")
+		name, err := egress.PlannedChild(state, dir)
+		if err != nil {
+			return "", err
+		}
+		switch name {
+		case "state.json", "lock":
+			return filepath.Join(state, name), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func validateGatewayPaths(root, dir string, link *egressLink) error {
@@ -132,11 +133,19 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 	// Even a new, unrelated directory would strand the generation.
 	dir = filepath.Clean(dir)
 	for _, mount := range []string{namespaceRoot, bpfRoot} {
-		if dir == mount || firstChild(mount, dir) != "" {
+		name, err := egress.PlannedChild(mount, dir)
+		if err != nil {
+			return err
+		}
+		if name != "" {
 			return fmt.Errorf("Egress runtime_dir overlaps reserved recovery mount %s", mount)
 		}
 	}
-	if path := runtimeBlocker(root, dir, ""); path != "" {
+	path, err := runtimeBlocker(root, dir, "")
+	if err != nil {
+		return err
+	}
+	if path != "" {
 		return fmt.Errorf("Egress runtime_dir conflicts with retained file %s", path)
 	}
 	if err := checkPrivatePath("/", strings.TrimPrefix(filepath.Clean(dir), "/")); err != nil {
@@ -152,7 +161,7 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 	return c.ValidateForPrepare()
 }
 
-func describeEgress(r *record) (*egressRecord, error) {
+func describeEgress(r *record, sw *vswitch.Config) (*egressRecord, error) {
 	// Only absent files are optional. An unreadable link must not silently
 	// switch the deployment to an independent Gateway.
 	_, err := os.Lstat(egressLinkPath)
@@ -188,33 +197,11 @@ func describeEgress(r *record) (*egressRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkGatewayReceiver(result.Link, gateway); err != nil {
+	receiver := egress.LocalReceiver{Link: *result.Link, Switch: sw}
+	if err := receiver.Validate(gateway); err != nil {
 		return nil, err
 	}
 	return result, nil
-}
-
-// The switch can lower its own MTU in auto mode. The managed Gateway end
-// must match the dedicated interface opened by serve, even for smaller frames.
-func checkGatewayReceiver(link *egressLink, gateway *egress.Config) error {
-	for _, iface := range gateway.Interfaces {
-		if iface.Name != link.Gateway {
-			continue
-		}
-		if iface.Address == "" {
-			return fmt.Errorf("local Egress receiver %s must be dedicated", iface.Name)
-		}
-		if int(iface.MTU) != link.MTU {
-			return fmt.Errorf("local Egress receiver %s MTU %d differs from link MTU %d", iface.Name, iface.MTU, link.MTU)
-		}
-		for _, a := range gateway.Attachments {
-			if a.Interface == iface.Name {
-				return nil
-			}
-		}
-		return fmt.Errorf("local Egress receiver %s has no attachment", iface.Name)
-	}
-	return fmt.Errorf("local Egress receiver %s missing from gateway interfaces", link.Gateway)
 }
 
 func parseLocalLink(r *record, data []byte, stateRoot, runtimeDir string) (*egressLink, error) {
@@ -387,7 +374,10 @@ func retainedRuntimeConflict(r *record) (*os.File, error) {
 		return nil, errors.New("saved Gateway runtime differs from the link")
 	}
 	root := filepath.Dir(recordPath)
-	path := runtimeBlocker(root, link.GatewayRuntimeDir, link.StateDir)
+	path, err := runtimeBlocker(root, link.GatewayRuntimeDir, link.StateDir)
+	if err != nil {
+		return nil, err
+	}
 	if path == "" {
 		return nil, nil
 	}

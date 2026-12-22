@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kuasar-sandbox/connector/pkg/vswitch"
+	"golang.org/x/sys/unix"
 )
 
 func TestLinkStateDir(t *testing.T) {
@@ -45,13 +48,14 @@ func TestEgressDeploymentMetadataUsesYAMLAndJSON(t *testing.T) {
 	egressConfigPath, egressLinkPath = filepath.Join(root, "gateway.yaml"), filepath.Join(root, "link.json")
 	t.Cleanup(func() { egressConfigPath, egressLinkPath = oldConfig, oldLink })
 	r := &record{SwitchName: "sw", SwitchNetNS: "sw-ns", PortNetNS: "ports", Transit: transit{Name: "left"}}
+	sw := &vswitch.Config{Name: r.SwitchName, SwitchNetNS: r.SwitchNetNS, TransitDev: r.Transit.Name, NumPorts: 8, GenevePortBase: 50000}
 	write := func(path, contents string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if g, err := describeEgress(r); err != nil || g != nil {
+	if g, err := describeEgress(r, sw); err != nil || g != nil {
 		t.Fatal(g, err)
 	}
 	runtime := filepath.Join(root, "gateway")
@@ -64,7 +68,7 @@ attachments:
 area_files: [area.yaml]
 `
 	write(egressConfigPath, "name: local\n"+policy)
-	if _, err := describeEgress(r); err == nil || !strings.Contains(err.Error(), "area.yaml") {
+	if _, err := describeEgress(r, sw); err == nil || !strings.Contains(err.Error(), "area.yaml") {
 		t.Fatal("missing area accepted", err)
 	}
 	write(filepath.Join(root, "area.yaml"), `vni: 100
@@ -73,7 +77,7 @@ pools:
 routes:
   - {destination: 0.0.0.0/0, pool: public}
 `)
-	g, err := describeEgress(r)
+	g, err := describeEgress(r, sw)
 	if err != nil || g.RuntimeDir != "/run/connector-egress/local" {
 		t.Fatal(g, err)
 	}
@@ -82,7 +86,7 @@ routes:
 		"# gateway file\nName: local\nRuntime_dir: " + runtime + "\n" + policy,
 	} {
 		write(egressConfigPath, input)
-		g, err := describeEgress(r)
+		g, err := describeEgress(r, sw)
 		if err != nil || g.RuntimeDir != runtime || len(g.SharedInterfaces) != 1 || g.SharedInterfaces[0] != "out0" {
 			t.Fatal(g, err)
 		}
@@ -90,7 +94,7 @@ routes:
 	if err := os.Symlink(filepath.Join(root, "missing"), egressLinkPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := describeEgress(r); err == nil || !strings.Contains(err.Error(), "link.json") {
+	if _, err := describeEgress(r, sw); err == nil || !strings.Contains(err.Error(), "link.json") {
 		t.Fatal("broken link treated as independent Gateway", err)
 	}
 	if err := os.Remove(egressLinkPath); err != nil {
@@ -113,13 +117,31 @@ routes:
 			t.Fatal(err)
 		}
 		write(egressLinkPath, string(data))
-		g, err := describeEgress(r)
+		g, err := describeEgress(r, sw)
 		if tc.want != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%+v: got %v", tc, err)
 			}
 		} else if err != nil || g.Link == nil || g.Link.MTU != tc.mtu {
 			t.Errorf("%+v: got %+v, %v", tc, g, err)
+		}
+	}
+	for _, tc := range []struct {
+		ports string
+		mtu   int
+		want  string
+	}{
+		{"[6081]", 9000, "attachment"},
+		{"[50000]", 9100, "MTU"},
+		{"[50000]", 9000, ""},
+		{"[50007]", 8900, ""},
+		{"[49999-50001]", 0, ""},
+	} {
+		sw.TransitDevMTU, sw.TransitDevMTUAuto = tc.mtu, tc.mtu == 0
+		write(egressConfigPath, "name: local\nruntime_dir: "+runtime+"\n"+strings.Replace(policy, "locator: port,", "locator: port, geneve_ports: "+tc.ports+",", 1))
+		g, err := describeEgress(r, sw)
+		if tc.want == "" && (err != nil || g.Link == nil) || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%+v: %v", tc, err)
 		}
 	}
 }
@@ -147,6 +169,27 @@ func TestFragmentOwner(t *testing.T) {
 		if (err != nil) != tc.conflict || err != nil && !strings.Contains(err.Error(), "fragment reassembly") {
 			t.Errorf("%+v: %v", tc, err)
 		}
+	}
+}
+
+func TestExternalGatewayPrimaryAlias(t *testing.T) {
+	var current unix.Stat_t
+	if err := unix.Stat("/proc/self/ns/net", &current); err != nil {
+		t.Fatal(err)
+	}
+	r := &record{Egress: &egressRecord{Link: &egressLink{GatewayNS: "external"}}, Namespaces: []namespace{
+		{Name: "external", External: true, InputDevice: current.Dev, InputInode: current.Ino},
+	}}
+	for _, shared := range [][]string{nil, {"out0"}} {
+		r.Egress.SharedInterfaces = shared
+		if err := preflightGateway(r); err == nil || !strings.Contains(err.Error(), "distinct network namespace") {
+			t.Fatal("accepted primary alias", err)
+		}
+	}
+	r.Egress.SharedInterfaces = nil
+	r.Namespaces[0].InputInode++
+	if err := preflightGateway(r); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -259,7 +302,7 @@ func TestGatewayRuntimePaths(t *testing.T) {
 	custom := filepath.Join(root, "site", "links")
 	for _, name := range []string{"state.json", "lock"} {
 		file := filepath.Join(custom, name)
-		if got := runtimeBlocker(root, filepath.Join(file, "gateway"), custom); got != file {
+		if got, err := runtimeBlocker(root, filepath.Join(file, "gateway"), custom); err != nil || got != file {
 			t.Fatalf("custom pair requires %s, found %s", file, got)
 		}
 	}

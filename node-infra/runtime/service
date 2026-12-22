@@ -35,7 +35,8 @@ case "${1:-}" in
     proxy) exec node-ctl proxy serve --config "$(config_list /etc/node-proxy proxy.yaml)" ;;
     telemetry) exec node-ctl telemetry serve --config "$(config_list /etc/node-telemetry telemetry.yaml)" ;;
     egress)
-        /usr/libexec/node-infra/node-infra-runtime check --config "$(config_list /etc/connector-vswitch vswitch.yaml)"
+        configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
+        /usr/libexec/node-infra/node-infra-runtime check --config "$configs"
         record=/run/node-infra/recovery/connector.json
         extra=()
         shared_count=$(jq -er '(.egress.shared_interfaces // []) | length' "$record")
@@ -46,6 +47,7 @@ case "${1:-}" in
         # check compared the parsed configuration with this canonical record.
         gateway_ns=$(jq -er 'if .egress.link == null then "" else .egress.link.gateway_netns | select(type == "string" and length > 0) end' "$record")
         if [[ -n "$gateway_ns" ]]; then
+            extra+=(--local-link /etc/connector-egress/link.json --switch-config "$configs")
             exec ip netns exec "$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         fi
         exec connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
