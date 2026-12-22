@@ -268,6 +268,25 @@ class DeploymentTests(unittest.TestCase):
             mounts[-1]['Source'] = str(self.root / 'site')
             docker.native_bindings(data, {'driver': 'cgroupfs'})
 
+            def quadlet(src, mode):
+                ctl.bindings(text + f'\n[Container]\nVolume={src}:/run/site:{mode}', 'test')
+
+            def container(src, mode):
+                mounts[-1].update(Source=str(src), RW=mode == 'rw')
+                docker.native_bindings(data, {'driver': 'cgroupfs'})
+
+            runtime = self.node.run
+            for existing in (False, True):
+                if existing:
+                    runtime.mkdir(parents=True)
+                for load in (quadlet, container):
+                    with self.subTest(adapter=load.__name__, existing=existing):
+                        for parent in (runtime, runtime.parent, runtime.parent.parent):
+                            with self.assertRaisesRegex(ValueError, 'instance runtime'):
+                                load(parent, 'rw')
+                        load(runtime, 'ro')
+                        load(runtime.with_name(runtime.name + '-data'), 'rw')
+
     def test_names_and_paths_cannot_escape_owner(self):
         for name in ('../x', '', 'x.service', '-x', 'x y', 'x' * 41):
             with self.assertRaises(ValueError):
@@ -296,7 +315,7 @@ class DeploymentTests(unittest.TestCase):
 
     def test_recovery_keeps_original_tool_image_and_nonempty_mounts(self):
         for adapter in (ctl.Instance, ctl.DockerInstance):
-            for mount in ('netns', 'bpf'):
+            for mount in ('netns', 'bpf', 'runtime'):
                 with self.subTest(runtime=adapter.runtime, mount=mount):
                     self.check_retained_cleanup(adapter, mount)
 
@@ -312,7 +331,7 @@ class DeploymentTests(unittest.TestCase):
                                     boot_id=ctl.boot_id(), runtime=node.runtime, tool=tool, image=old,
                                     mounts={}, primary_inode=primary.stat().st_ino))
         ctl.save(node.connector, {'state': 'prepared'})
-        leftover = node.run / mount / 'gw-data'
+        leftover = (node.run if mount == 'runtime' else node.run / mount) / 'gw-data'
         leftover.mkdir(parents=True)
         installed = dict(owner='ours', image=new)
         with patch.object(node, 'installed', return_value=installed), \
@@ -356,6 +375,7 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'owned recovery resources remain'):
                     node.recover()
                 self.assertTrue(leftover.is_dir())
+                self.assertTrue((node.run / 'owner.json').is_file())
                 self.assertNotEqual(ctl.json_file(node.applied)['state'], 'cleaned')
             leftover.rmdir()
             node.recover()

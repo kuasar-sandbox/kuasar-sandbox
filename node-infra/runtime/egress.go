@@ -451,13 +451,10 @@ func verifyEgressLink(r *record) error {
 	if _, err := os.Stat(filepath.Join(r.Egress.Link.StateDir, "state.json")); errors.Is(err, os.ErrNotExist) && r.State == "preparing" {
 		return nil
 	}
-	path, err := savedEgressLink(r)
-	if err != nil {
-		return err
-	}
-	output, err := exec.Command(connector, "egress", "link", "check", "--config", path).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("local Egress ownership: %w: %s", err, output)
+	// Health and configuration checks can overlap. Use the in-memory
+	// record so neither check rewrites the deployment command's input.
+	if _, err := egress.CheckLink(*r.Egress.Link); err != nil {
+		return fmt.Errorf("local Egress ownership: %w", err)
 	}
 	return nil
 }
@@ -525,20 +522,8 @@ func egressReady(r *record) error {
 		}
 	}
 	if localEgress(r) {
-		path, err := savedEgressLink(r)
+		link, err := egress.CheckLink(*r.Egress.Link)
 		if err != nil {
-			return err
-		}
-		output, err := exec.Command(connector, "egress", "link", "check", "--config", path).Output()
-		if err != nil {
-			return err
-		}
-		var link struct {
-			PairValid        bool `json:"pair_valid"`
-			SwitchRunning    bool `json:"switch_running"`
-			RecoveryRequired bool `json:"recovery_required"`
-		}
-		if err = json.Unmarshal(output, &link); err != nil {
 			return err
 		}
 		if !link.PairValid || !link.SwitchRunning || link.RecoveryRequired {

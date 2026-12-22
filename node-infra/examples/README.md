@@ -24,6 +24,8 @@ the native component configuration, external storage and persistent data paths
 as described in the deployment guide; no primary netns or interface renaming is
 needed. Proxy and management traffic work without an ordinary guest egress.
 
+Reserve `.node-infra-owner` for the namespace ownership record. Keep extra writable volumes outside the instance runtime directory. Do not expose that directory through a writable parent or a bind alias. Use a separate directory for Gateway data. If unexpected entries remain at cleanup, check their ownership and move them before retrying recovery.
+
 For explicit isolation use `Network=ns:/run/netns/node-a`, with loopback UP and
 an ingress interface of any suitable name. Independently, `transit/90-transit.yaml`
 is an opt-in native overlay: configure its real dedicated DOWN device, address

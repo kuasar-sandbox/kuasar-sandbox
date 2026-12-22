@@ -74,6 +74,19 @@ def native_case(fixture, node_type):
         require(not node.status()['ready'], 'restored Linux link hid a disabled native interface')
         node.execute('systemctl', 'restart', 'connector-egress.service')
         wait_for('controlled gateway recovery', lambda: node.status()['ready'])
+        node.execute('bash', '-euc', r'''
+            tool=/usr/libexec/node-infra/node-infra-runtime
+            link=/run/node-infra/recovery/egress-link.json
+            before=$(stat -c '%i:%y:%z:%s' "$link")
+            for round in 1 2 3; do
+                "$tool" check &
+                pid=$!
+                "$tool" health
+                wait "$pid"
+            done
+            [[ $(stat -c '%i:%y:%z:%s' "$link") == "$before" ]]
+        ''')
+        print('PASS: concurrent Egress checks leave the deployment input unchanged', flush=True)
         provider.traffic(node, guest)
         initial = status()
         unit = 'connector-egress.service'

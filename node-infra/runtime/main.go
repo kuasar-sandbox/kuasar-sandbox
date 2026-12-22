@@ -26,10 +26,11 @@ import (
 )
 
 const (
-	recordPath    = "/run/node-infra/recovery/connector.json"
-	namespaceRoot = "/run/netns"
-	bpfRoot       = "/sys/fs/bpf"
-	connector     = "/opt/node-infra/bin/connector-ctl"
+	namespaceOwner = ".node-infra-owner"
+	recordPath     = "/run/node-infra/recovery/connector.json"
+	namespaceRoot  = "/run/netns"
+	bpfRoot        = "/sys/fs/bpf"
+	connector      = "/opt/node-infra/bin/connector-ctl"
 )
 
 type namespace struct {
@@ -263,6 +264,9 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	for name := range names {
 		if err := safeName(name); err != nil {
 			return nil, err
+		}
+		if name == namespaceOwner {
+			return nil, fmt.Errorf("namespace name %q is reserved for node-infra ownership", name)
 		}
 		r.Namespaces = append(r.Namespaces, namespace{Name: name})
 	}
@@ -957,10 +961,10 @@ func cleanup(force, internal bool) error {
 		if err := writeRecord(r); err != nil {
 			return err
 		}
-		if err := os.Remove(filepath.Join(namespaceRoot, ".node-infra-owner-"+r.Generation)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(namespaceRoot, namespaceOwner+"-"+r.Generation)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Remove(filepath.Join(namespaceRoot, ".node-infra-owner")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(namespaceRoot, namespaceOwner)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

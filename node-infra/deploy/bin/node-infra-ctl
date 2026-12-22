@@ -215,8 +215,33 @@ def one(values, section, key, default=None):
     return entries[-1] if entries else default
 
 
+def exposes_runtime(source, runtime):
+    # A bind alias can start above the instance. Compare existing directory
+    # identities and retain missing components for pre-install checks.
+    base = Path(source)
+    suffix = ()
+    while True:
+        try:
+            identity = base.stat()
+            break
+        except FileNotFoundError:
+            if base.parent == base:
+                raise
+            suffix = (base.name, *suffix)
+            base = base.parent
+    for parent in (runtime, *runtime.parents):
+        try:
+            same = os.path.samestat(identity, parent.stat())
+        except FileNotFoundError:
+            continue
+        if same and runtime.relative_to(parent).parts[:len(suffix)] == suffix:
+            return True
+    return False
+
+
 def check_recovery_mounts(mounts, required):
-    for target, (source, *_) in mounts.items():
+    runtime = Path(required['/run/netns'][0]).parent
+    for target, (source, mode, *_) in mounts.items():
         for protected, (owner, *_) in required.items():
             if target == protected:
                 continue
@@ -231,6 +256,9 @@ def check_recovery_mounts(mounts, required):
                 except FileNotFoundError:
                     pass
             require(not same, 'volume reuses recovery source: ' + source)
+        options = mode.split(',')
+        if target not in required and ('ro' not in options or 'rw' in options):
+            require(not exposes_runtime(source, runtime), 'writable volume exposes instance runtime: ' + source)
 
 
 def bindings(text, name):
@@ -923,6 +951,9 @@ class Instance:
                 path = self.run / name
                 if path.exists():
                     require(not list(path.iterdir()), 'owned recovery resources remain: ' + str(path))
+            if self.run.exists():
+                require(all(p.name in ('owner.json', 'primary', 'netns', 'bpf') for p in self.run.iterdir()),
+                        'owned recovery resources remain: ' + str(self.run))
             # Journal the release phase before unmounting. Retrying after a
             # syscall succeeded but its journal update failed remains safe.
             applied['state'] = 'releasing'
