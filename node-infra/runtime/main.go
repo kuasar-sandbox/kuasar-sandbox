@@ -873,8 +873,7 @@ func cleanup(force, internal bool) error {
 			}
 		}
 	}
-	// Check conflicts before native Stop: native stop can ignore EEXIST and
-	// unpin metadata even when its transit device did not return.
+	// Reject return conflicts before native Stop changes any port state.
 	// A missing or replaced borrowed device cannot be restored. Stop
 	// only the private resources recorded by Connector in this case.
 	if r.Shared == nil {

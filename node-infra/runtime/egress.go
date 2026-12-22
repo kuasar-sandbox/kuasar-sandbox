@@ -7,9 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vishvananda/netlink"
-	"github.com/vishvananda/netns"
-	"gopkg.in/yaml.v3"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,23 +15,17 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/kuasar-sandbox/connector/pkg/egress"
+	"github.com/vishvananda/netlink"
+	"github.com/vishvananda/netns"
+	"gopkg.in/yaml.v3"
 )
 
 var egressConfigPath = "/etc/connector-egress/gateway.yaml"
 var egressLinkPath = "/etc/connector-egress/link.json"
 
-type egressLink struct {
-	Name              string `json:"name"`
-	OwnerNS           string `json:"owner_netns"`
-	GatewayNS         string `json:"gateway_netns"`
-	SwitchNS          string `json:"switch_netns"`
-	Switch            string `json:"switch"`
-	Transit           string `json:"transit"`
-	Gateway           string `json:"gateway"`
-	MTU               int    `json:"mtu"`
-	StateDir          string `json:"state_dir"`
-	GatewayRuntimeDir string `json:"gateway_runtime_dir"`
-}
+type egressLink = egress.LinkConfig
 type egressRecord struct {
 	SharedInterfaces []string    `json:"shared_interfaces,omitempty"`
 	RuntimeDir       string      `json:"runtime_dir"`
@@ -47,8 +38,7 @@ type egressMetadata struct {
 }
 
 // Read only deployment metadata after the selected Connector CLI validates the
-// entire policy. This helper also builds against older releases without the
-// Egress Go package; it does not maintain another policy schema.
+// entire policy. Local link validation uses the same selected Go package.
 func readEgressMetadata(data []byte) (egressMetadata, error) {
 	var values map[string]any
 	var result egressMetadata
@@ -96,6 +86,10 @@ func validateLinkStateDir(root, dir string) error {
 	if reservedLinkComponent(first) {
 		return fmt.Errorf("local Egress state_dir conflicts with reserved recovery file %s", first)
 	}
+	return checkPrivatePath(root, rel)
+}
+
+func checkPrivatePath(root, rel string) error {
 	path := root
 	for _, part := range strings.Split(rel, "/") {
 		path = filepath.Join(path, part)
@@ -107,16 +101,65 @@ func validateLinkStateDir(root, dir string) error {
 			return err
 		}
 		if !info.IsDir() {
-			return errors.New("local Egress state_dir must not traverse a symlink or file")
+			return errors.New("Egress directory must not traverse a symlink or file")
 		}
-		if path == filepath.Clean(dir) {
+		if path == filepath.Join(root, rel) {
 			st, ok := info.Sys().(*syscall.Stat_t)
 			if !ok || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
-				return errors.New("local Egress state_dir must be a private directory owned by the current user")
+				return errors.New("Egress directory must be a private directory owned by the current user")
 			}
 		}
 	}
 	return nil
+}
+
+// The first relative component is significant even if neither the
+// directory nor its future files exist yet.
+func firstChild(parent, dir string) string {
+	rel, err := filepath.Rel(parent, dir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, "/")
+	return first
+}
+
+func runtimeBlocker(root, dir, state string) string {
+	if first := firstChild(root, dir); reservedLinkComponent(first) {
+		return filepath.Join(root, first)
+	}
+	if state != "" {
+		switch firstChild(state, dir) {
+		case "state.json":
+			return filepath.Join(state, "state.json")
+		case "lock":
+			return filepath.Join(state, "lock")
+		}
+	}
+	return ""
+}
+
+func validateGatewayPaths(root, dir, state string) error {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" || strings.Contains(dir+"/", "/../") {
+		return errors.New("invalid Egress runtime_dir")
+	}
+	// Accept the standard /var/run alias while comparing future files
+	// against their locations under /run. Other symlinks remain ambiguous.
+	if rel, err := filepath.Rel("/var/run", dir); err == nil && filepath.IsLocal(rel) {
+		if target, err := filepath.EvalSymlinks("/var/run"); err == nil && target == "/run" {
+			dir = filepath.Join(target, rel)
+		}
+	}
+	if path := runtimeBlocker(root, dir, state); path != "" {
+		return fmt.Errorf("Egress runtime_dir conflicts with retained file %s", path)
+	}
+	if state != "" {
+		switch firstChild(dir, state) {
+		case "owner.lock", "status.json", "pid", "startup.conf", "shared.json":
+			return errors.New("local Egress state_dir conflicts with a gateway runtime file")
+		}
+	}
+	return checkPrivatePath("/", strings.TrimPrefix(filepath.Clean(dir), "/"))
 }
 
 func describeEgress(r *record) (*egressRecord, error) {
@@ -150,42 +193,54 @@ func describeEgress(r *record) (*egressRecord, error) {
 		gateway.RuntimeDir = filepath.Join("/run/connector-egress", gateway.Name)
 	}
 	result := &egressRecord{RuntimeDir: gateway.RuntimeDir, SharedInterfaces: validated.SharedInterfaces}
+	stateRoot := filepath.Dir(recordPath)
 	data, err = os.ReadFile(egressLinkPath)
 	if errors.Is(err, os.ErrNotExist) {
+		if err := validateGatewayPaths(stateRoot, result.RuntimeDir, ""); err != nil {
+			return nil, err
+		}
 		return result, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	result.Link, err = parseLocalLink(r, data, stateRoot, result.RuntimeDir)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func parseLocalLink(r *record, data []byte, stateRoot, runtimeDir string) (*egressLink, error) {
 	var link egressLink
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&link); err != nil {
+	if !json.Valid(data) {
+		return nil, errors.New("local Egress requires a single link.json object")
+	}
+	if err := egress.Decode(bytes.NewReader(data), &link); err != nil {
 		return nil, err
 	}
 	if r.Shared != nil || link.OwnerNS != "" || link.Switch != r.SwitchName || link.SwitchNS != r.SwitchNetNS || link.Transit != r.Transit.Name {
 		return nil, errors.New("local Egress must use the retained primary owner and selected switch/transit")
 	}
-	for _, name := range []string{link.Name, link.GatewayNS, link.Transit, link.Gateway} {
-		if err := safeName(name); err != nil {
-			return nil, err
-		}
+	if link.GatewayNS == r.PortNetNS {
+		return nil, errors.New("Gateway and port namespaces must be distinct")
 	}
-	if link.GatewayNS == r.SwitchNetNS || link.GatewayNS == r.PortNetNS || link.Gateway == link.Transit || link.MTU < 128 || link.MTU > 65535 {
-		return nil, errors.New("invalid local Egress namespace, endpoint or MTU")
-	}
-	stateRoot := filepath.Dir(recordPath)
 	if link.StateDir == "" {
 		link.StateDir = filepath.Join(stateRoot, "egress-link")
+	}
+	if err := link.Validate(); err != nil {
+		return nil, err
 	}
 	if err := validateLinkStateDir(stateRoot, link.StateDir); err != nil {
 		return nil, err
 	}
-	if link.GatewayRuntimeDir != result.RuntimeDir {
+	if link.GatewayRuntimeDir != runtimeDir {
 		return nil, errors.New("local Egress runtime directory mismatch")
 	}
-	result.Link = &link
-	return result, nil
+	if err := validateGatewayPaths(stateRoot, runtimeDir, link.StateDir); err != nil {
+		return nil, err
+	}
+	return &link, nil
 }
 
 type sharedLinkStatus struct {
@@ -243,10 +298,8 @@ func savedEgressLink(r *record) (string, error) {
 	return path, nil
 }
 
-// Before state_dir validation, prepare could publish the outer handles
-// then fail to create its lock below an existing recovery file. That file
-// cannot contain a pair record. Only recover this case if there is no
-// recorded transit, switch pin or endpoint in any retained namespace.
+// An older prepare could publish outer handles before a config or path
+// error prevented creation of a pair. Never discard a real pair record.
 func blockedInitialPair(r *record) (bool, error) {
 	if r.Schema < 2 || r.Egress.Link.StateDir == "" || (r.State != "preparing" && r.State != "releasing" && r.State != "stopped") ||
 		r.Transit.MAC != "" || r.Transit.OriginalIfindex != 0 {
@@ -258,22 +311,34 @@ func blockedInitialPair(r *record) (bool, error) {
 		return false, err
 	}
 	first, _, _ := strings.Cut(rel, "/")
-	if !reservedLinkComponent(first) {
-		return false, nil
-	}
-	info, err := os.Lstat(filepath.Join(root, first))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if info.IsDir() {
-		// An older, non-colliding generation may have a real pair record here.
-		return false, nil
-	}
-	if !info.Mode().IsRegular() {
-		return false, errors.New("unexpected type for reserved local Egress path")
+	link := *r.Egress.Link
+	if link.Validate() != nil {
+		if err := validateLinkStateDir(root, link.StateDir); err != nil {
+			return false, err
+		}
+		if _, err := os.Lstat(filepath.Join(link.StateDir, "state.json")); !errors.Is(err, os.ErrNotExist) {
+			return false, errors.New("cannot confirm absence of invalid local pair state")
+		}
+		if safeName(link.GatewayNS) != nil || safeName(link.Gateway) != nil || link.OwnerNS != "" || link.Switch != r.SwitchName || link.SwitchNS != r.SwitchNetNS || link.Transit != r.Transit.Name {
+			return false, errors.New("invalid saved local Egress identity")
+		}
+	} else {
+		if !reservedLinkComponent(first) {
+			return false, nil
+		}
+		info, err := os.Lstat(filepath.Join(root, first))
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.IsDir() {
+			return false, nil
+		}
+		if !info.Mode().IsRegular() {
+			return false, errors.New("unexpected type for reserved local Egress path")
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(bpfRoot, r.SwitchName)); !errors.Is(err, os.ErrNotExist) {
 		return false, errors.New("cannot confirm absence of the local switch")
@@ -309,10 +374,68 @@ func blockedInitialPair(r *record) (bool, error) {
 	return true, nil
 }
 
+// Outer cleanup already holds the deployment lock and has verified
+// consumer shutdown. Only this generation's own regular file can make
+// the gateway runtime impossible. Missing paths and real directories
+// go through ordinary uninstall, including its gateway lock.
+func retainedRuntimeConflict(r *record) (*os.File, error) {
+	link := r.Egress.Link
+	if link.GatewayRuntimeDir != r.Egress.RuntimeDir {
+		return nil, errors.New("saved Gateway runtime differs from the link")
+	}
+	root := filepath.Dir(recordPath)
+	path := runtimeBlocker(root, link.GatewayRuntimeDir, link.StateDir)
+	if path == "" {
+		return nil, nil
+	}
+	if err := validateLinkStateDir(root, link.StateDir); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("unexpected file type at gateway runtime")
+	}
+	switch path {
+	case recordPath, filepath.Join(root, "egress-link.json"), filepath.Join(root, ".lock"),
+		filepath.Join(link.StateDir, "state.json"), filepath.Join(link.StateDir, "lock"):
+	case sharedStatePath(r):
+		if !sharedEgress(r) {
+			return nil, errors.New("unexpected shared gateway state")
+		}
+	default:
+		return nil, errors.New("gateway runtime conflicts with a different generation")
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if current, err := f.Stat(); err != nil || !os.SameFile(info, current) {
+		f.Close()
+		return nil, errors.New("gateway runtime conflict changed")
+	}
+	return f, nil
+}
+
 func egressLinkCommand(r *record, operation string) error {
 	if operation == "uninstall" {
 		if blocked, err := blockedInitialPair(r); err != nil || blocked {
 			return err
+		}
+		if r.Schema >= 2 && r.State == "releasing" {
+			blocker, err := retainedRuntimeConflict(r)
+			if err != nil {
+				return err
+			}
+			if blocker != nil {
+				defer blocker.Close()
+				return egress.UninstallLinkWithBlockedRuntime(*r.Egress.Link, blocker)
+			}
 		}
 	}
 	path, err := savedEgressLink(r)

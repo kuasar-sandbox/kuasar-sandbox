@@ -2,6 +2,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -60,6 +61,88 @@ func TestBorrowedGatewayRequiresExternalInput(t *testing.T) {
 		r.Namespaces = []namespace{ns}
 		if err := preflightGateway(r); err == nil {
 			t.Fatal("internal gateway accepted without provider namespace")
+		}
+	}
+}
+
+func TestLocalLinkPreflight(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(root, "gateway")
+	r := &record{SwitchName: "sw", SwitchNetNS: "sw-ns", PortNetNS: "ports", Transit: transit{Name: "left"}}
+	valid := egressLink{Name: "local", GatewayNS: "gw", SwitchNS: r.SwitchNetNS, Switch: r.SwitchName, Transit: r.Transit.Name, Gateway: "right", MTU: 1500, GatewayRuntimeDir: runtimeDir}
+	encode := func(c egressLink) []byte {
+		t.Helper()
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	link, err := parseLocalLink(r, encode(valid), root, runtimeDir)
+	if err != nil || link.StateDir != filepath.Join(root, "egress-link") {
+		t.Fatalf("default state: %+v %v", link, err)
+	}
+	for _, edit := range []func(*egressLink){
+		func(c *egressLink) { c.Name = "_local" },
+		func(c *egressLink) { c.Gateway = "abcdefghijklmnop" },
+		func(c *egressLink) { c.GatewayNS = r.SwitchNetNS },
+		func(c *egressLink) { c.GatewayNS = r.PortNetNS },
+		func(c *egressLink) { c.Gateway = c.Transit },
+		func(c *egressLink) { c.OwnerNS = "other" },
+		func(c *egressLink) { c.GatewayRuntimeDir += "/other" },
+		func(c *egressLink) { c.StateDir = filepath.Join(root, ".lock") },
+	} {
+		c := valid
+		edit(&c)
+		if _, err := parseLocalLink(r, encode(c), root, runtimeDir); err == nil {
+			t.Errorf("accepted %+v", c)
+		}
+	}
+	for _, raw := range [][]byte{append(encode(valid), '{', '}'), append([]byte(`{"bad":1,`), encode(valid)[1:]...), append([]byte(`{"name":"local",`), encode(valid)[1:]...)} {
+		if _, err := parseLocalLink(r, raw, root, runtimeDir); err == nil {
+			t.Errorf("accepted malformed link: %s", raw)
+		}
+	}
+}
+
+func TestGatewayRuntimePaths(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(root, "egress-link")
+	if err := os.Symlink(root, filepath.Join(root, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"connector.json", "connector.json/child", "egress-link.json", ".lock/child", "egress-0123456789abcdef0123456789abcdef.json/sub", "egress-link/state.json", "egress-link//./lock/x", "egress-link/lock", "linked/custom", "gateway/../other"} {
+		if err := validateGatewayPaths(root, root+"/"+name, state); err == nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+	if err := validateGatewayPaths(root, filepath.Join(root, "connector.json"), ""); err == nil {
+		t.Error("accepted future deployment record as runtime without local pair")
+	}
+	custom := filepath.Join(root, "site", "links")
+	for _, name := range []string{"state.json", "lock"} {
+		file := filepath.Join(custom, name)
+		if got := runtimeBlocker(root, filepath.Join(file, "gateway"), custom); got != file {
+			t.Fatalf("custom pair requires %s, found %s", file, got)
+		}
+	}
+	if err := validateGatewayPaths(root, filepath.Join(custom, "gateway"), custom); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"owner.lock", "startup.conf", "pid", "status.json", "shared.json"} {
+		if err := validateGatewayPaths(root, state, filepath.Join(state, name, "child")); err == nil {
+			t.Errorf("accepted nested state at %s", name)
+		}
+	}
+	for _, name := range []string{"egress-link/service", "nested/connector.json", "egress-link2/state.json", "sibling", "egress-link"} {
+		if err := validateGatewayPaths(root, filepath.Join(root, name), state); err != nil {
+			t.Error(name, err)
 		}
 	}
 }
