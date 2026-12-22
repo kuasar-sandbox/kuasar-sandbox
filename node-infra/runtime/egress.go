@@ -19,7 +19,6 @@ import (
 	"github.com/kuasar-sandbox/connector/pkg/egress"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
-	"gopkg.in/yaml.v3"
 )
 
 var egressConfigPath = "/etc/connector-egress/gateway.yaml"
@@ -30,27 +29,6 @@ type egressRecord struct {
 	SharedInterfaces []string    `json:"shared_interfaces,omitempty"`
 	RuntimeDir       string      `json:"runtime_dir"`
 	Link             *egressLink `json:"link,omitempty"`
-}
-
-type egressMetadata struct {
-	Name       string `json:"name"`
-	RuntimeDir string `json:"runtime_dir"`
-}
-
-// Read only deployment metadata after the selected Connector CLI validates the
-// entire policy. Local link validation uses the same selected Go package.
-func readEgressMetadata(data []byte) (egressMetadata, error) {
-	var values map[string]any
-	var result egressMetadata
-	if err := yaml.NewDecoder(bytes.NewReader(data)).Decode(&values); err != nil {
-		return result, err
-	}
-	normalized, err := json.Marshal(values)
-	if err != nil {
-		return result, err
-	}
-	err = json.Unmarshal(normalized, &result)
-	return result, err
 }
 
 // These files may not exist when the deployment preflight runs.
@@ -175,44 +153,34 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 }
 
 func describeEgress(r *record) (*egressRecord, error) {
-	data, err := os.ReadFile(egressConfigPath)
-	if errors.Is(err, os.ErrNotExist) {
-		if _, err := os.Stat(egressLinkPath); !errors.Is(err, os.ErrNotExist) {
+	// Only absent files are optional. An unreadable link must not silently
+	// switch the deployment to an independent Gateway.
+	_, err := os.Lstat(egressLinkPath)
+	noLink := errors.Is(err, os.ErrNotExist)
+	if err != nil && !noLink {
+		return nil, err
+	}
+	if _, err := os.Lstat(egressConfigPath); errors.Is(err, os.ErrNotExist) {
+		if !noLink {
 			return nil, errors.New("local Egress link requires gateway.yaml")
 		}
 		return nil, nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, err
 	}
-	// The selected Connector parser remains the schema authority.
-	output, err := exec.Command(connector, "egress", "validate", "--config", egressConfigPath).CombinedOutput()
+	gateway, err := egress.LoadConfig(egressConfigPath)
 	if err != nil {
-		return nil, fmt.Errorf("Egress configuration: %w: %s", err, output)
+		return nil, fmt.Errorf("Egress configuration: %w", err)
 	}
-	var validated struct {
-		Valid            bool     `json:"valid"`
-		SharedInterfaces []string `json:"shared_interfaces"`
-	}
-	if err := json.Unmarshal(output, &validated); err != nil || !validated.Valid {
-		return nil, errors.New("invalid Egress validation result")
-	}
-	gateway, err := readEgressMetadata(data)
-	if err != nil {
-		return nil, err
-	}
-	if gateway.RuntimeDir == "" {
-		gateway.RuntimeDir = filepath.Join("/run/connector-egress", gateway.Name)
-	}
-	result := &egressRecord{RuntimeDir: gateway.RuntimeDir, SharedInterfaces: validated.SharedInterfaces}
+	result := &egressRecord{RuntimeDir: gateway.RuntimeDir, SharedInterfaces: gateway.SharedInterfaces()}
 	stateRoot := filepath.Dir(recordPath)
-	data, err = os.ReadFile(egressLinkPath)
-	if errors.Is(err, os.ErrNotExist) {
+	if noLink {
 		if err := validateGatewayPaths(stateRoot, result.RuntimeDir, nil); err != nil {
 			return nil, err
 		}
 		return result, nil
 	}
+	data, err := os.ReadFile(egressLinkPath)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +188,33 @@ func describeEgress(r *record) (*egressRecord, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkGatewayReceiver(result.Link, gateway); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+// The switch can lower its own MTU in auto mode. The managed Gateway end
+// must match the dedicated interface opened by serve, even for smaller frames.
+func checkGatewayReceiver(link *egressLink, gateway *egress.Config) error {
+	for _, iface := range gateway.Interfaces {
+		if iface.Name != link.Gateway {
+			continue
+		}
+		if iface.Address == "" {
+			return fmt.Errorf("local Egress receiver %s must be dedicated", iface.Name)
+		}
+		if int(iface.MTU) != link.MTU {
+			return fmt.Errorf("local Egress receiver %s MTU %d differs from link MTU %d", iface.Name, iface.MTU, link.MTU)
+		}
+		for _, a := range gateway.Attachments {
+			if a.Interface == iface.Name {
+				return nil
+			}
+		}
+		return fmt.Errorf("local Egress receiver %s has no attachment", iface.Name)
+	}
+	return fmt.Errorf("local Egress receiver %s missing from gateway interfaces", link.Gateway)
 }
 
 func parseLocalLink(r *record, data []byte, stateRoot, runtimeDir string) (*egressLink, error) {

@@ -955,6 +955,7 @@ def deploy_case(fixture):
         shared.assert_transit(guest)
     shared.stop(hard=True)
     shared_identity_cases(shared)
+    print('PASS: shared Transit Build, guest traffic, API restart, memory and cold restore, retained recovery')
 
 
 def ingress_filters(namespace, device):

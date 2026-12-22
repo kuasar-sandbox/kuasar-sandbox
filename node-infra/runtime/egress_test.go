@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,19 +37,116 @@ func TestLinkStateDir(t *testing.T) {
 }
 
 func TestEgressDeploymentMetadataUsesYAMLAndJSON(t *testing.T) {
-	for _, input := range []string{
-		"# gateway file\nname: local\nruntime_dir: /run/connector-egress/local\nareas: [{vni: 7}]\n",
-		`{"name":"local","runtime_dir":"/run/connector-egress/local","areas":[{"vni":7}]}`,
-		"Name: local\nRuntime_dir: /run/connector-egress/local\n",
-	} {
-		metadata, err := readEgressMetadata([]byte(input))
-		if err != nil || metadata.Name != "local" || metadata.RuntimeDir != "/run/connector-egress/local" {
-			t.Fatalf("metadata=%+v error=%v", metadata, err)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldConfig, oldLink := egressConfigPath, egressLinkPath
+	egressConfigPath, egressLinkPath = filepath.Join(root, "gateway.yaml"), filepath.Join(root, "link.json")
+	t.Cleanup(func() { egressConfigPath, egressLinkPath = oldConfig, oldLink })
+	r := &record{SwitchName: "sw", SwitchNetNS: "sw-ns", PortNetNS: "ports", Transit: transit{Name: "left"}}
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
 		}
 	}
-	metadata, err := readEgressMetadata([]byte("name: local\n"))
-	if err != nil || metadata.Name != "local" || metadata.RuntimeDir != "" {
-		t.Fatal(metadata, err)
+	if g, err := describeEgress(r); err != nil || g != nil {
+		t.Fatal(g, err)
+	}
+	runtime := filepath.Join(root, "gateway")
+	const policy = `interfaces:
+  - {name: right, address: 198.18.0.1/24, mtu: 9000}
+  - {name: out0, snat_ports: [40000-40063]}
+  - {name: unused, address: 198.19.0.1/24, mtu: 9000}
+attachments:
+  - {name: sw, interface: right, peer: [198.18.0.2], locator: port, inner_mtu: 1500}
+area_files: [area.yaml]
+`
+	write(egressConfigPath, "name: local\n"+policy)
+	if _, err := describeEgress(r); err == nil || !strings.Contains(err.Error(), "area.yaml") {
+		t.Fatal("missing area accepted", err)
+	}
+	write(filepath.Join(root, "area.yaml"), `vni: 100
+pools:
+  - {name: public, interface: out0, max_connections: 64}
+routes:
+  - {destination: 0.0.0.0/0, pool: public}
+`)
+	g, err := describeEgress(r)
+	if err != nil || g.RuntimeDir != "/run/connector-egress/local" {
+		t.Fatal(g, err)
+	}
+	for _, input := range []string{
+		`{"name":"local","runtime_dir":"` + runtime + `","interfaces":[{"name":"out0","snat_ports":["40000-40063"]}],"area_files":["area.yaml"]}`,
+		"# gateway file\nName: local\nRuntime_dir: " + runtime + "\n" + policy,
+	} {
+		write(egressConfigPath, input)
+		g, err := describeEgress(r)
+		if err != nil || g.RuntimeDir != runtime || len(g.SharedInterfaces) != 1 || g.SharedInterfaces[0] != "out0" {
+			t.Fatal(g, err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), egressLinkPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := describeEgress(r); err == nil || !strings.Contains(err.Error(), "link.json") {
+		t.Fatal("broken link treated as independent Gateway", err)
+	}
+	if err := os.Remove(egressLinkPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		mtu  int
+		want string
+	}{
+		{"right", 8900, "MTU"},
+		{"other-rx", 9000, "other-rx"},
+		{"out0", 9000, "dedicated"},
+		{"unused", 9000, "attachment"},
+		{"right", 9000, ""},
+	} {
+		link := egressLink{Name: "local", GatewayNS: "gw", SwitchNS: r.SwitchNetNS, Switch: r.SwitchName, Transit: r.Transit.Name, Gateway: tc.name, MTU: tc.mtu, GatewayRuntimeDir: runtime}
+		data, err := json.Marshal(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(egressLinkPath, string(data))
+		g, err := describeEgress(r)
+		if tc.want != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%+v: got %v", tc, err)
+			}
+		} else if err != nil || g.Link == nil || g.Link.MTU != tc.mtu {
+			t.Errorf("%+v: got %+v, %v", tc, g, err)
+		}
+	}
+}
+
+func TestFragmentOwner(t *testing.T) {
+	worker := &sharedTransit{Name: "eth0", Index: 2, Addresses: []string{"192.0.2.1/24", "192.0.2.2/24"}}
+	if err := checkFragmentOwner(nil, worker); err == nil || !strings.Contains(err.Error(), "one usable IPv4") {
+		t.Fatal("ambiguous Gateway address", err)
+	}
+	for _, tc := range []struct {
+		index    int
+		address  string
+		conflict bool
+	}{
+		{2, "192.0.2.2/24", true},
+		{2, "192.0.2.1/32", true},
+		{3, "192.0.2.2/24", false},
+		{2, "192.0.2.3/24", false},
+	} {
+		gateway := &sharedTransit{Name: "out0", Index: tc.index, Addresses: []string{tc.address}}
+		if err := checkFragmentOwner(nil, gateway); err != nil {
+			t.Fatal("independent Gateway", err)
+		}
+		err := checkFragmentOwner(worker, gateway)
+		if (err != nil) != tc.conflict || err != nil && !strings.Contains(err.Error(), "fragment reassembly") {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }
 

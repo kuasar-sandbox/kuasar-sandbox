@@ -591,6 +591,15 @@ both directions at your TC, CNI and NetworkPolicy hooks. Redirected packets
 can skip later classifiers and normal Linux forwarding chains. Enforce policy
 on a path the packets actually traverse. Managed local Egress keeps its
 dedicated pair and can use a shared Pool uplink on the gateway side.
+
+In `link.json`, set `gateway` to the dedicated receiving interface of a
+Gateway attachment and match its interface MTU exactly. The switch end can
+still use `auto` and the attachment can have a lower MTU. In the same
+network namespace, use separate uplinks for a shared Worker transit and
+an independent Gateway. They cannot both reassemble fragments on the same
+interface and IPv4 address, even with disjoint ports. A single Gateway
+can still share one uplink between Geneve and its Pool.
+
 Check the process file descriptor limits inside the instance. Budget one
 descriptor per reserved Geneve port and one per TCP port, UDP port and Echo
 ID in a shared Pool. Allow additional headroom for reloads and diagnostics.

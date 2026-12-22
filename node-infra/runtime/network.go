@@ -37,13 +37,40 @@ func overlaps(a, b *net.IPNet) bool { return a.Contains(b.IP) || b.Contains(a.IP
 
 // Inspect borrowed devices in the provider namespace before creating
 // any local wiring. PrepareShared independently checks and saves ownership.
+// Worker and an independent Gateway claim fragments by namespace, ifindex
+// and IPv4 address. Non-initial fragments carry no transport ports.
+func checkFragmentOwner(worker, gateway *sharedTransit) error {
+	if len(gateway.Addresses) != 1 {
+		return fmt.Errorf("shared Egress %s requires one usable IPv4 prefix", gateway.Name)
+	}
+	if worker == nil || worker.Index != gateway.Index {
+		return nil
+	}
+	addr, _, err := net.ParseCIDR(gateway.Addresses[0])
+	if err != nil {
+		return err
+	}
+	for _, prefix := range worker.Addresses {
+		ip, _, err := net.ParseCIDR(prefix)
+		if err != nil {
+			return err
+		}
+		if ip.Equal(addr) {
+			return fmt.Errorf("Worker %s and Gateway %s conflict on fragment reassembly for %s", worker.Name, gateway.Name, ip)
+		}
+	}
+	return nil
+}
+
 func preflightGateway(r *record) error {
 	if !sharedEgress(r) {
 		return nil
 	}
 	var handle *netlink.Handle
 	var err error
+	worker := r.Shared
 	if localEgress(r) {
+		worker = nil // A managed pair receives in a different namespace.
 		name := r.Egress.Link.GatewayNS
 		var input *namespace
 		for i := range r.Namespaces {
@@ -83,8 +110,8 @@ func preflightGateway(r *record) error {
 		if err != nil {
 			return fmt.Errorf("shared Egress %s: %w", name, err)
 		}
-		if len(link.Addresses) != 1 {
-			return fmt.Errorf("shared Egress %s requires one usable IPv4 prefix", name)
+		if err := checkFragmentOwner(worker, link); err != nil {
+			return err
 		}
 	}
 	return nil

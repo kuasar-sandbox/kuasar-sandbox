@@ -428,7 +428,11 @@ geneve_locator: port
 geneve_port_base: 61000
 ```
 
-共享模式需要包含该能力的 Connector 和配套 node-infra 镜像。先在主网络空间配置 IPv4 地址、路由及回程。按实际网关选源，并按隧道预算配置 Guest MTU。核对主口现有 TC、CNI 和 NetworkPolicy 的双向实际挂点。重定向命中的包可能跳过后续分类器或常规 Linux 转发链。不得依赖未经过的策略。托管本地 Egress 使用专用 pair，Pool 上联可在网关侧独立配置共享模式。检查实例内进程的文件描述符上限。每个 Geneve 预留端口、每个共享 Pool 的 TCP 端口、UDP 端口和 Echo ID 各占一个文件描述符，还需为重载和诊断预留余量。
+共享模式需要包含该能力的 Connector 和配套 node-infra 镜像。先在主网络空间配置 IPv4 地址、路由及回程。按实际网关选源，并按隧道预算配置 Guest MTU。核对主口现有 TC、CNI 和 NetworkPolicy 的双向实际挂点。重定向命中的包可能跳过后续分类器或常规 Linux 转发链。不得依赖未经过的策略。托管本地 Egress 使用专用 pair，Pool 上联可在网关侧独立配置共享模式。
+
+`link.json` 中的 `gateway` 应指向 Gateway 接入使用的专用接收接口，`mtu` 也要与该接口完全一致。交换机端仍可用 `auto`，接入的 MTU 可以更低。同一网络命名空间内，共享 Transit 的 Worker 与独立 Gateway 应分用上联。即使端口互不重叠，两者也无法在同一接口的同一 IPv4 地址上同时重组分片。同一 Gateway 内的 Geneve 和 Pool 仍可共用上联。
+
+检查实例内进程的文件描述符上限。每个 Geneve 预留端口、每个共享 Pool 的 TCP 端口、UDP 端口和 Echo ID 各占一个文件描述符，还需为重载和诊断预留余量。
 
 网络单元用 `vswitch start --reserved` 初始化共享交换机并持有租约，API 服务异步创建 TAP。至少有一个可用或已使用端口后才能就绪。自动选址时，准备与激活之间 IPv4 集合变化需要重新准备。显式选址只核对指定地址和前缀。状态字段 `transit_dev_addresses` 显示实际持有租约的地址。激活后新增的地址仍可供普通应用使用。
 

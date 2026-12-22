@@ -54,6 +54,9 @@ class DeploymentTests(unittest.TestCase):
         descriptor = dict(schema=3, transit={'name': ''}, shared_transit=shared)
         device = dict(ifname='eth0', flags=['UP'], ifindex=2, address=shared['mac'])
         self.assertIsNone(ctl.check_transit(descriptor, [device]))
+        with self.assertRaisesRegex(ValueError, 'fragment reassembly'):
+            ctl.check_transit(dict(descriptor, egress={'shared_interfaces': ['out0', 'eth0']}), [device])
+        self.assertIsNone(ctl.check_transit(dict(descriptor, egress={'shared_interfaces': ['out0']}), [device]))
         for links in ([], [dict(device, flags=[])], [dict(device, ifindex=3)], [dict(device, address='other')]):
             with self.assertRaises(ValueError):
                 ctl.check_transit(descriptor, links)

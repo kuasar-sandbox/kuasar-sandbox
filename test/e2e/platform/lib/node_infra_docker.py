@@ -452,6 +452,7 @@ def run_cases(fixture):
             from node_infra_native_egress import native_case, shared_case
             native_case(fixture, DockerNode)
             shared_case(fixture, RetainedDockerNode)
+            print('PASS: native shared Pool guest traffic, carrier recovery and two retained Docker generations')
         cgroupfs_case(fixture)
         retained = RetainedDockerNode(fixture, 0)
         for hard in (False, True):

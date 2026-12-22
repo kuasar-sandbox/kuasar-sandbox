@@ -295,6 +295,9 @@ def check_transit(descriptor, links):
                 matches[0].get('address') == shared['mac'] and
                 matches[0].get('ifindex') == shared['ifindex'] and shared.get('addresses'),
                 'shared transit identity changed or device is down')
+        # A shared Gateway admits exactly one usable IPv4 on this device.
+        require(shared['name'] not in shared_egress,
+                'Worker and Gateway conflict on fragment reassembly for ' + shared['name'])
         return None
     matches = [x for x in links if x['ifname'] == transit]
     if local:
