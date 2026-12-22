@@ -152,11 +152,16 @@ def shared_case(fixture, node_type):
     node = None
     try:
         node = node_type(fixture, 0, transit=False)
-        config, _, _ = configure_native(node, provider)
+        config, _, gateway = configure_native(node, provider)
+        # The cleanup helper has no data volume. A private subdirectory
+        # must work in both views for each retained generation.
+        gateway['runtime_dir'] = '/var/lib/node-infra/gw'
+        write_policy(config / 'gateway.yaml', gateway)
         # The native decoder accepts a single case variant. Service startup
         # must consume the validated record, including on a gateway restart.
         path = config / 'link.json'
         link = json.loads(path.read_text())
+        link['gateway_runtime_dir'] = gateway['runtime_dir']
         link['Gateway_NetNS'] = link.pop('gateway_netns')
         write_json(path, link)
         generations = []
