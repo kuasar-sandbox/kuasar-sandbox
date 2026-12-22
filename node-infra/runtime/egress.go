@@ -161,6 +161,59 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 	return c.ValidateForPrepare()
 }
 
+// The deployed serve command provisions TAPs independently of the
+// Gateway process. Check the selected SDK's exact slot spelling here.
+func checkTAPNames(sw *vswitch.Config) error {
+	check := func(name string) error {
+		digits := name[len(strings.TrimRight(name, "0123456789")):]
+		if digits == "" {
+			return nil
+		}
+		n, err := strconv.ParseUint(digits, 10, 32)
+		if err == nil && n > 0 && n <= uint64(sw.NumPorts) && name == sw.TapDeviceName(int(n-1)) {
+			return fmt.Errorf("device %q conflicts with automatic TAP provisioning in %s", name, sw.SwitchNetNS)
+		}
+		return nil
+	}
+	if sw.TransitDevMode != "shared" {
+		if err := check(sw.TransitDev); err != nil {
+			return err
+		}
+	}
+	for _, me := range sw.MgmtExtracts {
+		if me.NetNS == sw.SwitchNetNS {
+			if err := check(me.Dev); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Only invoked inside a disposable image without the deployment's extra
+// mounts. Probe the same directory and lock that outer cleanup will use.
+func checkCleanupDirectory(dir string) error {
+	if err := validateGatewayPaths(filepath.Dir(recordPath), dir, nil); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "owner.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	info, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("invalid Gateway owner.lock in cleanup image")
+	}
+	return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
 func describeEgress(r *record, sw *vswitch.Config, active bool) (*egressRecord, error) {
 	// Only absent files are optional. An unreadable link must not silently
 	// switch the deployment to an independent Gateway.

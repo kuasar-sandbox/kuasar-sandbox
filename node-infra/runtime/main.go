@@ -90,6 +90,12 @@ func run(args []string) error {
 		return errors.New("usage: node-infra-runtime describe|prepare|ready|cleanup [--config PATH[:PATH...]] [--force]")
 	}
 	command := args[0]
+	if command == "check-cleanup-dir" {
+		if len(args) != 2 {
+			return errors.New("check-cleanup-dir requires the Gateway runtime directory")
+		}
+		return checkCleanupDirectory(args[1])
+	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	config := flags.String("config", "", "explicit native Connector configuration list")
 	force := flags.Bool("force", false, "cleanup after the instance and all consumers have ended")
@@ -210,6 +216,9 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 		return nil, err
 	}
 	if err := cfg.ValidateReserved(); err != nil {
+		return nil, err
+	}
+	if err := checkTAPNames(cfg); err != nil {
 		return nil, err
 	}
 	if err := safeName(cfg.Name); err != nil {
@@ -485,6 +494,11 @@ func prepare(explicit string, retained bool) error {
 	r, err := describe(explicit)
 	if err != nil {
 		return err
+	}
+	if sharedEgress(r) {
+		if err := checkPrivatePath("/", strings.TrimPrefix(filepath.Dir(recordPath), "/")); err != nil {
+			return fmt.Errorf("shared Egress recovery directory: %w", err)
+		}
 	}
 	if r.SwitchNetNS == "" {
 		return errors.New("node-infra requires an internal switch namespace")

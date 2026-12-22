@@ -115,7 +115,8 @@ class DeploymentTests(unittest.TestCase):
                       'main_netns_inode': Path('/proc/self/ns/net').stat().st_ino + int(wrong_namespace)}
         if gateway is not None:
             descriptor.update(schema=3, transit={'name': 'egress-tx'}, namespaces=gateway,
-                              egress={'link': {'gateway_netns': 'egress'}, 'shared_interfaces': ['out0']})
+                              egress={'link': {'gateway_netns': 'egress'}, 'shared_interfaces': ['out0'],
+                                      'runtime_dir': '/run/connector-egress/local'})
         links = [{'ifname': 'lo', 'flags': ['UP']}, {'ifname': 'arbitrary-ingress', 'flags': ['UP']}]
         if transit and not missing:
             links.append({'ifname': 'uplink', 'flags': ['UP'] if up else [], 'address': '02:00:00:00:00:01'})
@@ -155,6 +156,48 @@ class DeploymentTests(unittest.TestCase):
                 provider = dict(name='egress', external=True, input_inode=13, input_device=4)
                 _, _, device = self.check_fixture(network, False, gateway=[provider])
                 self.assertIsNone(device)
+
+    def test_cleanup_sees_image_below_optional_mount(self):
+        selected = {'volumes': ['/site:/var/lib/node-infra:rw', '/inputs:/run/other:ro',
+                                '/file:/run/gw/owner.lock:rw']}
+        for adapter in (ctl.Instance, ctl.DockerInstance):
+            node = adapter('test')
+            for path in ('/var/lib/node-infra', '/var/lib/node-infra/gw', '/var/run/other/gw', '/run/gw'):
+                desc = {'egress': {'link': {'gateway_netns': 'gw'}, 'runtime_dir': path}}
+                with self.subTest(runtime=node.runtime, path=path), patch.object(ctl, 'run') as command:
+                    node.check_recovery_paths(selected, desc, 'image')
+                    command.assert_called_once_with(node.runtime, 'run', '--rm', '--pull=never',
+                                                    '--network=none', '--entrypoint=' + ctl.RUNTIME,
+                                                    'image', 'check-cleanup-dir', path)
+                    command.side_effect = RuntimeError('unusable image directory')
+                    with self.assertRaisesRegex(RuntimeError, 'unusable image'):
+                        node.check_recovery_paths(selected, desc, 'image')
+            with patch.object(ctl, 'run') as command:
+                node.check_recovery_paths(selected, {'egress': {'runtime_dir': '/var/lib/node-infra'}}, 'image')
+                desc['egress']['runtime_dir'] = '/var/lib/node-infra-other'
+                node.check_recovery_paths(selected, desc, 'image')
+                command.assert_not_called()
+
+    def test_private_shared_gateway_journal_before_prepare(self):
+        self.node.recovery.mkdir()
+        actual = Path.stat
+        for adapter in (ctl.Instance, ctl.DockerInstance):
+            node = adapter('test')
+            for mode, uid in ((0o700, 0), (0o750, 0), (0o755, 0), (0o700, 1)):
+                def stat(path, *args, **kwargs):
+                    info = actual(path, *args, **kwargs)
+                    if path == node.recovery:
+                        return types.SimpleNamespace(st_uid=uid, st_mode=0o040000 | mode)
+                    return info
+                with self.subTest(runtime=node.runtime, mode=mode, uid=uid), patch.object(Path, 'stat', stat):
+                    node.check_recovery_paths({}, {'egress': {}}, 'image')
+                    desc = {'egress': {'shared_interfaces': ['out0']}}
+                    if mode == 0o700 and uid == 0:
+                        node.check_recovery_paths({}, desc, 'image')
+                    else:
+                        with self.assertRaisesRegex(ValueError, '0700'):
+                            node.check_recovery_paths({}, desc, 'image')
+                    self.assertFalse(node.run.exists())
 
     def test_check_four_combinations_without_fixed_ingress(self):
         for network in ('host', 'ns:/run/netns/custom'):

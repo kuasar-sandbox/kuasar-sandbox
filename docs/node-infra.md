@@ -399,6 +399,15 @@ The following values in the shipped example describe **one relationship**:
 | Uplink policy | `egress-uplink`, pool address `192.0.2.1`, next hop `192.0.2.2` |
 | Node-owned pair | `link.json` uses empty `owner_netns`, `gateway_netns: egress` and the retained node recovery directory |
 
+The node provisions TAPs. Reserve names such as `sw0-t1` through `sw0-t128`
+for a 128-port `sw0` in the switch namespace. For shared Egress, keep the
+host recovery directory private and owned by root (0700). Use matching
+`runtime_dir` and `gateway_runtime_dir` values. If using the data volume,
+choose a private subdirectory such as `/var/lib/node-infra/gw`. Outer cleanup
+runs without that volume. Before creating the pair, the deployment checks that
+the image can create or open the directory and acquire the Gateway lock there.
+The volume root may resolve to a public directory in the image and fail this check.
+
 For multiple Nodes, the logical transit/gateway addresses can be reused inside
 independent network namespaces, while each gateway has legitimate uplink/SNAT
 resources and return routing. If several instances share one host primary

@@ -744,6 +744,34 @@ class Instance:
         atomic(self.dropin, hooks, 0o644)
         print(json.dumps({'name': self.name, 'version': release['version'], 'unit': str(self.unit)}))
 
+    def check_recovery_paths(self, selected, descriptor, image):
+        egress = descriptor.get('egress') or {}
+        if egress.get('shared_interfaces') and self.recovery.exists():
+            safe_path(str(self.recovery))
+            info = self.recovery.stat()
+            require(self.recovery.is_dir() and info.st_uid == 0 and not info.st_mode & 0o077,
+                    f'shared Egress recovery directory must be private and root-owned (0700): {self.recovery}')
+        if not egress.get('link'):
+            return
+
+        # Cleanup uses only the three retained mounts. If an optional
+        # volume hides the image directory, verify that view independently.
+        def canonical(path):
+            path = Path(os.path.normpath('/' + path.lstrip('/')))
+            if path.is_relative_to('/var/run'):
+                return Path('/run') / path.relative_to('/var/run')
+            return path
+
+        lock = canonical(egress['runtime_dir']) / 'owner.lock'
+        for volume in selected['volumes']:
+            _, target, _ = volume.split(':')
+            if target in ('/run/netns', '/sys/fs/bpf', '/run/node-infra/recovery'):
+                continue
+            if lock.is_relative_to(canonical(target)):
+                run(self.runtime, 'run', '--rm', '--pull=never', '--network=none',
+                    '--entrypoint=' + RUNTIME, image, 'check-cleanup-dir', egress['runtime_dir'])
+                break
+
     def check(self):
         installed = self.installed()
         selected = self.source()
@@ -782,6 +810,7 @@ class Instance:
         require(descriptor['main_netns_inode'] == selected['primary_inode'],
                 'Podman and node-infra-ctl selected different primary namespaces; use the local runner context')
         managed = check_transit(descriptor, links)
+        self.check_recovery_paths(selected, descriptor, installed['image'])
         budget = json.loads(run(self.runtime, 'run', '--rm', '--pull=never', '--network=none',
                                 '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         limits = selected['values']
@@ -1163,6 +1192,7 @@ class DockerInstance(Instance):
         links = json.loads(run('ip', '-j', 'link', 'show').stdout)
         require(any(x['ifname'] == 'lo' and 'UP' in x['flags'] for x in links), 'primary loopback is not UP')
         managed = check_transit(descriptor, links)
+        self.check_recovery_paths(selected, descriptor, installed['image'])
         budget = json.loads(run('docker', 'run', '--rm', '--pull=never', '--network=none',
             '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         host = container['HostConfig']

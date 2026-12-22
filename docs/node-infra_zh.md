@@ -295,6 +295,8 @@ namespace 中的正常 halt 可能返回 130，需同时检查网络 cleanup 完
 | 出口策略 | `egress-uplink`，pool 地址 `192.0.2.1`，next hop `192.0.2.2` |
 | 节点拥有的 pair | `link.json` 使用空 `owner_netns`、`gateway_netns: egress` 和节点保留的恢复目录 |
 
+节点会预置 TAP。例如，128 个端口的 `sw0` 会在交换机命名空间占用 `sw0-t1` 到 `sw0-t128`。共享 Egress 的宿主恢复目录应归 root 所有，权限设为 0700。`runtime_dir` 和 `gateway_runtime_dir` 应指向同一目录。使用数据卷时，建议选用 `/var/lib/node-infra/gw` 这样的私有子目录。外层清理时不挂载数据卷，部署工具会在建链前确认镜像中也能创建或打开该目录并取得网关锁。直接使用卷根目录时，镜像中同名目录可能允许其他用户访问，导致检查失败。
+
 多个 Node 可在独立网络命名空间内复用逻辑 transit/gateway 地址，但每个网关仍需合法的 uplink/SNAT 资源及回程路由。同一宿主的多个实例共享主网络空间时，应在 vSwitch 与 link 配置中为每个 transit pair 使用唯一接口名，或使用独立主网络空间；固定示例名称会在设备清理返回时发生冲突。
 
 将文档示例地址、目的 allow 规则、DNAT 目标和 pool 容量替换为站点真实策略。示例以 deny 结尾，不是放行全部互联网的配置。transit 与 gateway attachment 必须匹配。generation 属于 vSwitch 配置；网关没有 `generation_bits` 参数，也不存在独立的 `TransitMACFencing` 配置开关。

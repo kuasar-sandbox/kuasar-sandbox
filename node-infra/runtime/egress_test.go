@@ -258,6 +258,78 @@ func TestLocalLinkPreflight(t *testing.T) {
 	}
 }
 
+func TestCleanupImageRuntimeDirectory(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(root, "data")
+	if err = os.Mkdir(data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chmod(data, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err = run([]string{"check-cleanup-dir", data}); err == nil {
+		t.Fatal("accepted public image directory")
+	}
+	if _, err = os.Stat(filepath.Join(data, "owner.lock")); !os.IsNotExist(err) {
+		t.Fatal("created lock in rejected directory")
+	}
+	child := filepath.Join(data, "gw")
+	for range 2 {
+		if err = run([]string{"check-cleanup-dir", child}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := os.Open(filepath.Join(child, "owner.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkCleanupDirectory(child); err == nil {
+		t.Fatal("ignored held lock")
+	}
+	if err = os.MkdirAll(filepath.Join(data, "other", "owner.lock"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = checkCleanupDirectory(filepath.Join(data, "other")); err == nil {
+		t.Fatal("accepted directory as lock")
+	}
+}
+
+func TestAutomaticTAPDeviceNames(t *testing.T) {
+	sw := &vswitch.Config{Name: "sw0", SwitchNetNS: "switch", NumPorts: 128}
+	for _, tc := range []struct {
+		name string
+		ok   bool
+	}{
+		{"sw0-t1", false}, {"sw0-t128", false}, {"sw0-t129", true}, {"sw0-t0", true}, {"sw0-t01", true}, {"sw0-n1", true}, {"sw0-t", true},
+	} {
+		sw.TransitDev = tc.name
+		if err := checkTAPNames(sw); (err == nil) != tc.ok {
+			t.Errorf("transit %s: %v", tc.name, err)
+		}
+	}
+	sw.TransitDev = "sw0-t1"
+	sw.TransitDevMode = "shared"
+	if err := checkTAPNames(sw); err != nil {
+		t.Fatal(err)
+	}
+	plane := &vswitch.MgmtExtract{NetNS: "other", Dev: "sw0-t1"}
+	sw.MgmtExtracts = []*vswitch.MgmtExtract{plane}
+	if err := checkTAPNames(sw); err != nil {
+		t.Fatal(err)
+	}
+	plane.NetNS = sw.SwitchNetNS
+	if err := checkTAPNames(sw); err == nil {
+		t.Fatal("management device conflicts with TAP")
+	}
+}
+
 func TestGatewayRuntimePaths(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
