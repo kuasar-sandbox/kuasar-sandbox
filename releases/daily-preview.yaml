@@ -1,13 +1,13 @@
 version: release-v0.4.0
 delivery: node-infra-v2
 previous_version: release-v0.3.1
-preview_version: preview.20261219
-previous_preview_version: preview.20261218
+preview_version: preview.20261222
+previous_preview_version: preview.20261219
 components:
   accelerator: v0.4.0-preview.20261216
-  connector: v0.2.0
-  sandboxer: v0.4.0-preview.20261218
-  orchestrator: v0.4.0-preview.20261218
+  connector: v0.3.0-preview.20261222
+  sandboxer: v0.4.0-preview.20261222
+  orchestrator: v0.4.0-preview.20261222
   runtime: runtime-v0.3.1-preview.20261216
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -19,22 +19,22 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.4.0-preview.20261219
+    # Kuasar Sandbox release-v0.4.0-preview.20261222
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.4.0-preview.20261218`.
+    Previous aggregate selection: `release-v0.4.0-preview.20261219`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261219/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261222/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
     | `accelerator` | `v0.4.0-preview.20261216` |
-    | `connector` | `v0.2.0` |
-    | `sandboxer` | `v0.4.0-preview.20261218` |
-    | `orchestrator` | `v0.4.0-preview.20261218` |
+    | `connector` | `v0.3.0-preview.20261222` |
+    | `sandboxer` | `v0.4.0-preview.20261222` |
+    | `orchestrator` | `v0.4.0-preview.20261222` |
     | `runtime` | `runtime-v0.3.1-preview.20261216` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -48,15 +48,37 @@ notes:
 
     ### connector
 
-    Selected version unchanged: `v0.2.0`.
+    Selected version: `v0.2.0` → `v0.3.0-preview.20261222`.
+
+    - docs: explain automatic CI for public fork PRs ([#131](https://github.com/kuasar-sandbox/connector/pull/131), [commit 7b406b0f30b6](https://github.com/kuasar-sandbox/connector/commit/7b406b0f30b64ecd1c0c2bd3aea312462a3d8e95)).
+    - feat: share Linux uplinks for vSwitch Transit and Geneve ingress ([#133](https://github.com/kuasar-sandbox/connector/pull/133), [commit f8fd5f4e986e](https://github.com/kuasar-sandbox/connector/commit/f8fd5f4e986ec87cbc63c0801f8f105816cfe50c)).
+    - feat: share Pool uplinks and protect NAT session reuse ([#134](https://github.com/kuasar-sandbox/connector/pull/134), [commit d022e035fdbe](https://github.com/kuasar-sandbox/connector/commit/d022e035fdbe6fa24ab0dd468b0c18ab73542f87)).
+    - fix: isolate shared fragment generations and honor Geneve return path MTU ([#135](https://github.com/kuasar-sandbox/connector/pull/135), [commit a1581c8e2046](https://github.com/kuasar-sandbox/connector/commit/a1581c8e2046b4e8eb6e5d230b62445086400a62)).
+    - fix: retain shared Gateway bindings and verify Worker ingress cleanup ([#136](https://github.com/kuasar-sandbox/connector/pull/136), [commit 1a23cc8c008c](https://github.com/kuasar-sandbox/connector/commit/1a23cc8c008c2fe5a6e5dc3874feed890376239d)).
+    - fix: retain shared uplink ownership during activation and recheck live paths ([#137](https://github.com/kuasar-sandbox/connector/pull/137), [commit 2fca61e29074](https://github.com/kuasar-sandbox/connector/commit/2fca61e290741bb421893812853eb799c479adad)).
+    - fix: recover interrupted shared Transit setup and validate idle uplinks ([#138](https://github.com/kuasar-sandbox/connector/pull/138), [commit 7d41030d0d4e](https://github.com/kuasar-sandbox/connector/commit/7d41030d0d4e7c18a8172cadc3cd6c3d7e90890c)).
+    - fix: verify Worker namespace handles and recover unprovisioned shared links ([#139](https://github.com/kuasar-sandbox/connector/pull/139), [commit 1b86abf1a6e7](https://github.com/kuasar-sandbox/connector/commit/1b86abf1a6e79bd710fc45e64c2d368e767ced7d)).
+    - fix: recover local Egress pairs and honor shared Gateway forwarding limits ([#140](https://github.com/kuasar-sandbox/connector/pull/140), [commit fc0a9027d68e](https://github.com/kuasar-sandbox/connector/commit/fc0a9027d68ea97658785b9a873c04fe9d02c1c0)).
+    - fix: verify shared Worker port ownership and complete reverse mappings before publication ([#141](https://github.com/kuasar-sandbox/connector/pull/141), [commit 19811a515def](https://github.com/kuasar-sandbox/connector/commit/19811a515def0df38776550447fbe1a84328d7da)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/connector/compare/8224146241fd6bbc0fe53dfcfd74aca465418a10...19811a515def0df38776550447fbe1a84328d7da)
 
     ### sandboxer
 
-    Selected version unchanged: `v0.4.0-preview.20261218`.
+    Selected version: `v0.4.0-preview.20261218` → `v0.4.0-preview.20261222`.
+
+    - release: align internal Go module versions ([#604](https://github.com/kuasar-sandbox/sandboxer/pull/604), [commit ac62279a183c](https://github.com/kuasar-sandbox/sandboxer/commit/ac62279a183c5d00e5be8513cbdc0b3d2d5fde15)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/a6b1b492ce9bc6643831e16841ea4169b381b6bf...ac62279a183c5d00e5be8513cbdc0b3d2d5fde15)
 
     ### orchestrator
 
-    Selected version unchanged: `v0.4.0-preview.20261218`.
+    Selected version: `v0.4.0-preview.20261218` → `v0.4.0-preview.20261222`.
+
+    - feat(network): pass per-sandbox GENEVE options to Connector ([#674](https://github.com/kuasar-sandbox/orchestrator/pull/674), [commit 07fabd04e12d](https://github.com/kuasar-sandbox/orchestrator/commit/07fabd04e12dc3ed5bf4667064656ec0e1b2940a)).
+    - release: align internal Go module versions ([#675](https://github.com/kuasar-sandbox/orchestrator/pull/675), [commit 6b12c4313bd8](https://github.com/kuasar-sandbox/orchestrator/commit/6b12c4313bd884d503712e2a16c183e36846914d)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/4fc783c7a41da5b4db05222f7bf485a720f24a8b...6b12c4313bd884d503712e2a16c183e36846914d)
 
     ### runtime
 
@@ -72,7 +94,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261219/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261219/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261222/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261222/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
