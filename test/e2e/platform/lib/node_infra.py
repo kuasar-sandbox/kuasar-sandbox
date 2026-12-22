@@ -89,13 +89,15 @@ def fixture_mac(name):
 
 
 class Node:
-    def __init__(self, fixture, index, *, extension=False, pools=False, host=False, transit=True, gateway=False):
+    def __init__(self, fixture, index, *, extension=False, pools=False, host=False, transit=True, gateway=False, shared=False):
         self.fixture, self.index = fixture, index
         self.name = fixture.key + str(index)
         self.container = self.service = 'node-infra-' + self.name
         self.service += '.service'
         self.netns = 'node-infra-' + self.name
         self.host, self.with_transit = host, transit
+        self.shared = shared
+        self.geneve_base = 61000 if shared else 50000
         self.mmds_vip = '169.254.169.254'
         self.network = ['ip'] if host else ['ip', '-n', self.netns]
         self.transit_name = self.name + 't' if host else 'uplink0'
@@ -167,6 +169,11 @@ class Node:
                 command(*self.network, 'route', 'add', 'default', 'via', host, 'dev', 'ingress0')
             else:
                 self.transit, self.transit_host = guest, host
+                if self.shared:
+                    command(*self.network, 'addr', 'add', guest + '/30', 'dev', self.transit_name)
+                    command(*self.network, 'link', 'set', self.transit_name, 'up')
+                    self.borrowed_index = json.loads(command(*self.network, '-j', 'link', 'show',
+                                                              self.transit_name).stdout)[0]['ifindex']
                 self.original_transit = inside_mac
                 actual = json.loads(command(*self.network, '-j', 'link', 'show', self.transit_name).stdout)[0]['address']
                 require(actual == self.original_transit,
@@ -231,15 +238,29 @@ class Node:
         if self.with_transit:
             connector.update(transit_dev=self.transit_name, transit_dev_addr=self.transit + '/30:' + self.transit_host,
                              transit_dev_mtu='auto')
+            if self.shared:
+                connector.update(transit_dev_mode='shared', transit_dev_addr='auto')
         write_json(self.config / 'connector-vswitch/conf.d/90-instance.yaml', connector)
         if self.gateway:
             write_json(self.config / 'connector-vswitch/conf.d/95-transit-test.yaml',
-                       {'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': 50000})
+                       {'geneve_encap_eth': True, 'geneve_locator': 'port', 'geneve_port_base': self.geneve_base})
         write_json(self.config / 'manifest.yaml', {'manifest': {'key': ''}, 'store': {'endpoint': ''},
                                                   'cache': {'endpoint': ''}, 'crypto': {'local': 'off', 'chunk': 'aes', 'manifest': 'aes'},
                                                   'chunker': {'mode': 'cdc', 'cdc': {'min': '128KiB', 'avg': '512KiB', 'max': '1MiB'}}})
 
+    def _prepare_build(self):
+        # The fixture mount is read-only. A Build needs the source image and
+        # its output in the instance's writable publication directory.
+        (self.data / 'data').mkdir(parents=True, mode=0o700, exist_ok=True)
+        shutil.copytree(self.fixture.inputs / 'publications', self.data / 'data/publications')
+        write_json(self.config / 'node-conductor/conf.d/95-build.yaml',
+                   {'builder': {'diff_template': '/run/node-infra/fixtures/overlay.ext4'},
+                    'checkpoint': {'remote': {'ref_location_parent': 'file:///var/lib/node-infra/publications',
+                                              'manifest': True}}})
+
     def _install(self):
+        if self.shared and self.pools:
+            self._prepare_build()
         template = (self.fixture.deploy / 'templates/node-infra.container').read_text()
         values = {'NAME': self.name, 'IMAGE': self.fixture.image,
                   'CONFIG_ROOT': str(self.config), 'DATA_ROOT': str(self.data / 'data'), 'RUN_ROOT': str(self.run)}
@@ -298,13 +319,13 @@ class Node:
                     headers={'Host': f'8000-{sandbox["sandboxID"]}.node-infra.test',
                              'X-Access-Token': sandbox['forwardAccessToken']})
 
-    def create(self, template=None):
+    def create(self, template=None, *, native_gateway=None):
         self.wait_capacity('sandbox')
         request = {'templateID': template or self.fixture.template, 'timeout': 600}
-        if self.gateway:
+        if self.gateway or native_gateway:
             request['metadata'] = {'kuasar-sandbox.network': json.dumps({
                 'inner_ip': '10.231.0.2/24', 'nexthop': '10.231.0.1',
-                'transit_gateway_ip': self.transit_host, 'transit_geneve_vni': 100,
+                'transit_gateway_ip': native_gateway or self.transit_host, 'transit_geneve_vni': 100,
                 'transit_mac': '02:00:00:00:fd:01'})}
         sandbox = json.loads(self.api('POST', '/sandboxes', request, 201))
         self.sandboxes.append(sandbox)
@@ -395,21 +416,25 @@ class Node:
                 'sandbox transit identity did not reach the native slot')
         slot = active[0]
         network = ['ip', '-n', self.gateway]
+        if self.gateway_process is not None:
+            # A restore may allocate another slot and hence a new UDP port.
+            command(*network, 'link', 'delete', 'guest0')
         command(*network, 'link', 'add', 'guest0', 'type', 'geneve', 'id', '100',
-                'remote', self.transit, 'dstport', 50000 + slot['slot_id'])
+                'remote', self.transit, 'dstport', self.geneve_base + slot['slot_id'])
         command(*network, 'link', 'set', 'guest0', 'address', '02:00:00:00:fd:01')
         command(*network, 'addr', 'add', '10.231.0.1/24', 'dev', 'guest0')
         command(*network, 'link', 'set', 'guest0', 'up')
         command(*network, 'neigh', 'replace', '10.231.0.2', 'lladdr', slot['port_mac'],
                 'nud', 'permanent', 'dev', 'guest0')
-        ready = self.fixture.work / (self.name + '-gateway.ready')
-        self.gateway_log = (self.fixture.output / (self.name + '-gateway.log')).open('w')
-        self.gateway_process = subprocess.Popen(
-            ['ip', 'netns', 'exec', self.gateway, sys.executable, '-B',
-             str(Path(__file__).with_name('node_infra_gateway.py')), str(ready), self.fixture.key],
-            stdout=self.gateway_log, stderr=subprocess.STDOUT)
-        wait_for('owned GENEVE gateway listener',
-                 lambda: ready.is_file() and self.gateway_process.poll() is None)
+        if self.gateway_process is None:
+            ready = self.fixture.work / (self.name + '-gateway.ready')
+            self.gateway_log = (self.fixture.output / (self.name + '-gateway.log')).open('w')
+            self.gateway_process = subprocess.Popen(
+                ['ip', 'netns', 'exec', self.gateway, sys.executable, '-B',
+                 str(Path(__file__).with_name('node_infra_gateway.py')), str(ready), self.fixture.key],
+                stdout=self.gateway_log, stderr=subprocess.STDOUT)
+            wait_for('owned GENEVE gateway listener',
+                     lambda: ready.is_file() and self.gateway_process.poll() is None)
         target = 'http://10.231.0.1:18080/'
         actual = self.guest(sandbox, '/egress?' + urllib.parse.urlencode({'url': target}))
         require(actual.decode() == self.fixture.key, 'guest transit traffic did not reach the owned host listener')
@@ -468,7 +493,13 @@ class Node:
             require(link['address'] == self.original_transit,
                     f'original transit did not return to the main namespace: expected {self.original_transit}, '
                     f"got {link['address']}")
-            require('UP' not in link['flags'], 'returned transit must be DOWN for the next native start')
+            if self.shared:
+                require('UP' in link['flags'] and link['ifindex'] == self.borrowed_index,
+                        'borrowed transit changed identity or went down')
+                ips = json.loads(command(*self.network, '-j', '-4', 'addr', 'show', self.transit_name).stdout)
+                require(self.transit in {a['local'] for a in ips[0]['addr_info']}, 'borrowed address lost')
+            else:
+                require('UP' not in link['flags'], 'returned transit must be DOWN for the next native start')
         else:
             applied = json.loads((self.data / 'applied.json').read_text()) if (self.data / 'applied.json').exists() else {}
             require(applied.get('transit') is None, 'no-transit instance recorded a fictitious device')
@@ -904,6 +935,160 @@ def deploy_case(fixture):
     node.assert_restored(sandbox, memory=False)
     node.api('DELETE', '/sandboxes/' + sandbox['sandboxID'], expected=204)
     node.stop()
+    node.remove()
+
+    # Keep the existing dedicated case. Exercise the independent main
+    # device through a real TAP guest and retained-container recovery.
+    shared = Node(fixture, 1, gateway=True, shared=True, pools=True)
+    shared.start()
+    applied = json.loads((shared.data / 'applied.json').read_text())
+    require(applied.get('transit') is None and applied['descriptor']['shared_transit']['ifindex']
+            == shared.borrowed_index, 'borrowed transit recorded as a handoff')
+    shared.assert_build()
+    guest = shared.create()
+    shared.write_marker(guest)
+    shared.assert_native_exec(guest)
+    shared.assert_transit(guest)
+    shared_api_restart(shared, guest)
+    for memory in (True, False):
+        shared.assert_restored(guest, memory=memory)
+        shared.assert_transit(guest)
+    shared.stop(hard=True)
+    shared_identity_cases(shared)
+    print('PASS: shared Transit Build, guest traffic, API restart, memory and cold restore, retained recovery')
+
+
+def ingress_filters(namespace, device):
+    rows = json.loads(command('ip', 'netns', 'exec', namespace, 'tc', '-j', 'filter',
+                              'show', 'dev', device, 'ingress').stdout)
+    filters = []
+    for row in rows:
+        options = row.get('options', {})
+        # iproute2 can nest BPF identity under prog. The classifier
+        # summary row has no program and must not count as a live hook.
+        program = options.get('prog', {})
+        filters.append({key: row.get(key) for key in ('kind', 'protocol', 'pref', 'chain')} |
+                       {'handle': options.get('handle'), 'id': program.get('id', options.get('id')),
+                        'name': options.get('bpf_name', options.get('name'))})
+    return filters
+
+
+def shared_api_restart(node, guest):
+    """Stop the real API while a guest and the network unit remain live."""
+    require(node.shared and not node.host, 'shared API restart needs a private fixture')
+    unit = 'connector-vswitch.service'
+    token = node.state(guest)
+    ctl = '/opt/node-infra/bin/connector-ctl'
+    slots = json.loads(node.execute(ctl, 'vswitch', 'show', 'slots', 'sw0').stdout)
+    active, = [s for s in slots if s['allocated'] and s['inner_ip'] == '10.231.0.2']
+    port = node.geneve_base + active['slot_id']
+
+    def identity():
+        hooks = [f for f in ingress_filters(node.netns, node.transit_name) if f['kind'] == 'bpf' and f['id']]
+        require(hooks, 'shared ingress classifier absent')
+        pins = node.execute('stat', '-Lc', '%i', '/sys/fs/bpf/sw0').stdout.strip()
+        instances = node.execute('systemctl', 'show', 'node-infra-network.service',
+                                 '-p', 'InvocationID', '--value').stdout.strip()
+        require(instances, 'network unit is no longer active')
+        return {'ingress': hooks, 'pins': pins, 'network_unit': instances}
+
+    def held():
+        command('ip', 'netns', 'exec', node.netns, sys.executable, '-c', """
+import errno, socket, sys
+for port in sorted({int(sys.argv[2]), int(sys.argv[3])}):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind((sys.argv[1], port))
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+        else:
+            raise AssertionError(f'Geneve port {port} was released')
+""", node.transit, node.geneve_base, port)
+
+    before = identity()
+    held()
+    node.execute('systemctl', 'stop', unit)
+    require(node.execute('systemctl', 'is-active', unit, check=False).stdout.strip() == 'inactive',
+            'API unit did not stop')
+    held()
+    require(identity() == before, 'API stop changed the network unit, switch or TC program')
+    # Requires= can stop the management units together with their API.
+    node.execute('systemctl', 'start', unit, 'node-conductor.service', 'node-proxy.service')
+    wait_for('shared API readiness', lambda: node.status()['ready'])
+    wait_for('guest after shared API restart', lambda: node.api('GET', '/sandboxes/' + guest['sandboxID']))
+    held()
+    require(identity() == before, 'API restart replaced network resources')
+    current = json.loads(node.execute(ctl, 'vswitch', 'show', 'slots', 'sw0').stdout)
+    require(active in current, 'API restart changed guest attachment')
+    after = node.state(guest)
+    require((after['token'], after['boot_id']) == (token['token'], token['boot_id']),
+            'shared API restart replaced the guest')
+    node.assert_transit(guest)
+    write_json(node.fixture.output / node.name / 'shared-api-restart.json', dict(before, guest_port=port))
+
+
+def shared_identity_cases(node):
+    """Keep the original hook on a renamed or readdressed fixture veth."""
+    require(node.shared and not node.host, 'requires a private borrowed transit fixture')
+    dev = node.transit_name
+    def ip(*args):
+        return command(*node.network, *args)
+    def tc(*args):
+        return command('ip', 'netns', 'exec', node.netns, 'tc', *args)
+    def hooks(name):
+        return ingress_filters(node.netns, name)
+    def snapshot():
+        devices = json.loads(ip('-j', '-4', 'addr', 'show').stdout)
+        routes = json.loads(ip('-j', '-4', 'route', 'show', 'table', 'all').stdout)
+        return {'links': [d for d in devices if d['ifname'] in (dev, 'old-uplink')],
+                'routes': [r for r in routes if r.get('dev') in (dev, 'old-uplink')]}
+
+    # Run in this Node's private namespace. Leave a third-party classifier
+    # in place across both restarts and compare the provider's changed state.
+    if not any(row.get('kind') == 'clsact' for row in json.loads(tc('-j','qdisc','show','dev',dev).stdout)):
+        tc('qdisc','add','dev',dev,'clsact')
+    tc('filter','add','dev',dev,'ingress','pref','97','protocol','ip','matchall','action','pass')
+    baseline = hooks(dev)
+    for kind in ('mac', 'rename'):
+        node.start()
+        require(any(f['kind'] == 'bpf' and f['id'] for f in hooks(dev)), 'fixture lacks live Worker ingress')
+        original = dev
+        replacement = None
+        try:
+            ip('link', 'set', dev, 'down')
+            if kind == 'mac':
+                ip('link', 'set', dev, 'address', '02:00:00:00:fa:17')
+            else:
+                ip('link', 'set', dev, 'name', 'old-uplink')
+                original = 'old-uplink'
+                ip('link', 'add', dev, 'address', node.original_transit, 'type', 'dummy')
+                replacement = json.loads(ip('-j','link','show',dev).stdout)[0]['ifindex']
+                tc('qdisc','add','dev',dev,'clsact')
+                tc('filter','add','dev',dev,'ingress','pref','98','protocol','ip','matchall','action','pass')
+                new_hooks = hooks(dev)
+            ip('link','set',original,'up')
+            wait_for('original veth carrier after fixture link change', lambda: 'LOWER_UP' in
+                     json.loads(ip('-j', 'link', 'show', original).stdout)[0]['flags'], timeout=15)
+            expected = snapshot()
+            command('podman','kill','--signal','KILL',node.container)
+            wait_for('Worker recovery on ' + kind, node._stopped, timeout=STOP_TIMEOUT)
+            require(hooks(original) == baseline, 'own filter leaked or borrowed filter changed')
+            require(snapshot() == expected, 'borrowed addresses or routes changed during cleanup')
+            if replacement is not None:
+                require(hooks(dev) == new_hooks, 'replacement filters changed')
+            write_json(node.fixture.output / node.name / ('worker-' + kind + '.json'), expected)
+        finally:
+            if replacement is not None:
+                require(json.loads(ip('-j','link','show',dev).stdout)[0]['ifindex'] == replacement,
+                        'replacement device changed during test')
+                ip('link','del',dev)
+            ip('link','set',original,'down')
+            if original != dev:
+                ip('link','set',original,'name',dev)
+            ip('link','set',dev,'address',node.original_transit)
+            ip('link','set',dev,'up')
+        node.assert_returned()
 
 
 def config_case(fixture):

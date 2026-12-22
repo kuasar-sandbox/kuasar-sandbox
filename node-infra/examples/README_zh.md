@@ -16,6 +16,8 @@
 外部存储和持久数据路径；无需主 netns 或入口接口改名。不提供 guest 普通出口时，
 Proxy 与管理通信仍可用。
 
+命名空间不能使用所有权文件名 `.node-infra-owner`。额外可写卷应放在实例运行目录之外。不要通过可写的父目录或绑定挂载别名暴露实例目录。请为网关数据单设目录。若清理时发现未知内容，请先核对归属，移走遗留内容后重试恢复。
+
 需要显式隔离时使用 `Network=ns:/run/netns/node-a`，保持 loopback UP，入口接口
 可以使用任意适用名称。独立选择的 `transit/90-transit.yaml` 为可选原生覆盖片段：
 配置实际专用 DOWN 设备、地址和网关，再挂载或 COPY 到
@@ -88,6 +90,10 @@ nftables，其他工具在派生镜像构建时安装。
 
 `local-egress` 将 Connector 网关纳入现有节点部署。把 `90-transit.yaml` 放入 `/etc/connector-vswitch/conf.d`，网关/Area YAML 与 link.json 挂载到 `/etc/connector-egress`。网关使用 `/opt/node-infra/bin` 下与 `connector-ctl` 同目录的静态 `connector-vpp`，两种架构的示例均省略 `vpp` 配置。根据部署调整地址、Area 策略、NAT 容量及 CPU/内存预算。
 
-通过既有 namespace input 提供 `egress` 命名空间，提前接通并启用外部所有者管理的 `egress-uplink`。Linux 不重复持有 VPP 网关/SNAT 地址。节点只管理专用 transit pair，保留外部 namespace 和出口设备。节点准备使用其保留的主 namespace 作为 owner；不要在节点 vSwitch 服务之外再调用 `egress link start/stop`。修改主配置/Area 文件后执行 `systemctl reload connector-egress` 发送 SIGHUP。reload 被拒绝时保留最后接受的配置，并在本地状态文件记录错误。
+通过既有 namespace input 提供 `egress` 命名空间，提前接通并启用外部所有者管理的 `egress-uplink`。Linux 不重复持有 VPP 网关/SNAT 地址。节点只管理专用 transit pair，保留外部 namespace 和出口设备。节点准备使用其保留的主 namespace 作为 owner；不要在节点 vSwitch 服务之外再调用 `egress link start/stop`。修改网关或 Area 文件后执行 `systemctl reload connector-egress`。服务先执行与启动相同的部署检查，失败时由 systemd 报错且不发送 SIGHUP。网关收到信号后还会按启动时的发送端配置检查实际读入的候选配置。进程拒绝重载时保留原配置代，并在本地状态文件记录错误。
+
+不要把恢复卷重复绑定到其他目标。网关重启和重载按保留交换机的地址和封装参数校验。若要切换发送地址或定位方式，请先排空现有交换机并重建实例。
+
+本地成对部署须使用独立的网关网络命名空间，同一空间的另一个句柄仍会被拒绝。交换机端 MTU 不得超过链路上限，网关端 MTU 须等于上限。至少保留一条能同时匹配定位方式、某个槽位端口及已知源地址的接入规则。允许仅覆盖部分槽位。独立网关仍可清空接入规则。
 
 完整的[原生 egress 部署](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/main/docs/node-infra_zh.md#native-egress)还将工作负载请求与 Area 选择连接起来。本例在 Create/Build 注册的网络规格 中使用 `{"transit_gateway_ip":"198.18.0.1","transit_geneve_vni":7}`。仅安装 `area7.yaml` 不会选择 VNI 7。Trigger 接受 SDK 原样重发的 Network 头，或仅包含已注册 target 的 Builder 头，作为等值断言；其他仅注册阶段可用的输入使用独立 Register/Trigger 流程。

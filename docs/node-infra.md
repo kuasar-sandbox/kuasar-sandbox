@@ -497,8 +497,8 @@ creates forwarding state automatically and protocol inactivity reclaims mappings
 sandbox is not part of this workflow. See the native [egress contract](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress.md)
 for pool capacity, timeouts, reload and failure behavior.
 
-For a shared remote gateway, operate that gateway independently and configure a
-real dedicated transit path according to [Connector egress](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress.md).
+Operate a remote gateway independently. Configure either a dedicated transit
+device or the shared Linux uplink below, following [Connector egress](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress.md).
 Omit local `link.json` ownership when the node does not own a local pair. An
 existing site-managed Linux gateway remains the explicit integration option
 below; it is no longer required just to supply an ordinary native exit.
@@ -571,10 +571,82 @@ and records no fictitious device identity. The host owns device allocation;
 this package does not manage VFs or deploy transit gateways. The same fragment
 works through customer image COPY and runtime mounts.
 
-For Docker with borrowed transit, explicitly prepare retained handles before the
+To keep an existing UP Linux uplink in its primary namespace, use this
+standalone fragment. Replace `eth0` and reserve the `num_ports` UDP ports
+starting at the configured base. The `vni` and `tlv` locators use UDP 6081.
+
+```yaml
+transit_dev: eth0
+transit_dev_mode: shared
+transit_dev_addr: auto
+transit_dev_mtu: auto
+geneve_locator: port
+geneve_port_base: 61000
+```
+
+Use a matching Connector and node-infra image with shared transit support.
+Configure IPv4 and return routes in the primary namespace first. The actual
+gateway determines source selection. Budget Guest MTU for the tunnel. Verify
+both directions at your TC, CNI and NetworkPolicy hooks. Redirected packets
+can skip later classifiers and normal Linux forwarding chains. Enforce policy
+on a path the packets actually traverse. Managed local Egress keeps its
+dedicated pair and can use a shared Pool uplink on the gateway side.
+
+In `link.json`, set `gateway` to the dedicated receiving interface of a
+Gateway attachment and match its interface MTU exactly. The switch end can
+still use `auto` and the attachment can have a lower MTU. In the same
+network namespace, use separate uplinks for a shared Worker transit and
+an independent Gateway. They cannot both reassemble fragments on the same
+interface and IPv4 address, even with disjoint ports. A single Gateway
+can still share one uplink between Geneve and its Pool.
+
+Check the process file descriptor limits inside the instance. Budget one
+descriptor per reserved Geneve port and one per TCP port, UDP port and Echo
+ID in a shared Pool. Allow additional headroom for reloads and diagnostics.
+
+The network unit uses `vswitch start --reserved` to establish the switch
+and leases. The API provisions TAPs asynchronously. Readiness requires at
+least one available or occupied port. With automatic selection, changing
+the IPv4 set between preparation and activation requires new preparation.
+A fixed prefix selects only that address. The actual leased addresses are
+reported in `transit_dev_addresses`. Additional Linux addresses after
+activation remain available to applications.
+
+The lease holder runs under `node-infra-network.service` and remains alive
+when `connector-vswitch.service` restarts. Health checks cover the borrowed
+identity, addresses, shared path and gateway status. After a device replacement
+or lost lease holder, clean up with the original image and repeat preflight.
+Recovery schema 3 stores the device in `shared_transit`. Cleanup leaves the
+device in place with its original state and configuration. Older helpers
+reject that schema. Stop and recover the old instance with its pinned tools
+and image before changing modes or downgrading.
+
+A managed gateway can keep its dedicated local pair while sharing the
+outside Linux address. Provision the gateway uplink in the provider namespace
+before preparation. With a local pair, provide the external gateway namespace as
+an input. Preflight checks each borrowed device there before creating the pair.
+Without a local pair it checks the primary namespace. Each borrowed gateway
+device must be UP with exactly one usable IPv4 prefix. Health checks include
+the real uplink carrier. Restoring carrier allows automatic re-evaluation.
+Omit its address, MTU, Pool addresses and Pool next hop in the gateway
+configuration and reserve the intended `snat_ports`. Schema 3 records
+`egress.shared_interfaces` independently of `shared_transit`. The recovery
+directory retains `egress-<generation>.json` alongside `connector.json`.
+Every service start checks the gateway namespace, ifindex, MAC and IPv4 prefix.
+After a hard stop the original image uses the retained namespace and recorded
+program and device identities to remove its filters and private pairs before
+releasing the local pair. The original device can stay DOWN for cleanup.
+After a host reboot, recovery archives the matching generation's journal with
+the Connector record and verifies both digests. For a local pair, recovery also
+checks the recorded configuration, namespace identities, file identity and
+digest before archiving `state.json`. If an identity differs, preserve the handles and
+restore the original device before retrying recovery. Never remove an interface
+by name alone.
+
+For Docker with borrowed transit or shared Egress, explicitly prepare retained handles before the
 first start. This optional path accepts a complete, never-started container ID
 from the local rootful Docker daemon. It uses native host networking; ordinary
-bridge development remains available without borrowed transit. Keep the normal
+bridge development remains available with dedicated links. Keep the normal
 image entrypoint, no automatic restart/auto-remove, and the three recovery binds.
 Use a dedicated native cgroup parent so recovery can prove that all old consumers
 have ended even when the caller dies immediately after `docker start`:

@@ -358,7 +358,7 @@ node_exec connector-ctl egress status \
 `snapshot.reload_error`。等待新的观察被保存；发送 SIGHUP 成功不等于策略激活成功。
 generation 前进且没有 reload 错误，表示配置已被接受，随后还应验证受影响的 allow/deny 流量。拒绝 reload 时保留最后接受的策略；接口恢复可能需要受控操作。状态文件提供接口、context 与 NAT 观察。只读 [egress status CLI](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress_zh.md#诊断与恢复)，展示保存的快照、文件修改时间及其年龄，不代表网关实时健康。正向流量自动创建转发状态，协议空闲回收 mapping/context，不需要为每个沙箱调用注册接口。pool 容量、超时、reload 和失败行为见原生 [egress 契约](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress_zh.md)。
 
-共享远端网关由独立所有者运行，按 [Connector egress](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress_zh.md)配置真实专用 transit 路径。节点不拥有本地 pair 时，不配置本地 `link.json` 所有权。已有站点 Linux 网关仍可按下方显式集成方式接入，但普通原生出口不再以这类自建方案为前提。
+远端网关由独立所有者运行，按 [Connector egress](https://github.com/kuasar-sandbox/connector/blob/main/docs/egress_zh.md) 配置专用 transit 设备或下文的共享 Linux 上联。节点不拥有本地 pair 时，不配置本地 `link.json` 所有权。已有站点 Linux 网关仍可按下方显式集成方式接入，但普通原生出口不再以这类自建方案为前提。
 
 ## 显式外部管理与 egress 网络空间
 
@@ -417,9 +417,31 @@ transit_dev_mtu: auto
 宿主负责设备分配；本部署包不管理 VF 或部署 transit 网关。客户镜像 COPY 与
 运行期挂载使用同一片段。
 
-Docker 借入 transit 时，在第一次启动前显式准备保留句柄。这个可选路径接受本地
-rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络；不借入
-transit 的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并
+若要让 Linux 继续使用已有的 UP 主口，改用以下独立配置。替换 `eth0` 和端口起点，确保从该起点开始、长度为 `num_ports` 的 UDP 端口段由本实例独占。使用 `vni` 或 `tlv` 时固定使用 UDP 6081。
+
+```yaml
+transit_dev: eth0
+transit_dev_mode: shared
+transit_dev_addr: auto
+transit_dev_mtu: auto
+geneve_locator: port
+geneve_port_base: 61000
+```
+
+共享模式需要包含该能力的 Connector 和配套 node-infra 镜像。先在主网络空间配置 IPv4 地址、路由及回程。按实际网关选源，并按隧道预算配置 Guest MTU。核对主口现有 TC、CNI 和 NetworkPolicy 的双向实际挂点。重定向命中的包可能跳过后续分类器或常规 Linux 转发链。不得依赖未经过的策略。托管本地 Egress 使用专用 pair，Pool 上联可在网关侧独立配置共享模式。
+
+`link.json` 中的 `gateway` 应指向 Gateway 接入使用的专用接收接口，`mtu` 也要与该接口完全一致。交换机端仍可用 `auto`，接入的 MTU 可以更低。同一网络命名空间内，共享 Transit 的 Worker 与独立 Gateway 应分用上联。即使端口互不重叠，两者也无法在同一接口的同一 IPv4 地址上同时重组分片。同一 Gateway 内的 Geneve 和 Pool 仍可共用上联。
+
+检查实例内进程的文件描述符上限。每个 Geneve 预留端口、每个共享 Pool 的 TCP 端口、UDP 端口和 Echo ID 各占一个文件描述符，还需为重载和诊断预留余量。
+
+网络单元用 `vswitch start --reserved` 初始化共享交换机并持有租约，API 服务异步创建 TAP。至少有一个可用或已使用端口后才能就绪。自动选址时，准备与激活之间 IPv4 集合变化需要重新准备。显式选址只核对指定地址和前缀。状态字段 `transit_dev_addresses` 显示实际持有租约的地址。激活后新增的地址仍可供普通应用使用。
+
+`node-infra-network.service` 持有共享交换机的端口托管进程。重启 `connector-vswitch.service` 保留端口占用。健康检查同时核对主口身份、地址、共享数据路径和网关状态。设备替换或端口托管丢失后，用原镜像清理，再按新设备重新预检。共享主口写入版本 3 的 `shared_transit` 记录，清理不会迁移、关闭或重配主口。老版本会拒绝此记录。切换模式或降级前先停止实例，使用原工具和镜像完成恢复，再替换配置。
+
+托管网关可以保留本地专用 pair，出口复用 Linux 的地址。使用本地 pair 时必须提供外部网关网络命名空间，预检会在创建 pair 前进入该空间只读检查主口。无本地 pair 时检查主网络命名空间。每个借入的网关主口必须是 UP 且恰有一个可用的 IPv4 前缀。健康检查读取真实上联的载波状态，链路恢复后自动复查。网关配置省略上联地址、MTU、Pool 地址和下一跳，指定预留的 `snat_ports`。版本 3 单独记录 `egress.shared_interfaces`，与 `shared_transit` 相互独立。恢复目录在 `connector.json` 旁保留 `egress-<generation>.json`。服务每次启动都核对网关网络命名空间、ifindex、MAC 和 IPv4 前缀。实例强杀后，原镜像进入保留的网络命名空间，按记录的程序和设备身份回收自有过滤器和私有设备对，再释放本地 pair。回收时原主口可保持 DOWN。宿主重启后归档本代网关日志及 Connector 记录，并核验两者的摘要。若配置了本地设备对，还会核对配置、命名空间身份、文件身份和摘要，将对应的 `state.json` 一并归档。身份不符时保留句柄，恢复原设备后重试，禁止仅凭名称删除设备。
+
+Docker 借入 transit 或共享 Egress 时，在第一次启动前显式准备保留句柄。这个路径接受本地
+rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络。使用专用链路的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并
 提供三个恢复绑定。使用专用原生 cgroup parent，即使调用方在 `docker start` 后
 立即退出，恢复仍可证明旧消费者已经全部结束：
 

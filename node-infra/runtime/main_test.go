@@ -48,6 +48,30 @@ mgmt_extracts: ["custom-mgmt:metadata:169.254.169.254/32"]
 	}
 }
 
+func TestDescribeReservesNamespaceOwnerName(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "switch.yaml")
+	for _, key := range []string{"switch_netns", "port_netns", "mgmt_extracts"} {
+		for _, name := range []string{".node-infra-owner", ".node-infra-owner-data", ".tenant"} {
+			input := "switch_name: sw0\nnum_ports: 8\nmac_addr: 02:00:00:00:00:01\nfloating_ip_base: 100.100.96.0\n"
+			if key != "switch_netns" {
+				input += "switch_netns: sw0-switch\n"
+			}
+			value := name
+			if key == "mgmt_extracts" {
+				value = "[\"" + name + ":mgmt0:192.0.2.1/32\"]"
+			}
+			if err := os.WriteFile(p, []byte(input+key+": "+value+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := describe(p)
+			if (err != nil) != (name == ".node-infra-owner") {
+				t.Errorf("%s=%s: %v", key, name, err)
+			}
+		}
+	}
+}
+
 func TestCleanupNamesCannotEscapeOwnedDirectory(t *testing.T) {
 	for _, name := range []string{"", ".", "..", "/sys/fs/bpf", "a/../other", "with\nnewline", "two names"} {
 		if safeName(name) == nil {

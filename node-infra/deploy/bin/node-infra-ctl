@@ -215,6 +215,52 @@ def one(values, section, key, default=None):
     return entries[-1] if entries else default
 
 
+def exposes_runtime(source, runtime):
+    # A bind alias can start above the instance. Compare existing directory
+    # identities and retain missing components for pre-install checks.
+    base = Path(source)
+    suffix = ()
+    while True:
+        try:
+            identity = base.stat()
+            break
+        except FileNotFoundError:
+            if base.parent == base:
+                raise
+            suffix = (base.name, *suffix)
+            base = base.parent
+    for parent in (runtime, *runtime.parents):
+        try:
+            same = os.path.samestat(identity, parent.stat())
+        except FileNotFoundError:
+            continue
+        if same and runtime.relative_to(parent).parts[:len(suffix)] == suffix:
+            return True
+    return False
+
+
+def check_recovery_mounts(mounts, required):
+    runtime = Path(required['/run/netns'][0]).parent
+    for target, (source, mode, *_) in mounts.items():
+        for protected, (owner, *_) in required.items():
+            if target == protected:
+                continue
+            require(Path(target) not in Path(protected).parents and Path(protected) not in Path(target).parents,
+                    'volume overlaps recovery mount: ' + target)
+            # The source may only be created at prepare time. Recheck the
+            # mounted directories inside the container before writing state.
+            same = source == owner
+            if not same:
+                try:
+                    same = Path(source).samefile(owner)
+                except FileNotFoundError:
+                    pass
+            require(not same, 'volume reuses recovery source: ' + source)
+        options = mode.split(',')
+        if target not in required and ('ro' not in options or 'rw' in options):
+            require(not exposes_runtime(source, runtime), 'writable volume exposes instance runtime: ' + source)
+
+
 def bindings(text, name):
     require(not re.search(r'@[A-Z_]+@', text), 'unresolved Quadlet template token')
     values = unit_values(text)
@@ -256,10 +302,7 @@ def bindings(text, name):
                 '/sys/fs/bpf': (str(RUN / name / 'bpf'), 'rw')}
     for target, value in required.items():
         require(mounts.get(target) == value, 'retain the instance-private recovery volume: ' + target)
-    for target in mounts:
-        for protected in required:
-            require(target == protected or not (Path(target) in Path(protected).parents or
-                    Path(protected) in Path(target).parents), 'volume overlaps recovery mount: ' + target)
+    check_recovery_mounts(mounts, required)
     require('/var/lib/node-infra' in mounts, 'missing persistent data volume')
     return {'image': image, 'network': network, 'netns': str(netns), 'volumes': [':'.join((src, dst, opt))
             for dst, (src, opt) in mounts.items()], 'values': values}
@@ -272,6 +315,47 @@ def memory_bytes(value):
     if not match:
         return None
     return int(float(match[1]) * 1024 ** ('KMGTPE'.find(match[2].upper()) + 1 if match[2] else 0))
+
+
+def check_transit(descriptor, links):
+    """Return only a dedicated device that cleanup must recover DOWN."""
+    transit = descriptor['transit']['name']
+    shared = descriptor.get('shared_transit')
+    local = descriptor.get('egress', {}).get('link')
+    shared_egress = descriptor.get('egress', {}).get('shared_interfaces', [])
+    require((shared is not None or bool(shared_egress)) == (descriptor.get('schema') == 3),
+            'invalid shared transit record or shared Egress schema')
+    if local:
+        gateway = local.get('gateway_netns')
+        matches = [ns for ns in descriptor.get('namespaces', []) if ns.get('name') == gateway]
+        if shared_egress:
+            require(gateway and len(matches) == 1 and matches[0].get('external') is True and
+                    matches[0].get('input_inode') and matches[0].get('input_device'),
+                    'shared Egress requires an external gateway namespace')
+        primary = descriptor.get('main_netns_inode')
+        for ns in matches:
+            if primary and ns.get('external'):
+                require(ns.get('input_inode') != primary,
+                        'local Egress gateway must use a distinct network namespace from the primary owner')
+    if shared is not None:
+        require(not transit and not local, 'shared transit cannot use a managed handoff')
+        matches = [x for x in links if x['ifname'] == shared['name']]
+        require(len(matches) == 1 and 'UP' in matches[0]['flags'] and
+                matches[0].get('address') == shared['mac'] and
+                matches[0].get('ifindex') == shared['ifindex'] and shared.get('addresses'),
+                'shared transit identity changed or device is down')
+        # A shared Gateway admits exactly one usable IPv4 on this device.
+        require(shared['name'] not in shared_egress,
+                'Worker and Gateway conflict on fragment reassembly for ' + shared['name'])
+        return None
+    matches = [x for x in links if x['ifname'] == transit]
+    if local:
+        require(not matches, 'managed Egress transit conflicts with an existing device')
+    elif transit:
+        require(len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
+                'transit input is missing, UP, or lacks a MAC identity')
+        return matches[0]
+    return None
 
 
 def check_budget(data, cpu_limit, memory_limit):
@@ -481,6 +565,65 @@ class Instance:
         safe_path(str(history.parent))
         require(not history.is_symlink() and not self.connector.is_symlink(), 'linked reboot archive or Connector record')
         snapshot = dict(applied, error='')
+
+        def gateway_journal(raw):
+            record = json.loads(raw)
+            generation = record.get('generation')
+            if generation is None and not (record.get('egress') or {}).get('shared_interfaces'):
+                return None  # Legacy record without a per-generation journal.
+            require(isinstance(generation, str) and re.fullmatch(r'[0-9a-f]{32}', generation),
+                    'invalid Connector archive generation')
+            return self.recovery / f'egress-{generation}.json'
+
+        def journal_digest(path):
+            require(not path.is_symlink(), 'linked reboot Gateway journal')
+            if not path.exists():
+                return None
+            require(path.is_file(), 'invalid reboot Gateway journal')
+            return hash_bytes(path.read_bytes())
+
+        def local_pair(raw):
+            record = json.loads(raw)
+            link = (record.get('egress') or {}).get('link')
+            if link is None:
+                return None
+            root = Path('/run/node-infra/recovery')
+            location = link.get('state_dir') or str(root / 'egress-link')
+            # Match filepath.Join for addressing only. The original spelling
+            # remains part of the saved Connector and pair identities.
+            require(isinstance(location, str) and location.startswith('/'), 'invalid local pair archive directory')
+            directory = Path('/' + location.lstrip('/'))
+            require(root in directory.parents and '..' not in directory.parts, 'invalid local pair archive directory')
+            path = self.recovery / directory.relative_to(root) / 'state.json'
+            require(path.resolve() == path, 'linked local pair archive path')
+            return path
+
+        def pair_identity(path, raw):
+            require(not path.is_symlink(), 'linked local pair state')
+            if not path.exists():
+                return None
+            info = path.lstat()
+            require(path.is_file() and info.st_nlink == 1 and info.st_uid == os.geteuid(),
+                    'invalid local pair state file')
+            data = path.read_bytes()
+            state, record = json.loads(data), json.loads(raw)
+            link = record['egress']['link']
+            require(state.get('config') == link and isinstance(state.get('installed'), bool),
+                    'local pair configuration changed')
+            # Match the recorded namespaces only. Never open a namespace from the new boot.
+            primary = record.get('main_netns_inode')
+            gateways = [ns for ns in record.get('namespaces', []) if ns['name'] == link.get('gateway_netns')]
+            owner = state.get('Owner', {})
+            gateway = state.get('Gateway', {})
+            require(primary and owner.get('inode') == primary and len(gateways) == 1
+                    and owner.get('dev') and owner['dev'] == gateways[0].get('device'),
+                    'local pair owner differs')
+            if state['installed'] or gateway.get('inode'):
+                ns = gateways[0]
+                require(ns.get('inode') and ns.get('device') and gateway.get('inode') == ns['inode']
+                        and gateway.get('dev') == ns['device'], 'local pair gateway differs')
+            return dict(device=info.st_dev, inode=info.st_ino, sha256=hash_bytes(data))
+
         if not history.exists():
             history.parent.mkdir(mode=0o700, exist_ok=True)
             temporary = Path(tempfile.mkdtemp(prefix='.' + applied['generation'] + '-', dir=history.parent))
@@ -488,8 +631,14 @@ class Instance:
                 # Publish the ownership snapshot and directory together; there
                 # is never an unowned empty final directory to guess about.
                 save(temporary / 'applied.json', snapshot)
-                save(temporary / 'connector-sha256.json',
-                     hash_bytes(self.connector.read_bytes()) if self.connector.exists() else None)
+                raw = self.connector.read_bytes() if self.connector.exists() else None
+                save(temporary / 'connector-sha256.json', hash_bytes(raw) if raw is not None else None)
+                journal = gateway_journal(raw) if raw is not None else None
+                if journal is not None and (journal.exists() or journal.is_symlink()):
+                    save(temporary / 'egress-sha256.json', journal_digest(journal))
+                pair = local_pair(raw) if raw is not None else None
+                if pair is not None:
+                    save(temporary / 'egress-pair-identity.json', pair_identity(pair, raw))
                 require(not history.exists(), 'foreign reboot archive appeared')
                 temporary.rename(history)
                 sync_directory(history.parent)
@@ -502,11 +651,39 @@ class Instance:
         archived = history / 'connector.json'
         if self.connector.exists():
             require(hash_bytes(self.connector.read_bytes()) == digest, 'reboot Connector record changed')
-            require(not archived.exists(), 'duplicate reboot Connector record')
+            require(not archived.exists() and not archived.is_symlink(), 'duplicate reboot Connector record')
             self.connector.rename(archived)
         require((not archived.exists() and digest is None) or
                 (archived.is_file() and not archived.is_symlink() and hash_bytes(archived.read_bytes()) == digest),
                 'reboot archive Connector identity differs')
+        if digest is not None:
+            # On retry the Connector record may already be in history.
+            # Derive eligible files from its verified inner generation and link configuration.
+            raw = archived.read_bytes()
+            require(hash_bytes(raw) == digest, 'reboot Connector record changed')
+            journal = gateway_journal(raw)
+            if journal is not None:
+                target = history / journal.name
+                receipt = history / 'egress-sha256.json'
+                expected = json_file(receipt) if receipt.exists() or receipt.is_symlink() else None
+                current = journal_digest(journal)
+                if current is not None:
+                    require(current == expected, 'reboot Gateway journal changed')
+                    require(not target.exists() and not target.is_symlink(), 'duplicate reboot Gateway journal')
+                    journal.rename(target)
+                require(journal_digest(target) == expected, 'reboot archive Gateway identity differs')
+            pair = local_pair(raw)
+            if pair is not None:
+                target = history / 'egress-pair.json'
+                expected = json_file(history / 'egress-pair-identity.json')
+                current = pair_identity(pair, raw)
+                if current is not None:
+                    require(expected == current, 'reboot local pair state changed')
+                    require(not target.exists() and not target.is_symlink(), 'duplicate local pair state')
+                    pair.rename(target)
+                require(pair_identity(target, raw) == expected, 'reboot archive local pair identity differs')
+                if expected is not None:
+                    sync_directory(pair.parent)
         sync_directory(history)
         sync_directory(history.parent)
         if self.recovery.exists():
@@ -604,13 +781,7 @@ class Instance:
                                     '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'preflight').stdout)
         require(descriptor['main_netns_inode'] == selected['primary_inode'],
                 'Podman and node-infra-ctl selected different primary namespaces; use the local runner context')
-        transit = descriptor['transit']['name']
-        matches = [x for x in links if x['ifname'] == transit]
-        if descriptor.get('egress', {}).get('link'):
-            require(not matches, 'managed Egress transit conflicts with an existing device')
-        elif transit:
-            require(len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
-                    'transit input is missing, UP, or lacks a MAC identity')
+        managed = check_transit(descriptor, links)
         budget = json.loads(run(self.runtime, 'run', '--rm', '--pull=never', '--network=none',
                                 '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         limits = selected['values']
@@ -618,7 +789,7 @@ class Instance:
         cpu_limit = float(quota[:-1]) / 100 if re.fullmatch(r'\d+(?:\.\d+)?%', quota) else None
         report = check_budget(budget, cpu_limit, memory_bytes(one(limits, 'Service', 'MemoryMax', '')))
         selected['budget'] = report
-        return selected, descriptor, matches[0] if matches else None
+        return selected, descriptor, managed
 
     def prepare(self):
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
@@ -667,6 +838,11 @@ class Instance:
                         '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles')
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
+        require(record.get('shared_transit') == descriptor.get('shared_transit'),
+                'shared transit changed between preflight and prepare')
+        require(record.get('egress', {}).get('shared_interfaces') ==
+                descriptor.get('egress', {}).get('shared_interfaces'),
+                'shared Egress changed between preflight and prepare')
         for namespace in record['namespaces']:
             pin = pins / namespace['name']
             require(mount_at(pin).get('type') == 'nsfs' and pin.stat().st_ino == namespace['inode'],
@@ -775,6 +951,9 @@ class Instance:
                 path = self.run / name
                 if path.exists():
                     require(not list(path.iterdir()), 'owned recovery resources remain: ' + str(path))
+            if self.run.exists():
+                require(all(p.name in ('owner.json', 'primary', 'netns', 'bpf') for p in self.run.iterdir()),
+                        'owned recovery resources remain: ' + str(self.run))
             # Journal the release phase before unmounting. Retrying after a
             # syscall succeeded but its journal update failed remains safe.
             applied['state'] = 'releasing'
@@ -935,10 +1114,7 @@ class DockerInstance(Instance):
             require(target in mounts and mounts[target][:2] == binding, 'missing recovery binding: ' + target)
         require(mounts['/run/netns'][2] == 'rslave', 'main namespace handles require rslave propagation')
         require('/var/lib/node-infra' in mounts, 'missing persistent business data binding')
-        for target in mounts:
-            for protected in required:
-                require(target == protected or not (Path(target) in Path(protected).parents or
-                        Path(protected) in Path(target).parents), 'volume overlaps recovery mount: ' + target)
+        check_recovery_mounts(mounts, required)
         return {'image': data['Image'], 'network': 'host', 'netns': '/proc/self/ns/net',
                 'group': '/' + parent.lstrip('/'),
                 'volumes': [f'{source}:{target}:{mode},{propagation}'
@@ -986,20 +1162,14 @@ class DockerInstance(Instance):
                 'Docker daemon and controller use different primary namespaces')
         links = json.loads(run('ip', '-j', 'link', 'show').stdout)
         require(any(x['ifname'] == 'lo' and 'UP' in x['flags'] for x in links), 'primary loopback is not UP')
-        transit = descriptor['transit']['name']
-        matches = [x for x in links if x['ifname'] == transit]
-        if descriptor.get('egress', {}).get('link'):
-            require(not matches, 'managed Egress transit conflicts with an existing device')
-        else:
-            require(not transit or len(matches) == 1 and 'UP' not in matches[0]['flags'] and matches[0].get('address'),
-                    'transit is missing, UP or lacks a MAC identity')
+        managed = check_transit(descriptor, links)
         budget = json.loads(run('docker', 'run', '--rm', '--pull=never', '--network=none',
             '--entrypoint=' + RUNTIME, *volumes, installed['image'], 'budget').stdout)
         host = container['HostConfig']
         cpu = host.get('NanoCpus', 0) / 1e9 or (host['CpuQuota'] / host['CpuPeriod']
               if host.get('CpuQuota', 0) > 0 and host.get('CpuPeriod', 0) > 0 else None)
         selected['budget'] = check_budget(budget, cpu, host.get('Memory') or None)
-        return selected, descriptor, matches[0] if matches else None
+        return selected, descriptor, managed
 
     def helper_arguments(self, arguments):
         primary = self.run / 'primary'

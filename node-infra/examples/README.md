@@ -24,6 +24,8 @@ the native component configuration, external storage and persistent data paths
 as described in the deployment guide; no primary netns or interface renaming is
 needed. Proxy and management traffic work without an ordinary guest egress.
 
+Reserve `.node-infra-owner` for the namespace ownership record. Keep extra writable volumes outside the instance runtime directory. Do not expose that directory through a writable parent or a bind alias. Use a separate directory for Gateway data. If unexpected entries remain at cleanup, check their ownership and move them before retrying recovery.
+
 For explicit isolation use `Network=ns:/run/netns/node-a`, with loopback UP and
 an ingress interface of any suitable name. Independently, `transit/90-transit.yaml`
 is an opt-in native overlay: configure its real dedicated DOWN device, address
@@ -111,7 +113,11 @@ the default Docker path needs no host install or prepare helper.
 
 `local-egress` adds the Connector gateway to the existing node deployment. Copy `90-transit.yaml` to `/etc/connector-vswitch/conf.d`; mount the gateway/Area YAML files and link.json at `/etc/connector-egress`. The gateway uses the static `connector-vpp` beside `connector-ctl` in `/opt/node-infra/bin`; the example omits `vpp` on both architectures. Adapt addresses, Area policy, NAT capacity and CPU/memory budgets to the deployment.
 
-Supply the gateway namespace as the existing `egress` namespace input, with the Pool-owned `egress-uplink` already connected and UP. Linux must not hold the VPP gateway/SNAT addresses. The node owns only the dedicated transit pair, and preserves the provider's namespace and exit devices. The node preparation uses its retained primary namespace as owner; do not call `egress link start/stop` alongside the node's vSwitch service. `systemctl reload connector-egress` sends SIGHUP after editing main/Area files. A rejected reload leaves the last accepted configuration active and records its error in the local status file.
+Supply the gateway namespace as the existing `egress` namespace input, with the Pool-owned `egress-uplink` already connected and UP. Linux must not hold the VPP gateway/SNAT addresses. The node owns only the dedicated transit pair, and preserves the provider's namespace and exit devices. The node preparation uses its retained primary namespace as owner; do not call `egress link start/stop` alongside the node's vSwitch service. After editing the Gateway or Area files, run `systemctl reload connector-egress`. The unit runs the same deployment check as startup before sending SIGHUP. A failure here is reported by systemd. The managed Gateway also checks the parsed candidate against its startup sender before applying it. A rejected candidate leaves the current generation active and records the error in the local status file.
+
+Keep each recovery volume at its single required destination. Gateway restart and reload check the actual retained sender. Drain and replace the instance before changing the source address or locator.
+
+For a local pair, use a separate Gateway namespace even when supplying a second handle. The switch endpoint MTU must fit the pair and the Gateway MTU must equal the pair ceiling. Keep at least one attachment compatible with the switch locator, a possible slot port and any known source together. Partial coverage is allowed. Independent Gateways can clear all attachments.
 
 The end-to-end [native-egress deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/main/docs/node-infra.md#native-egress)
 also connects the workload request to Area selection. For this example, use

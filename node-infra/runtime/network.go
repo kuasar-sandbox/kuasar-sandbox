@@ -13,6 +13,7 @@ import (
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.org/x/sys/unix"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,12 +35,116 @@ func returnNetworks(cfg *vswitch.Config) []*net.IPNet {
 
 func overlaps(a, b *net.IPNet) bool { return a.Contains(b.IP) || b.Contains(a.IP) }
 
+// Inspect borrowed devices in the provider namespace before creating
+// any local wiring. PrepareShared independently checks and saves ownership.
+// Worker and an independent Gateway claim fragments by namespace, ifindex
+// and IPv4 address. Non-initial fragments carry no transport ports.
+func checkFragmentOwner(worker, gateway *sharedTransit) error {
+	if len(gateway.Addresses) != 1 {
+		return fmt.Errorf("shared Egress %s requires one usable IPv4 prefix", gateway.Name)
+	}
+	if worker == nil || worker.Index != gateway.Index {
+		return nil
+	}
+	addr, _, err := net.ParseCIDR(gateway.Addresses[0])
+	if err != nil {
+		return err
+	}
+	for _, prefix := range worker.Addresses {
+		ip, _, err := net.ParseCIDR(prefix)
+		if err != nil {
+			return err
+		}
+		if ip.Equal(addr) {
+			return fmt.Errorf("Worker %s and Gateway %s conflict on fragment reassembly for %s", worker.Name, gateway.Name, ip)
+		}
+	}
+	return nil
+}
+
+func preflightGateway(r *record) error {
+	var input *namespace
+	if localEgress(r) {
+		// The CLI fills MainNetNSInode after preflight. Compare the live
+		// handle here, including pairs with dedicated external exits.
+		for i := range r.Namespaces {
+			ns := &r.Namespaces[i]
+			if ns.Name != r.Egress.Link.GatewayNS || !ns.External {
+				continue
+			}
+			var current unix.Stat_t
+			if err := unix.Stat("/proc/self/ns/net", &current); err != nil {
+				return err
+			}
+			if current.Dev == ns.InputDevice && current.Ino == ns.InputInode {
+				return errors.New("local Egress gateway must use a distinct network namespace from the primary owner")
+			}
+			input = ns
+			break
+		}
+	}
+	if !sharedEgress(r) {
+		return nil
+	}
+	var handle *netlink.Handle
+	var err error
+	worker := r.Shared
+	if localEgress(r) {
+		worker = nil // A managed pair receives in a different namespace.
+		name := r.Egress.Link.GatewayNS
+		if input == nil {
+			return fmt.Errorf("shared Egress requires external gateway namespace %q", name)
+		}
+		ns, err := netns.GetFromPath(filepath.Join(inputsRoot, name))
+		if err != nil {
+			return err
+		}
+		defer ns.Close()
+		var st unix.Stat_t
+		if err := unix.Fstat(int(ns), &st); err != nil {
+			return err
+		}
+		if st.Dev != input.InputDevice || st.Ino != input.InputInode {
+			return fmt.Errorf("gateway namespace input %s changed", name)
+		}
+		handle, err = netlink.NewHandleAt(ns, unix.NETLINK_ROUTE)
+		if err != nil {
+			return err
+		}
+	} else {
+		handle, err = netlink.NewHandle(unix.NETLINK_ROUTE)
+		if err != nil {
+			return err
+		}
+	}
+	defer handle.Close()
+	for _, name := range r.Egress.SharedInterfaces {
+		link, err := inspectSharedAt(handle, name, nil)
+		if err != nil {
+			return fmt.Errorf("shared Egress %s: %w", name, err)
+		}
+		if err := checkFragmentOwner(worker, link); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func preflight(r *record) error {
 	cfg, err := vswitch.LoadConfigFile(strings.Join(r.ConfigPaths, ":"))
 	if err != nil {
 		return err
 	}
+	if r.Shared != nil {
+		r.Shared, err = inspectShared(r.Shared.Name, cfg.TransitAddr)
+		if err != nil {
+			return err
+		}
+	}
 	if err := externalInputs(r); err != nil {
+		return err
+	}
+	if err := preflightGateway(r); err != nil {
 		return err
 	}
 	for _, m := range r.Management {

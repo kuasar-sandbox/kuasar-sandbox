@@ -26,10 +26,11 @@ import (
 )
 
 const (
-	recordPath    = "/run/node-infra/recovery/connector.json"
-	namespaceRoot = "/run/netns"
-	bpfRoot       = "/sys/fs/bpf"
-	connector     = "/opt/node-infra/bin/connector-ctl"
+	namespaceOwner = ".node-infra-owner"
+	recordPath     = "/run/node-infra/recovery/connector.json"
+	namespaceRoot  = "/run/netns"
+	bpfRoot        = "/sys/fs/bpf"
+	connector      = "/opt/node-infra/bin/connector-ctl"
 )
 
 type namespace struct {
@@ -58,22 +59,23 @@ type management struct {
 // Record is also the read-only describe output. It is written before namespace
 // creation or transit handoff, and survives destruction of the container layer.
 type record struct {
-	Egress         *egressRecord `json:"egress,omitempty"`
-	Schema         int           `json:"schema"`
-	Generation     string        `json:"generation,omitempty"`
-	BootID         string        `json:"boot_id,omitempty"`
-	Retained       bool          `json:"retained,omitempty"`
-	ConsumerUnits  []string      `json:"consumer_units,omitempty"`
-	State          string        `json:"state"`
-	SwitchName     string        `json:"switch_name"`
-	SwitchNetNS    string        `json:"switch_netns"`
-	PortNetNS      string        `json:"port_netns"`
-	Namespaces     []namespace   `json:"namespaces"`
-	Transit        transit       `json:"transit"`
-	Management     []management  `json:"management"`
-	MainNetNSInode uint64        `json:"main_netns_inode"`
-	ConfigPaths    []string      `json:"config_paths"`
-	ConfigSHA256   string        `json:"config_sha256"`
+	Egress         *egressRecord  `json:"egress,omitempty"`
+	Schema         int            `json:"schema"`
+	Generation     string         `json:"generation,omitempty"`
+	BootID         string         `json:"boot_id,omitempty"`
+	Retained       bool           `json:"retained,omitempty"`
+	ConsumerUnits  []string       `json:"consumer_units,omitempty"`
+	State          string         `json:"state"`
+	SwitchName     string         `json:"switch_name"`
+	SwitchNetNS    string         `json:"switch_netns"`
+	PortNetNS      string         `json:"port_netns"`
+	Namespaces     []namespace    `json:"namespaces"`
+	Transit        transit        `json:"transit"`
+	Shared         *sharedTransit `json:"shared_transit,omitempty"`
+	Management     []management   `json:"management"`
+	MainNetNSInode uint64         `json:"main_netns_inode"`
+	ConfigPaths    []string       `json:"config_paths"`
+	ConfigSHA256   string         `json:"config_sha256"`
 }
 
 func main() {
@@ -136,7 +138,7 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if command == "check" {
-		return checkConfiguration(*config)
+		return checkConfiguration(*config, false)
 	}
 	if command != "prepare" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
@@ -193,6 +195,10 @@ func safeName(name string) error {
 }
 
 func describe(explicit string) (*record, error) {
+	return describeDeployment(explicit, false)
+}
+
+func describeDeployment(explicit string, active bool) (*record, error) {
 	paths, err := configPaths(explicit)
 	if err != nil {
 		return nil, err
@@ -210,9 +216,17 @@ func describe(explicit string) (*record, error) {
 		return nil, err
 	}
 	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths}
-	r.Egress, err = describeEgress(r)
+	if cfg.TransitDevMode == "shared" {
+		r.Schema = 3
+		r.Transit = transit{}
+		r.Shared = &sharedTransit{Name: cfg.TransitDev}
+	}
+	r.Egress, err = describeEgress(r, cfg, active)
 	if err != nil {
 		return nil, err
+	}
+	if sharedEgress(r) {
+		r.Schema = 3
 	}
 	names := map[string]bool{}
 	if localEgress(r) {
@@ -251,6 +265,9 @@ func describe(explicit string) (*record, error) {
 		if err := safeName(name); err != nil {
 			return nil, err
 		}
+		if name == namespaceOwner {
+			return nil, fmt.Errorf("namespace name %q is reserved for node-infra ownership", name)
+		}
 		r.Namespaces = append(r.Namespaces, namespace{Name: name})
 	}
 	sort.Slice(r.Namespaces, func(i, j int) bool { return r.Namespaces[i].Name < r.Namespaces[j].Name })
@@ -287,10 +304,13 @@ func readRecord() (*record, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, err
 	}
-	if r.Schema != 1 && r.Schema != 2 {
+	if r.Schema != 1 && r.Schema != 2 && r.Schema != 3 {
 		return nil, fmt.Errorf("unsupported recovery record schema %d", r.Schema)
 	}
-	if r.Schema == 2 {
+	if err := r.validateTransitRecord(); err != nil {
+		return nil, err
+	}
+	if r.Schema >= 2 {
 		generation, err := hex.DecodeString(r.Generation)
 		if err != nil || len(generation) != 16 || len(r.Generation) != 32 {
 			return nil, errors.New("invalid recovery generation")
@@ -326,7 +346,7 @@ func readRecord() (*record, error) {
 	return &r, nil
 }
 
-func checkConfiguration(explicit string) error {
+func checkConfiguration(explicit string, beforeActivation bool) error {
 	r, err := readRecord()
 	if err != nil {
 		return err
@@ -337,7 +357,7 @@ func checkConfiguration(explicit string) error {
 	if r.State != "prepared" && r.State != "running" {
 		return fmt.Errorf("instance resource state is %s", r.State)
 	}
-	wanted, err := describe(explicit)
+	wanted, err := describeDeployment(explicit, true)
 	if err != nil {
 		return err
 	}
@@ -347,7 +367,7 @@ func checkConfiguration(explicit string) error {
 	// Ordinary component restart keeps its switch. Changing the resource
 	// identities requires an instance replacement so old resources are not
 	// abandoned under a different switch name or namespace.
-	if r.SwitchName != wanted.SwitchName || r.SwitchNetNS != wanted.SwitchNetNS || r.PortNetNS != wanted.PortNetNS || r.Transit.Name != wanted.Transit.Name || len(r.Namespaces) != len(wanted.Namespaces) || len(r.Management) != len(wanted.Management) {
+	if r.SwitchName != wanted.SwitchName || r.SwitchNetNS != wanted.SwitchNetNS || r.PortNetNS != wanted.PortNetNS || !sameTransit(r, wanted) || len(r.Namespaces) != len(wanted.Namespaces) || len(r.Management) != len(wanted.Management) {
 		return errors.New("Connector resource identities changed; replace the instance after cleanup")
 	}
 	for i := range r.Namespaces {
@@ -373,6 +393,15 @@ func checkConfiguration(explicit string) error {
 	}
 	if current != r.MainNetNSInode {
 		return errors.New("instance main network namespace changed")
+	}
+	if err := sharedEgressCommand(r, "check"); err != nil {
+		return err
+	}
+	if r.Shared != nil {
+		if beforeActivation {
+			return verifySelection(r.Shared, wanted.ConfigPaths)
+		}
+		return checkActiveTransit(r, false)
 	}
 	return verifyTransit(r, false)
 }
@@ -446,7 +475,7 @@ func prepare(explicit string, retained bool) error {
 			if old.ConfigSHA256 != wanted.ConfigSHA256 {
 				return errors.New("configuration changed after host preparation")
 			}
-			return checkConfiguration(explicit)
+			return checkConfiguration(explicit, true)
 		}
 		return errors.New("previous Connector generation needs cleanup before preparation")
 	}
@@ -459,6 +488,11 @@ func prepare(explicit string, retained bool) error {
 	}
 	if r.SwitchNetNS == "" {
 		return errors.New("node-infra requires an internal switch namespace")
+	}
+	// A container-local /run cannot retain shared ownership records or namespace
+	// handles after a hard stop. Require preparation by the external owner.
+	if (r.Shared != nil || sharedEgress(r)) && !retained {
+		return errors.New("shared networking requires host preparation with retained recovery handles")
 	}
 	// The host mounts a private bpffs; mounting an unrecorded replacement here
 	// would hide pins from the host's recovery container.
@@ -549,6 +583,9 @@ func prepare(explicit string, retained bool) error {
 		}
 		r.Transit.MAC, r.Transit.OriginalIfindex = link.Attrs().HardwareAddr.String(), link.Attrs().Index
 	}
+	if err := sharedEgressCommand(r, "prepare"); err != nil {
+		return err
+	}
 	r.State = "prepared"
 	return writeRecord(r)
 }
@@ -588,6 +625,9 @@ func ready(timeout time.Duration) error {
 					}
 				}
 				if healthy && status.PortsAvailable+status.PortsUsed > 0 {
+					if err := sharedReady(r); err != nil {
+						return err
+					}
 					if err := egressReady(r); err != nil {
 						last = err
 						time.Sleep(200 * time.Millisecond)
@@ -726,6 +766,12 @@ func lookupTransit(r *record) (netlink.Link, netlink.Link, *netlink.Handle, erro
 }
 
 func verifyTransit(r *record, restore bool) error {
+	if r.Shared != nil {
+		if restore {
+			return nil
+		}
+		return r.Shared.verify()
+	}
 	if localEgress(r) {
 		return verifyEgressLink(r)
 	}
@@ -804,6 +850,13 @@ func cleanup(force, internal bool) error {
 	if err := validateNamespaces(r); err != nil {
 		return err
 	}
+	// A prepared instance may have lost all container-local runtime files.
+	// Keep the pins and the local pair until exact shared cleanup succeeds.
+	if r.State != "preparing" && r.State != "releasing" {
+		if err := sharedEgressCommand(r, "cleanup"); err != nil {
+			return err
+		}
+	}
 	// A killed namespace publisher may leave its reserved, empty mount target.
 	// Remove it before native Stop or transit/peer lookup tries to enter it.
 	// validateNamespaces and the boot/generation owner guard run first.
@@ -828,10 +881,13 @@ func cleanup(force, internal bool) error {
 			}
 		}
 	}
-	// Check conflicts before native Stop: native stop can ignore EEXIST and
-	// unpin metadata even when its transit device did not return.
-	if err := verifyTransit(r, false); err != nil {
-		return err
+	// Reject return conflicts before native Stop changes any port state.
+	// A missing or replaced borrowed device cannot be restored. Stop
+	// only the private resources recorded by Connector in this case.
+	if r.Shared == nil {
+		if err := verifyTransit(r, false); err != nil {
+			return err
+		}
 	}
 	args := []string{"vswitch", "stop"}
 	if force {
@@ -905,10 +961,15 @@ func cleanup(force, internal bool) error {
 		if err := writeRecord(r); err != nil {
 			return err
 		}
-		if err := os.Remove(filepath.Join(namespaceRoot, ".node-infra-owner-"+r.Generation)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(namespaceRoot, namespaceOwner+"-"+r.Generation)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Remove(filepath.Join(namespaceRoot, ".node-infra-owner")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(namespaceRoot, namespaceOwner)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if sharedEgress(r) {
+		if err := os.Remove(sharedStatePath(r)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

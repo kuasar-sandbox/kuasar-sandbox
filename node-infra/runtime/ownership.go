@@ -138,7 +138,7 @@ func initializeOwnership(r *record) error {
 }
 
 func publishOwnership(r *record) error {
-	path := filepath.Join(namespaceRoot, ".node-infra-owner")
+	path := filepath.Join(namespaceRoot, namespaceOwner)
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("namespace owner already exists")
 	}
@@ -181,7 +181,7 @@ func validateOwnership(r *record, recovery bool) error {
 	if r.BootID == "" || r.Generation == "" || strings.TrimSpace(string(boot)) != r.BootID {
 		return errors.New("recovery boot/generation differs; retain old records")
 	}
-	owner, err := os.ReadFile(filepath.Join(namespaceRoot, ".node-infra-owner"))
+	owner, err := os.ReadFile(filepath.Join(namespaceRoot, namespaceOwner))
 	if recovery && errors.Is(err, os.ErrNotExist) && (r.State == "preparing" || r.State == "releasing") && resourcesAbsent(r) {
 		return nil
 	}

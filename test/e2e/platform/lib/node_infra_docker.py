@@ -30,11 +30,7 @@ class DockerNode(Node):
         # deliberately no install/prepare helper or host node-infra service.
         (self.data / 'data').mkdir(parents=True, mode=0o700)
         if self.pools:
-            shutil.copytree(self.fixture.inputs / 'publications', self.data / 'data/publications')
-            write_json(self.config / 'node-conductor/conf.d/95-build.yaml',
-                       {'builder': {'diff_template': '/run/node-infra/fixtures/overlay.ext4'},
-                        'checkpoint': {'remote': {'ref_location_parent': 'file:///var/lib/node-infra/publications',
-                                                  'manifest': True}}})
+            self._prepare_build()
             write_json(self.config / 'connector-vswitch/conf.d/96-otlp.yaml',
                        {'mgmt_services': ['169.254.169.254:80:127.0.0.1:19254',
                                           '169.254.169.254:4318:127.0.0.1:4318']})
@@ -192,12 +188,12 @@ class DockerNode(Node):
 class RetainedDockerNode(DockerNode):
     retained = True
 
-    def __init__(self, fixture, index):
+    def __init__(self, fixture, index, *, transit=True):
         self.engine_environment = os.environ.copy()
         self.bridge, self.netns_inputs, self.identity = False, {}, None
         self.extra_mounts, self.failed_start = [], False
         self.recovery_pending = False
-        Node.__init__(self, fixture, index, host=True, transit=True)
+        Node.__init__(self, fixture, index, host=True, transit=transit)
 
     def status(self):
         result = command(self.fixture.ctl, 'status', '--runtime', 'docker', '--name', self.name,
@@ -453,8 +449,10 @@ def run_cases(fixture):
         copy_case(fixture)
         external_case(fixture)
         if (fixture.bin / "connector-vpp").is_file():
-            from node_infra_native_egress import native_case
+            from node_infra_native_egress import native_case, shared_case
             native_case(fixture, DockerNode)
+            shared_case(fixture, RetainedDockerNode)
+            print('PASS: native shared Pool guest traffic, carrier recovery and two retained Docker generations')
         cgroupfs_case(fixture)
         retained = RetainedDockerNode(fixture, 0)
         for hard in (False, True):

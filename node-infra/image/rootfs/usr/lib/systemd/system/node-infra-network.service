@@ -9,6 +9,7 @@ PartOf=node-infra.target
 
 [Service]
 Type=oneshot
+LimitMEMLOCK=infinity
 RemainAfterExit=yes
 StandardOutput=journal+console
 StandardError=journal+console

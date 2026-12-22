@@ -9,6 +9,7 @@ PartOf=node-infra.target
 [Service]
 Type=exec
 ExecStart=/usr/libexec/node-infra/service egress
+ExecReload=/usr/libexec/node-infra/node-infra-runtime check
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=2
