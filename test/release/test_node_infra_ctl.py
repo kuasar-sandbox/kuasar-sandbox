@@ -247,6 +247,27 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'recovery volume'):
             ctl.bindings(self.rendered().replace('rw,rslave', 'rw,rshared'), 'test')
 
+    def test_recovery_mount_source_aliases(self):
+        text = self.rendered()
+        source = self.node.run / 'netns'
+        with self.assertRaisesRegex(ValueError, 'reuses recovery source'):
+            ctl.bindings(text + f'\n[Container]\nVolume={source}:/run/site-netns:rw', 'test')
+        ctl.bindings(text + f'\n[Container]\nVolume={self.root}/site:/run/site-netns:rw', 'test')
+        docker = ctl.DockerInstance('test')
+        config = dict(Entrypoint=['/sbin/init'], User='', StopSignal='SIGRTMIN+3')
+        host = dict(NetworkMode='host', Privileged=True, CgroupnsMode='private', PidMode='',
+                    AutoRemove=False, RestartPolicy={'Name': 'no'}, CgroupParent='/node-infra-test')
+        mounts = [dict(Type='bind', Source=str(src), Destination=dst, RW=True, Propagation='rslave')
+                  for src, dst in [(docker.recovery, '/run/node-infra/recovery'), (source, '/run/netns'),
+                                   (docker.run / 'bpf', '/sys/fs/bpf'), (self.root / 'data', '/var/lib/node-infra'),
+                                   (source, '/run/site-netns')]]
+        data = dict(HostConfig=host, Config=config, Image='image', Mounts=mounts)
+        with patch.object(docker, 'inspect', return_value={'Config': config}):
+            with self.assertRaisesRegex(ValueError, 'reuses recovery source'):
+                docker.native_bindings(data, {'driver': 'cgroupfs'})
+            mounts[-1]['Source'] = str(self.root / 'site')
+            docker.native_bindings(data, {'driver': 'cgroupfs'})
+
     def test_names_and_paths_cannot_escape_owner(self):
         for name in ('../x', '', 'x.service', '-x', 'x y', 'x' * 41):
             with self.assertRaises(ValueError):

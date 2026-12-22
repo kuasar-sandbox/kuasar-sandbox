@@ -113,6 +113,8 @@ the default Docker path needs no host install or prepare helper.
 
 Supply the gateway namespace as the existing `egress` namespace input, with the Pool-owned `egress-uplink` already connected and UP. Linux must not hold the VPP gateway/SNAT addresses. The node owns only the dedicated transit pair, and preserves the provider's namespace and exit devices. The node preparation uses its retained primary namespace as owner; do not call `egress link start/stop` alongside the node's vSwitch service. After editing the Gateway or Area files, run `systemctl reload connector-egress`. The unit runs the same deployment check as startup before sending SIGHUP. A failure here is reported by systemd. The managed Gateway also checks the parsed candidate against its startup sender before applying it. A rejected candidate leaves the current generation active and records the error in the local status file.
 
+Keep each recovery volume at its single required destination. Gateway restart and reload check the actual retained sender. Drain and replace the instance before changing the source address or locator.
+
 For a local pair, use a separate Gateway namespace even when supplying a second handle. The switch endpoint MTU must fit the pair and the Gateway MTU must equal the pair ceiling. Keep at least one attachment compatible with the switch locator, a possible slot port and any known source together. Partial coverage is allowed. Independent Gateways can clear all attachments.
 
 The end-to-end [native-egress deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/main/docs/node-infra.md#native-egress)

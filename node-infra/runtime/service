@@ -48,7 +48,8 @@ case "${1:-}" in
         gateway_ns=$(jq -er 'if .egress.link == null then "" else .egress.link.gateway_netns | select(type == "string" and length > 0) end' "$record")
         if [[ -n "$gateway_ns" ]]; then
             extra+=(--local-link /etc/connector-egress/link.json --switch-config "$configs")
-            exec ip netns exec "$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
+            # Preserve the deployment bpffs when entering the Gateway network.
+            exec /usr/bin/nsenter --net="/run/netns/$gateway_ns" connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         fi
         exec connector-ctl egress serve --config /etc/connector-egress/gateway.yaml "${extra[@]}"
         ;;

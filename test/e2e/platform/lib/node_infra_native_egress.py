@@ -77,6 +77,19 @@ def native_case(fixture, node_type):
         provider.traffic(node, guest)
         initial = status()
         unit = 'connector-egress.service'
+        sender_file = node.config / 'connector-vswitch/conf.d/95-native-egress.yaml'
+        sender = json.loads(sender_file.read_text())
+        changed = dict(gateway['attachments'][0], peer=['198.18.0.3'])
+        try:
+            write_json(sender_file, dict(sender, transit_dev_addr='198.18.0.3/24:198.18.0.1'))
+            write_policy(config / 'gateway.yaml', dict(gateway, attachments=[changed]))
+            check = node.execute('/usr/libexec/node-infra/node-infra-runtime', 'check', check=False)
+            require(check.returncode != 0 and 'retained transit address' in check.stderr,
+                    'candidate files hid the address of the running switch')
+        finally:
+            write_json(sender_file, sender)
+            write_policy(config / 'gateway.yaml', gateway)
+        provider.traffic(node, guest)
         write_policy(config / 'gateway.yaml', dict(gateway, attachments=[]))
         try:
             rejected = node.execute('systemctl', 'reload', unit, check=False)

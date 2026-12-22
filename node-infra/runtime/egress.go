@@ -161,7 +161,7 @@ func validateGatewayPaths(root, dir string, link *egressLink) error {
 	return c.ValidateForPrepare()
 }
 
-func describeEgress(r *record, sw *vswitch.Config) (*egressRecord, error) {
+func describeEgress(r *record, sw *vswitch.Config, active bool) (*egressRecord, error) {
 	// Only absent files are optional. An unreadable link must not silently
 	// switch the deployment to an independent Gateway.
 	_, err := os.Lstat(egressLinkPath)
@@ -198,7 +198,11 @@ func describeEgress(r *record, sw *vswitch.Config) (*egressRecord, error) {
 		return nil, err
 	}
 	receiver := egress.LocalReceiver{Link: *result.Link, Switch: sw}
-	if err := receiver.Validate(gateway); err != nil {
+	validate := receiver.Validate
+	if active {
+		validate = receiver.ValidateActive
+	}
+	if err := validate(gateway); err != nil {
 		return nil, err
 	}
 	return result, nil

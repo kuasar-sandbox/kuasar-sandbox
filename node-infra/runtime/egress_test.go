@@ -48,14 +48,14 @@ func TestEgressDeploymentMetadataUsesYAMLAndJSON(t *testing.T) {
 	egressConfigPath, egressLinkPath = filepath.Join(root, "gateway.yaml"), filepath.Join(root, "link.json")
 	t.Cleanup(func() { egressConfigPath, egressLinkPath = oldConfig, oldLink })
 	r := &record{SwitchName: "sw", SwitchNetNS: "sw-ns", PortNetNS: "ports", Transit: transit{Name: "left"}}
-	sw := &vswitch.Config{Name: r.SwitchName, SwitchNetNS: r.SwitchNetNS, TransitDev: r.Transit.Name, NumPorts: 8, GenevePortBase: 50000}
+	sw := &vswitch.Config{Name: r.SwitchName, SwitchNetNS: r.SwitchNetNS, TransitDev: r.Transit.Name, TransitAddrAuto: true, NumPorts: 8, GenevePortBase: 50000}
 	write := func(path, contents string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if g, err := describeEgress(r, sw); err != nil || g != nil {
+	if g, err := describeEgress(r, sw, false); err != nil || g != nil {
 		t.Fatal(g, err)
 	}
 	runtime := filepath.Join(root, "gateway")
@@ -68,7 +68,7 @@ attachments:
 area_files: [area.yaml]
 `
 	write(egressConfigPath, "name: local\n"+policy)
-	if _, err := describeEgress(r, sw); err == nil || !strings.Contains(err.Error(), "area.yaml") {
+	if _, err := describeEgress(r, sw, false); err == nil || !strings.Contains(err.Error(), "area.yaml") {
 		t.Fatal("missing area accepted", err)
 	}
 	write(filepath.Join(root, "area.yaml"), `vni: 100
@@ -77,7 +77,7 @@ pools:
 routes:
   - {destination: 0.0.0.0/0, pool: public}
 `)
-	g, err := describeEgress(r, sw)
+	g, err := describeEgress(r, sw, false)
 	if err != nil || g.RuntimeDir != "/run/connector-egress/local" {
 		t.Fatal(g, err)
 	}
@@ -86,7 +86,7 @@ routes:
 		"# gateway file\nName: local\nRuntime_dir: " + runtime + "\n" + policy,
 	} {
 		write(egressConfigPath, input)
-		g, err := describeEgress(r, sw)
+		g, err := describeEgress(r, sw, false)
 		if err != nil || g.RuntimeDir != runtime || len(g.SharedInterfaces) != 1 || g.SharedInterfaces[0] != "out0" {
 			t.Fatal(g, err)
 		}
@@ -94,7 +94,7 @@ routes:
 	if err := os.Symlink(filepath.Join(root, "missing"), egressLinkPath); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := describeEgress(r, sw); err == nil || !strings.Contains(err.Error(), "link.json") {
+	if _, err := describeEgress(r, sw, false); err == nil || !strings.Contains(err.Error(), "link.json") {
 		t.Fatal("broken link treated as independent Gateway", err)
 	}
 	if err := os.Remove(egressLinkPath); err != nil {
@@ -117,7 +117,7 @@ routes:
 			t.Fatal(err)
 		}
 		write(egressLinkPath, string(data))
-		g, err := describeEgress(r, sw)
+		g, err := describeEgress(r, sw, false)
 		if tc.want != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%+v: got %v", tc, err)
@@ -139,7 +139,7 @@ routes:
 	} {
 		sw.TransitDevMTU, sw.TransitDevMTUAuto = tc.mtu, tc.mtu == 0
 		write(egressConfigPath, "name: local\nruntime_dir: "+runtime+"\n"+strings.Replace(policy, "locator: port,", "locator: port, geneve_ports: "+tc.ports+",", 1))
-		g, err := describeEgress(r, sw)
+		g, err := describeEgress(r, sw, false)
 		if tc.want == "" && (err != nil || g.Link == nil) || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%+v: %v", tc, err)
 		}

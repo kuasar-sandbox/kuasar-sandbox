@@ -215,6 +215,24 @@ def one(values, section, key, default=None):
     return entries[-1] if entries else default
 
 
+def check_recovery_mounts(mounts, required):
+    for target, (source, *_) in mounts.items():
+        for protected, (owner, *_) in required.items():
+            if target == protected:
+                continue
+            require(Path(target) not in Path(protected).parents and Path(protected) not in Path(target).parents,
+                    'volume overlaps recovery mount: ' + target)
+            # The source may only be created at prepare time. Recheck the
+            # mounted directories inside the container before writing state.
+            same = source == owner
+            if not same:
+                try:
+                    same = Path(source).samefile(owner)
+                except FileNotFoundError:
+                    pass
+            require(not same, 'volume reuses recovery source: ' + source)
+
+
 def bindings(text, name):
     require(not re.search(r'@[A-Z_]+@', text), 'unresolved Quadlet template token')
     values = unit_values(text)
@@ -256,10 +274,7 @@ def bindings(text, name):
                 '/sys/fs/bpf': (str(RUN / name / 'bpf'), 'rw')}
     for target, value in required.items():
         require(mounts.get(target) == value, 'retain the instance-private recovery volume: ' + target)
-    for target in mounts:
-        for protected in required:
-            require(target == protected or not (Path(target) in Path(protected).parents or
-                    Path(protected) in Path(target).parents), 'volume overlaps recovery mount: ' + target)
+    check_recovery_mounts(mounts, required)
     require('/var/lib/node-infra' in mounts, 'missing persistent data volume')
     return {'image': image, 'network': network, 'netns': str(netns), 'volumes': [':'.join((src, dst, opt))
             for dst, (src, opt) in mounts.items()], 'values': values}
@@ -1068,10 +1083,7 @@ class DockerInstance(Instance):
             require(target in mounts and mounts[target][:2] == binding, 'missing recovery binding: ' + target)
         require(mounts['/run/netns'][2] == 'rslave', 'main namespace handles require rslave propagation')
         require('/var/lib/node-infra' in mounts, 'missing persistent business data binding')
-        for target in mounts:
-            for protected in required:
-                require(target == protected or not (Path(target) in Path(protected).parents or
-                        Path(protected) in Path(target).parents), 'volume overlaps recovery mount: ' + target)
+        check_recovery_mounts(mounts, required)
         return {'image': data['Image'], 'network': 'host', 'netns': '/proc/self/ns/net',
                 'group': '/' + parent.lstrip('/'),
                 'volumes': [f'{source}:{target}:{mode},{propagation}'

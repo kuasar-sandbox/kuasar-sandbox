@@ -194,6 +194,10 @@ func safeName(name string) error {
 }
 
 func describe(explicit string) (*record, error) {
+	return describeDeployment(explicit, false)
+}
+
+func describeDeployment(explicit string, active bool) (*record, error) {
 	paths, err := configPaths(explicit)
 	if err != nil {
 		return nil, err
@@ -216,7 +220,7 @@ func describe(explicit string) (*record, error) {
 		r.Transit = transit{}
 		r.Shared = &sharedTransit{Name: cfg.TransitDev}
 	}
-	r.Egress, err = describeEgress(r, cfg)
+	r.Egress, err = describeEgress(r, cfg, active)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +353,7 @@ func checkConfiguration(explicit string, beforeActivation bool) error {
 	if r.State != "prepared" && r.State != "running" {
 		return fmt.Errorf("instance resource state is %s", r.State)
 	}
-	wanted, err := describe(explicit)
+	wanted, err := describeDeployment(explicit, true)
 	if err != nil {
 		return err
 	}
