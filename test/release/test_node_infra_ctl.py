@@ -178,6 +178,35 @@ class DeploymentTests(unittest.TestCase):
                 node.check_recovery_paths(selected, desc, 'image')
                 command.assert_not_called()
 
+    def test_host_prepare_binds_preflight_digest(self):
+        for adapter in (ctl.Instance, ctl.DockerInstance):
+            node = adapter(adapter.__name__.lower())
+            node.directory.mkdir(parents=True, exist_ok=True)
+            descriptor = {}
+            selected = {'netns': '/proc/self/ns/net', 'network': 'host', 'volumes': []}
+            installed = dict(owner='test', image='image', tool='helper', container_id='test', daemon='local')
+
+            def mount(applied, path, *args):
+                if path.name == 'primary':
+                    applied['primary_inode'] = path.stat().st_ino
+
+            with self.subTest(runtime=node.runtime), patch.object(node, 'check', return_value=(selected, descriptor, None)), \
+                    patch.object(node, 'installed', return_value=installed), patch.object(node, 'group', return_value='test'), \
+                    patch.object(node, 'initial_handles', return_value={}), patch.object(node, 'create_mount', side_effect=mount), \
+                    patch.object(ctl, 'private_directory', side_effect=lambda p: p.mkdir(parents=True, exist_ok=True)), \
+                    patch.object(ctl, 'run'), patch.object(node, 'run_helper', side_effect=ValueError('changed since preflight')) as helper:
+                with self.assertRaisesRegex(ValueError, 'configuration digest'):
+                    node.prepare()
+                helper.assert_not_called()
+                self.assertFalse(node.applied.exists())
+                descriptor['config_sha256'] = 'a' * 64
+                selected['primary_inode'] = Path('/proc/self/ns/net').stat().st_ino
+                with self.assertRaisesRegex(ValueError, 'changed since preflight'):
+                    node.prepare()
+                self.assertIn('--expected-config-sha256=' + descriptor['config_sha256'], helper.call_args.args)
+                self.assertFalse(node.connector.exists())
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+
     def test_private_shared_gateway_journal_before_prepare(self):
         self.node.recovery.mkdir()
         actual = Path.stat

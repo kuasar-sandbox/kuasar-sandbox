@@ -297,6 +297,10 @@ namespace 中的正常 halt 可能返回 130，需同时检查网络 cleanup 完
 
 节点会预置 TAP。例如，128 个端口的 `sw0` 会在交换机命名空间占用 `sw0-t1` 到 `sw0-t128`。共享 Egress 的宿主恢复目录应归 root 所有，权限设为 0700。`runtime_dir` 和 `gateway_runtime_dir` 应指向同一目录。使用数据卷时，建议选用 `/var/lib/node-infra/gw` 这样的私有子目录。外层清理时不挂载数据卷，部署工具会在建链前确认镜像中也能创建或打开该目录并取得网关锁。直接使用卷根目录时，镜像中同名目录可能允许其他用户访问，导致检查失败。
 
+运行目录和 `owner.lock` 所在的挂载都必须可写。只读卷下可以单独挂载可写子目录。建链前会核对预检时生成的配置摘要。部署配置变更后请重新预检和准备。
+
+使用本地 pair 时，节点会在启动和运行期间检查交换机是否就绪，共享 Pool 也适用。配置 `transit_dev_addr: auto` 时，请配套使用能在 `status.json` 中报告 `local_receiver_lease` 的 Gateway。节点等待当前生效的规则确认交换机的实际租约和下一跳。重载被拒后继续使用上一代规则。
+
 多个 Node 可在独立网络命名空间内复用逻辑 transit/gateway 地址，但每个网关仍需合法的 uplink/SNAT 资源及回程路由。同一宿主的多个实例共享主网络空间时，应在 vSwitch 与 link 配置中为每个 transit pair 使用唯一接口名，或使用独立主网络空间；固定示例名称会在设备清理返回时发生冲突。
 
 将文档示例地址、目的 allow 规则、DNAT 目标和 pool 容量替换为站点真实策略。示例以 deny 结尾，不是放行全部互联网的配置。transit 与 gateway attachment 必须匹配。generation 属于 vSwitch 配置；网关没有 `generation_bits` 参数，也不存在独立的 `TransitMACFencing` 配置开关。

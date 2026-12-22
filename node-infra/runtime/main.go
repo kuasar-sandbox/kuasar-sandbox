@@ -100,6 +100,7 @@ func run(args []string) error {
 	config := flags.String("config", "", "explicit native Connector configuration list")
 	force := flags.Bool("force", false, "cleanup after the instance and all consumers have ended")
 	timeout := flags.Duration("timeout", 120*time.Second, "readiness timeout")
+	expected := flags.String("expected-config-sha256", "", "deployment digest from host preflight")
 	retained := flags.Bool("retain-handles", false, "retain prepared handles for outer recovery")
 	internal := flags.Bool("internal", false, "normal in-container lifecycle cleanup")
 	primary := flags.Uint64("primary-netns-inode", 0, "expected host preparation namespace")
@@ -114,6 +115,12 @@ func run(args []string) error {
 		if err != nil || current != *primary {
 			return errors.New("helper joined another primary namespace")
 		}
+	}
+	if command == "prepare" && *primary != 0 && *expected == "" {
+		return errors.New("host preparation requires the preflight configuration digest")
+	}
+	if *expected != "" && command != "prepare" {
+		return errors.New("--expected-config-sha256 is valid only for prepare")
 	}
 	if *force && command != "cleanup" {
 		return errors.New("--force is valid only for cleanup")
@@ -166,7 +173,7 @@ func run(args []string) error {
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 	switch command {
 	case "prepare":
-		return prepare(*config, *retained)
+		return prepare(*config, *retained, *expected)
 	case "ready":
 		return ready(*timeout)
 	case "cleanup":
@@ -233,6 +240,11 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	r.Egress, err = describeEgress(r, cfg, active)
 	if err != nil {
 		return nil, err
+	}
+	if r.Egress != nil {
+		if err := checkGatewayMounts(r.Egress.RuntimeDir); err != nil {
+			return nil, err
+		}
 	}
 	if sharedEgress(r) {
 		r.Schema = 3
@@ -471,13 +483,24 @@ func execute(program string, args ...string) error {
 	return cmd.Run()
 }
 
-func prepare(explicit string, retained bool) error {
+func describeForPrepare(explicit, expected string) (*record, error) {
+	r, err := describe(explicit)
+	if err != nil {
+		return nil, err
+	}
+	if expected != "" && r.ConfigSHA256 != expected {
+		return nil, errors.New("configuration changed since preflight, run preflight again")
+	}
+	return r, nil
+}
+
+func prepare(explicit string, retained bool, expected string) error {
 	old, err := readRecord()
 	if err == nil && old.State != "cleaned" {
 		// Host preparation pins namespaces before PID 1 starts. The system
 		// container only verifies that exact generation and configuration.
 		if old.State == "prepared" {
-			wanted, err := describe(explicit)
+			wanted, err := describeForPrepare(explicit, expected)
 			if err != nil {
 				return err
 			}
@@ -491,7 +514,7 @@ func prepare(explicit string, retained bool) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	r, err := describe(explicit)
+	r, err := describeForPrepare(explicit, expected)
 	if err != nil {
 		return err
 	}

@@ -408,6 +408,17 @@ runs without that volume. Before creating the pair, the deployment checks that
 the image can create or open the directory and acquire the Gateway lock there.
 The volume root may resolve to a public directory in the image and fail this check.
 
+Both the runtime directory and `owner.lock` must be on writable mounts.
+A writable submount inside a read-only volume is supported. Preparation checks
+the preflight digest before creating the network. If the deployment configuration
+changes, repeat preflight and preparation.
+
+A local pair requires a ready switch throughout its lifetime, including when
+using a shared Pool. With `transit_dev_addr: auto`, use a Gateway that reports
+`local_receiver_lease` in `status.json`. The node waits until the active rules
+accept the switch’s current lease and next hop. A rejected reload leaves the
+previous rules in effect.
+
 For multiple Nodes, the logical transit/gateway addresses can be reused inside
 independent network namespaces, while each gateway has legitimate uplink/SNAT
 resources and return routing. If several instances share one host primary
