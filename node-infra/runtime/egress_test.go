@@ -114,15 +114,22 @@ func TestGatewayRuntimePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := filepath.Join(root, "egress-link")
+	validate := func(dir, state string) error {
+		if state == "" {
+			return validateGatewayPaths(root, dir, nil)
+		}
+		link := egressLink{Name: "local", GatewayNS: "gw", SwitchNS: "switch-ns", Switch: "sw", Transit: "left", Gateway: "right", MTU: 1500, StateDir: state, GatewayRuntimeDir: dir}
+		return validateGatewayPaths(root, dir, &link)
+	}
 	if err := os.Symlink(root, filepath.Join(root, "linked")); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"connector.json", "connector.json/child", "egress-link.json", ".lock/child", "egress-0123456789abcdef0123456789abcdef.json/sub", "egress-link/state.json", "egress-link//./lock/x", "egress-link/lock", "linked/custom", "gateway/../other"} {
-		if err := validateGatewayPaths(root, root+"/"+name, state); err == nil {
+		if err := validate(root+"/"+name, state); err == nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	if err := validateGatewayPaths(root, filepath.Join(root, "connector.json"), ""); err == nil {
+	if err := validate(filepath.Join(root, "connector.json"), ""); err == nil {
 		t.Error("accepted future deployment record as runtime without local pair")
 	}
 	custom := filepath.Join(root, "site", "links")
@@ -132,16 +139,16 @@ func TestGatewayRuntimePaths(t *testing.T) {
 			t.Fatalf("custom pair requires %s, found %s", file, got)
 		}
 	}
-	if err := validateGatewayPaths(root, filepath.Join(custom, "gateway"), custom); err != nil {
+	if err := validate(filepath.Join(custom, "gateway"), custom); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"owner.lock", "startup.conf", "pid", "status.json", "shared.json"} {
-		if err := validateGatewayPaths(root, state, filepath.Join(state, name, "child")); err == nil {
+		if err := validate(state, filepath.Join(state, name, "child")); err == nil {
 			t.Errorf("accepted nested state at %s", name)
 		}
 	}
 	for _, name := range []string{"egress-link/service", "nested/connector.json", "egress-link2/state.json", "sibling", "egress-link"} {
-		if err := validateGatewayPaths(root, filepath.Join(root, name), state); err != nil {
+		if err := validate(filepath.Join(root, name), state); err != nil {
 			t.Error(name, err)
 		}
 	}

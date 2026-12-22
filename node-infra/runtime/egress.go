@@ -139,7 +139,7 @@ func runtimeBlocker(root, dir, state string) string {
 	return ""
 }
 
-func validateGatewayPaths(root, dir, state string) error {
+func validateGatewayPaths(root, dir string, link *egressLink) error {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) == "/" || strings.Contains(dir+"/", "/../") {
 		return errors.New("invalid Egress runtime_dir")
 	}
@@ -150,16 +150,20 @@ func validateGatewayPaths(root, dir, state string) error {
 			dir = filepath.Join(target, rel)
 		}
 	}
-	if path := runtimeBlocker(root, dir, state); path != "" {
+	if path := runtimeBlocker(root, dir, ""); path != "" {
 		return fmt.Errorf("Egress runtime_dir conflicts with retained file %s", path)
 	}
-	if state != "" {
-		switch firstChild(dir, state) {
-		case "owner.lock", "status.json", "pid", "startup.conf", "shared.json":
-			return errors.New("local Egress state_dir conflicts with a gateway runtime file")
-		}
+	if err := checkPrivatePath("/", strings.TrimPrefix(filepath.Clean(dir), "/")); err != nil {
+		return err
 	}
-	return checkPrivatePath("/", strings.TrimPrefix(filepath.Clean(dir), "/"))
+	if link == nil {
+		return nil
+	}
+	// Compare the resolved paths without rewriting the saved config. The
+	// selected Connector owns the validation of both sets of files.
+	c := *link
+	c.GatewayRuntimeDir = dir
+	return c.ValidateForPrepare()
 }
 
 func describeEgress(r *record) (*egressRecord, error) {
@@ -196,7 +200,7 @@ func describeEgress(r *record) (*egressRecord, error) {
 	stateRoot := filepath.Dir(recordPath)
 	data, err = os.ReadFile(egressLinkPath)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := validateGatewayPaths(stateRoot, result.RuntimeDir, ""); err != nil {
+		if err := validateGatewayPaths(stateRoot, result.RuntimeDir, nil); err != nil {
 			return nil, err
 		}
 		return result, nil
@@ -228,16 +232,13 @@ func parseLocalLink(r *record, data []byte, stateRoot, runtimeDir string) (*egre
 	if link.StateDir == "" {
 		link.StateDir = filepath.Join(stateRoot, "egress-link")
 	}
-	if err := link.Validate(); err != nil {
-		return nil, err
-	}
 	if err := validateLinkStateDir(stateRoot, link.StateDir); err != nil {
 		return nil, err
 	}
 	if link.GatewayRuntimeDir != runtimeDir {
 		return nil, errors.New("local Egress runtime directory mismatch")
 	}
-	if err := validateGatewayPaths(stateRoot, runtimeDir, link.StateDir); err != nil {
+	if err := validateGatewayPaths(stateRoot, runtimeDir, &link); err != nil {
 		return nil, err
 	}
 	return &link, nil
