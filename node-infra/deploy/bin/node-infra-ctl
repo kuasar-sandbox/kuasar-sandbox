@@ -141,10 +141,10 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic(path, data, mode=0o600):
+def atomic(path, data, mode=0o600, *, staging=None):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     require(not path.is_symlink(), f'refusing symlink: {path}')
-    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=staging or path.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
             os.fchmod(stream.fileno(), mode)
@@ -153,6 +153,8 @@ def atomic(path, data, mode=0o600):
             os.fsync(stream.fileno())
         os.replace(temporary, path)
         sync_directory(path.parent)
+        if staging is not None:
+            sync_directory(staging)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -820,6 +822,14 @@ class Instance:
         selected['budget'] = report
         return selected, descriptor, managed
 
+    def publish_owner(self, applied):
+        # Before the first mount, recovery requires the exact original
+        # placeholders. Keep a killed writer's temporary file outside them.
+        staging = self.run.parent / '.owner-staging'
+        private_directory(staging)
+        owner = dict(owner=applied['owner'], generation=applied['generation'])
+        atomic(self.run / 'owner.json', json.dumps(owner, sort_keys=True, indent=2) + '\n', staging=staging)
+
     def prepare(self):
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
             self.recover()
@@ -850,7 +860,7 @@ class Instance:
         if self.runtime == 'docker':
             applied.update(container_id=installed['container_id'], daemon=installed['daemon'])
         save(self.applied, applied)
-        save(self.run / 'owner.json', {'owner': applied['owner'], 'generation': applied['generation']})
+        self.publish_owner(applied)
         primary = self.run / 'primary'
         primary.touch(mode=0o600)
         self.create_mount(applied, primary, 'nsfs', applied['primary_inode'], '--bind', selected['netns'], primary)
@@ -948,7 +958,7 @@ class Instance:
                     require(self.initial_handles() == expected,
                             'unowned runtime placeholders changed')
                 if applied['state'] == 'preparing':
-                    save(owner_path, {'owner': applied['owner'], 'generation': applied['generation']})
+                    self.publish_owner(applied)
             if owner_path.exists():
                 owner = json_file(owner_path)
                 require(owner == {'owner': applied['owner'], 'generation': applied['generation']}, 'foreign runtime directory')

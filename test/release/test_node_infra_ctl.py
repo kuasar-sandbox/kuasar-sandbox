@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import types
@@ -213,6 +214,62 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn('--expected-transit=42/02:00:00:00:00:01', helper.call_args.args)
                 self.assertFalse(node.connector.exists())
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+
+    def test_interrupted_runtime_owner_publication(self):
+        for runtime in (ctl.Instance, ctl.DockerInstance):
+            for step in ('before', 'staged', 'published', 'unknown'):
+                with self.subTest(runtime=runtime.runtime, step=step):
+                    self.interrupt_owner(runtime, step)
+
+    def interrupt_owner(self, runtime, step):
+        node = runtime(runtime.runtime + '-' + step)
+        node.directory.mkdir(parents=True)
+        node.run.mkdir(parents=True)
+        if runtime is ctl.DockerInstance:
+            for name in ('bpf', 'netns'):
+                (node.run / name).mkdir()
+        installed = dict(owner='test', tool=str(Path(ctl.__file__).resolve()),
+                         daemon='local', container_id='test', image='image')
+        selected = dict(netns='/proc/self/ns/net', primary_inode=1, network='host', volumes=[])
+        descriptor = {'config_sha256': 'a' * 64}
+        replace = os.replace
+
+        def interrupt(src, dst):
+            if dst == node.applied and step == 'before':
+                replace(src, dst)
+                os._exit(41)
+            if dst == node.run / 'owner.json':
+                if step == 'published':
+                    replace(src, dst)
+                os._exit(41)
+            replace(src, dst)
+
+        with patch.object(node, 'check', return_value=(selected, descriptor, None)), \
+                patch.object(node, 'installed', return_value=installed), patch.object(node, 'group', return_value='test'), \
+                patch.object(ctl, 'private_directory', side_effect=lambda p: p.mkdir(parents=True, exist_ok=True)), \
+                patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                patch.object(ctl, 'mount_at', return_value={}), patch.object(ctl, 'run') as command:
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    with patch.object(ctl.os, 'replace', side_effect=interrupt):
+                        node.prepare()
+                finally:
+                    os._exit(42)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 41)
+            self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+            if step == 'unknown':
+                foreign = node.run / '.owner.jsonunknown'
+                foreign.write_text('unrelated')
+                with self.assertRaisesRegex(ValueError, 'unowned'):
+                    node.recover()
+                self.assertEqual(foreign.read_text(), 'unrelated')
+                foreign.unlink()
+            node.recover()
+            node.recover()
+            self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+            self.assertFalse(node.run.exists())
+            command.assert_not_called()
 
     def test_private_shared_gateway_journal_before_prepare(self):
         self.node.recovery.mkdir()
