@@ -562,6 +562,10 @@ class Instance:
             return
         data = self.helper_container(applied)
         if data:
+            if not applied['helper'].get('id'):
+                # A second interruption after rm must not look like an unresolved create.
+                applied['helper']['id'] = data['Id']
+                save(self.applied, applied)
             # Podman serializes start/remove on the immutable container ID and
             # kills/reaps its processes before removal. A delayed start CLI
             # cannot resurrect this ID after recovery has removed it.

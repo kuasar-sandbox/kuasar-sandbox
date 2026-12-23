@@ -55,18 +55,26 @@ case "${1:-}" in
         ;;
     connector)
         configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
-        /usr/libexec/node-infra/node-infra-runtime activate --config "$configs"
-        exec connector-ctl vswitch serve --config "$configs" --mode=tap --tapfd-listen=/run/connector-vswitch/tapfd.sock
+        # On exec the unit's private RuntimeDirectory owns the snapshot
+        # until the service stops. Each restart gets a fresh directory.
+        snapshot="$(mktemp -d /run/connector-vswitch/start.XXXXXXXX)"
+        trap 'rm -rf -- "$snapshot"' EXIT
+        /usr/libexec/node-infra/node-infra-runtime activate --config "$configs" --switch-snapshot "$snapshot/input"
+        validated="$(config_list "$snapshot/input" vswitch.yaml)"
+        exec connector-ctl vswitch serve --config "$validated" --mode=tap --tapfd-listen=/run/connector-vswitch/tapfd.sock
         ;;
     prepare)
         configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
-        /usr/libexec/node-infra/node-infra-runtime prepare --config "$configs"
+        snapshot="$(mktemp -d /run/node-infra/reserve.XXXXXXXX)"
+        trap 'rm -rf -- "$snapshot"' EXIT
+        /usr/libexec/node-infra/node-infra-runtime prepare --config "$configs" --switch-snapshot "$snapshot/input"
         # Run the lease holder under the persistent network unit. Restarting
         # the API service must not kill it or release a retained switch's ports.
         shared="$(jq -er 'if .shared_transit then "yes" else "no" end' /run/node-infra/recovery/connector.json)"
         if [[ "$shared" == yes ]]; then
             # Reserve now. The API verifies the leases and provisions TAPs asynchronously.
-            connector-ctl vswitch start --config "$configs" --mode=tap --reserved
+            validated="$(config_list "$snapshot/input" vswitch.yaml)"
+            connector-ctl vswitch start --config "$validated" --mode=tap --reserved
             # Fail this unit while ExecStopPost still owns rollback if
             # auto selection changed between preparation and reservation.
             /usr/libexec/node-infra/node-infra-runtime check --config "$configs"

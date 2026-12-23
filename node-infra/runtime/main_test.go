@@ -152,8 +152,101 @@ floating_ip_base: 100.100.96.0
 	if r.config == nil || r.config.TransitDev != "net1" || r.Transit.Name != "net1" || r.ConfigSHA256 != old.ConfigSHA256 {
 		t.Errorf("mixed files: device=%s digest=%s wanted=%s", r.Transit.Name, r.ConfigSHA256, old.ConfigSHA256)
 	}
+	assertSwitchSnapshot(t, r, "net1")
 	if _, err := describeForPrepare(input, r.ConfigSHA256); err == nil {
 		t.Fatal("accepted a different dedicated device")
+	}
+}
+
+func assertSwitchSnapshot(t *testing.T, r *record, want string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "input")
+	if err := r.writeSwitchSnapshot(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.writeSwitchSnapshot(dir); err == nil {
+		t.Fatal("reused a previously published snapshot")
+	}
+	paths, err := nativeConfigPaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := vswitch.LoadConfigFile(strings.Join(paths, ":"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != len(r.ConfigPaths) || cfg.TransitDev != want || cfg.TransitDevMode != r.config.TransitDevMode {
+		t.Fatalf("wrong switch inputs: %v, device=%s mode=%s", paths, cfg.TransitDev, cfg.TransitDevMode)
+	}
+}
+
+func TestSwitchSnapshotSurvivesSiteReplacement(t *testing.T) {
+	for _, mode := range []string{"dedicated", "shared"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, data string) string {
+				path := filepath.Join(dir, name)
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			base := write("base", "switch_name: sw0\nswitch_netns: sw0-switch\nnum_ports: 8\nmac_addr: '02:00:00:00:00:01'\nfloating_ip_base: 100.100.96.0\n")
+			overlay := "transit_dev: fallback\n"
+			if mode == "shared" {
+				overlay += "transit_dev_mode: shared\n"
+			}
+			platform := write("z-platform", overlay)
+			site := write("a-site", "transit_dev: wan0\n")
+			input := strings.Join([]string{base, platform, site}, ":")
+			r, err := describeDeployment(input, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(write("new", "transit_dev: wan1\n"), site); err != nil {
+				t.Fatal(err)
+			}
+			assertSwitchSnapshot(t, r, "wan0")
+			if strings.Join(r.ConfigPaths, ":") != input {
+				t.Fatal("snapshot replaced original deployment paths")
+			}
+			if _, err := describeForPrepare(input, r.ConfigSHA256); err == nil {
+				t.Fatal("site drift accepted before first handoff")
+			}
+		})
+	}
+}
+
+func TestPreparedDigestWithoutPendingDevice(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vswitch.yaml")
+	data := `switch_name: sw0
+switch_netns: sw0-switch
+num_ports: 8
+mac_addr: "02:00:00:00:00:01"
+floating_ip_base: 100.100.96.0
+transit_dev: egress-tx
+transit_dev_addr: 198.18.0.2/24:198.18.0.1
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := describe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Schema = 1 // No host ownership file in this test.
+	r.State = "prepared"
+	// The sender address changes without changing device or namespace
+	// identity. Both Gateway check and switch activation must reject it.
+	changed := strings.Replace(data, "198.18.0.2", "198.18.0.3", 1)
+	if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, snapshot := range []string{"", filepath.Join(dir, "input")} {
+		if err := checkConfiguration(r, path, false, snapshot); err == nil || !strings.Contains(err.Error(), "configuration changed") {
+			t.Errorf("expected prepared digest mismatch, got %v", err)
+		}
 	}
 }
 

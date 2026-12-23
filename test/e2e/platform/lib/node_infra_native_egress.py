@@ -52,6 +52,16 @@ def native_case(fixture, node_type):
     try:
         node = node_type(fixture, 0, bridge=True)
         config, area, gateway = configure_native(node, provider)
+        sender_file = node.config / 'connector-vswitch/conf.d/95-native-egress.yaml'
+        sender = json.loads(sender_file.read_text())
+        # A static sender at .3 must not start against the .2-only receiver.
+        write_json(sender_file, dict(sender, transit_dev_addr='198.18.0.3/24:198.18.0.1'))
+        node.start(failure='node-infra-network.service')
+        log = node.execute('journalctl', '-u', 'node-infra-network.service', '--no-pager').stdout
+        require('no compatible attachment' in log, 'startup failed for an unexpected reason: ' + log)
+        node.stop()
+        provider.unchanged('static-receiver-mismatch')
+        write_json(sender_file, sender)
         # Use the existing sandbox's Geneve metadata contract, without a new
         # gateway lifecycle interface. The gateway observes its first packet.
         node.start()
@@ -66,6 +76,9 @@ def native_case(fixture, node_type):
         pair = json.loads(command('ip', '-n', provider.name, '-j', 'link', 'show', 'egress-rx').stdout)[0]
         initial = status()
         require(initial['configuration_generation'] > 0 and links()['pair_valid'], 'native gateway was not ready')
+        lease = initial['local_receiver_lease']
+        require(not lease.get('error') and lease['address'] == '198.18.0.2/24' and lease['next_hop'] == '198.18.0.1',
+                'gateway did not confirm the static switch address')
         command('ip', '-n', provider.name, 'link', 'set', 'out0', 'mtu', '1490')
         wait_for('gateway disables invalid Pool interface', lambda: status()['disabled_interfaces'].get('out0'))
         # AF_PACKET admin-down also brings its Linux device down. Restore
@@ -90,8 +103,6 @@ def native_case(fixture, node_type):
         provider.traffic(node, guest)
         initial = status()
         unit = 'connector-egress.service'
-        sender_file = node.config / 'connector-vswitch/conf.d/95-native-egress.yaml'
-        sender = json.loads(sender_file.read_text())
         changed = dict(gateway['attachments'][0], peer=['198.18.0.3'])
         try:
             write_json(sender_file, dict(sender, transit_dev_addr='198.18.0.3/24:198.18.0.1'))
