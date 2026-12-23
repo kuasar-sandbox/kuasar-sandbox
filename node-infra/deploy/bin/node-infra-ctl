@@ -141,10 +141,10 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic(path, data, mode=0o600):
+def atomic(path, data, mode=0o600, *, staging=None):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     require(not path.is_symlink(), f'refusing symlink: {path}')
-    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=path.parent)
+    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=staging or path.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
             os.fchmod(stream.fileno(), mode)
@@ -153,6 +153,8 @@ def atomic(path, data, mode=0o600):
             os.fsync(stream.fileno())
         os.replace(temporary, path)
         sync_directory(path.parent)
+        if staging is not None:
+            sync_directory(staging)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -315,6 +317,45 @@ def memory_bytes(value):
     if not match:
         return None
     return int(float(match[1]) * 1024 ** ('KMGTPE'.find(match[2].upper()) + 1 if match[2] else 0))
+
+
+def external_inputs(descriptor):
+    handles = {}
+    for ns in descriptor.get('namespaces', []):
+        if ns.get('external'):
+            name = ns['name']
+            require(ns.get('input_device') and ns.get('input_inode') and name not in handles,
+                    'invalid external namespace identity for ' + name)
+            handles[name] = [ns['input_device'], ns['input_inode']]
+    return handles
+
+
+def check_prepared_inputs(applied, record):
+    descriptor = applied['descriptor']
+    require(record.get('state') == 'prepared' and record.get('config_sha256') == descriptor['config_sha256'],
+            'helper has not prepared the preflight configuration')
+    require(sorted(ns['name'] for ns in record['namespaces']) ==
+            sorted(ns['name'] for ns in descriptor['namespaces']), 'helper namespace inventory changed')
+    dedicated = applied.get('transit')
+    if dedicated:
+        actual = record.get('transit', {})
+        require((actual.get('name'), actual.get('original_ifindex'), actual.get('mac')) ==
+                (dedicated['ifname'], dedicated['ifindex'], dedicated['address']),
+                'dedicated transit changed between preflight and prepare')
+    expected = external_inputs(descriptor)
+    require(external_inputs(record) == expected, 'external namespace inputs changed between preflight and prepare')
+    for ns in record.get('namespaces', []):
+        if ns.get('external'):
+            require([ns.get('device'), ns.get('inode')] == expected[ns['name']],
+                    'external namespace pin changed during prepare')
+
+
+def transit_never_activated(applied, record):
+    """Only the matching inner generation can discharge the host's return check."""
+    return (bool(applied.get('transit_generation')) and
+            record.get('generation') == applied['transit_generation'] and
+            record.get('state') == 'cleaned' and
+            record.get('transit', {}).get('handoff_pending') is True)
 
 
 def check_transit(descriptor, links):
@@ -820,6 +861,14 @@ class Instance:
         selected['budget'] = report
         return selected, descriptor, managed
 
+    def publish_owner(self, applied):
+        # Before the first mount, recovery requires the exact original
+        # placeholders. Keep a killed writer's temporary file outside them.
+        staging = self.run.parent / '.owner-staging'
+        private_directory(staging)
+        owner = dict(owner=applied['owner'], generation=applied['generation'])
+        atomic(self.run / 'owner.json', json.dumps(owner, sort_keys=True, indent=2) + '\n', staging=staging)
+
     def prepare(self):
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
             self.recover()
@@ -827,6 +876,13 @@ class Instance:
         digest = descriptor.get('config_sha256')
         require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
                 'preflight did not return a valid Connector configuration digest')
+        expected_transit = []
+        if transit:
+            require(transit['ifname'] == descriptor['transit']['name'] and transit.get('ifindex') and
+                    transit.get('address'), 'missing dedicated transit identity from preflight')
+            expected_transit = [f"--expected-transit={transit['ifindex']}/{transit['address']}"]
+        inputs = external_inputs(descriptor)
+        expected_inputs = ['--expected-inputs=' + json.dumps(inputs, sort_keys=True, separators=(',', ':'))] if inputs else []
         installed = self.installed()
         private_directory(self.run)
         require(not (self.run / 'owner.json').exists(), 'run handles already exist; recover first')
@@ -840,12 +896,12 @@ class Instance:
                    'boot_id': boot_id(), 'generation': uuid.uuid4().hex, 'image': installed['image'],
                    'tool': installed['tool'], 'cgroup': group, 'netns': selected['netns'],
                    'network': selected['network'], 'primary_inode': selected['primary_inode'], 'mounts': {},
-                   'descriptor': descriptor, 'transit': transit, 'error': '', 'runtime': self.runtime,
+                   'descriptor': descriptor, 'transit': transit, 'transit_handoff': False, 'error': '', 'runtime': self.runtime,
                    'placeholders': placeholders}
         if self.runtime == 'docker':
             applied.update(container_id=installed['container_id'], daemon=installed['daemon'])
         save(self.applied, applied)
-        save(self.run / 'owner.json', {'owner': applied['owner'], 'generation': applied['generation']})
+        self.publish_owner(applied)
         primary = self.run / 'primary'
         primary.touch(mode=0o600)
         self.create_mount(applied, primary, 'nsfs', applied['primary_inode'], '--bind', selected['netns'], primary)
@@ -868,9 +924,10 @@ class Instance:
             volumes += ['--volume', value]
         self.run_helper(applied, 'prepare', ['--network=ns:' + str(primary), *volumes],
                         '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles',
-                        '--expected-config-sha256=' + digest)
+                        '--expected-config-sha256=' + digest, *expected_transit, *expected_inputs)
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
+        check_prepared_inputs(applied, record)
         require(record.get('shared_transit') == descriptor.get('shared_transit'),
                 'shared transit changed between preflight and prepare')
         require(record.get('egress', {}).get('shared_interfaces') ==
@@ -878,8 +935,16 @@ class Instance:
                 'shared Egress changed between preflight and prepare')
         for namespace in record['namespaces']:
             pin = pins / namespace['name']
-            require(mount_at(pin).get('type') == 'nsfs' and pin.stat().st_ino == namespace['inode'],
+            identity = pin.stat()
+            require(mount_at(pin).get('type') == 'nsfs' and
+                    (identity.st_dev, identity.st_ino) == (namespace['device'], namespace['inode']),
                     'native namespace did not propagate to the host: ' + namespace['name'])
+        # Only a durably prepared generation can be handed to the service.
+        if transit:
+            require(record.get('generation') and record['transit'].get('handoff_pending') is True,
+                    'missing dedicated transit handoff receipt')
+            applied['transit_generation'] = record['generation']
+        applied['transit_handoff'] = bool(transit)
         applied['state'] = 'prepared'
         save(self.applied, applied)
 
@@ -943,7 +1008,7 @@ class Instance:
                     require(self.initial_handles() == expected,
                             'unowned runtime placeholders changed')
                 if applied['state'] == 'preparing':
-                    save(owner_path, {'owner': applied['owner'], 'generation': applied['generation']})
+                    self.publish_owner(applied)
             if owner_path.exists():
                 owner = json_file(owner_path)
                 require(owner == {'owner': applied['owner'], 'generation': applied['generation']}, 'foreign runtime directory')
@@ -973,9 +1038,14 @@ class Instance:
                     '--volume', str(self.recovery) + ':/run/node-infra/recovery:rw',
                     '--volume', str(self.run / 'netns') + ':/run/netns:rw,rshared',
                     '--volume', str(self.run / 'bpf') + ':/sys/fs/bpf:rw'], '--force')
-                require(json_file(self.connector)['state'] == 'cleaned', 'runtime did not confirm cleanup')
-            # Also verify when inner prepare failed before writing its record.
-            if mount_at(primary) and applied.get('transit'):
+                record = json_file(self.connector)
+                require(record['state'] == 'cleaned', 'runtime did not confirm cleanup')
+                if transit_never_activated(applied, record):
+                    applied['transit_handoff'] = False
+            # Preserve the inner receipt across retries of the outer unmounts.
+            # Older records lack this proof and remain strict.
+            before_handoff = applied.get('transit_handoff') is False
+            if not before_handoff and mount_at(primary) and applied.get('transit'):
                 links = json.loads(run('nsenter', '--net=' + str(primary), 'ip', '-j', 'link', 'show',
                                        'dev', applied['transit']['ifname']).stdout)
                 require(len(links) == 1 and links[0]['address'] == applied['transit']['address'] and

@@ -141,11 +141,41 @@ func checkGatewayMount(path string) error {
 	}
 }
 
+func checkGatewayOutput(directory, target string) error {
+	var file, parent unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, target, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_MNT_ID|unix.STATX_TYPE, &file); errors.Is(err, unix.ENOENT) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("Egress output %s: %w", target, err)
+	}
+	if file.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("Egress output %s must be a regular file", target)
+	}
+	if err := unix.Statx(unix.AT_FDCWD, directory, 0, unix.STATX_MNT_ID, &parent); err != nil {
+		return err
+	}
+	if file.Mask&parent.Mask&unix.STATX_MNT_ID == 0 {
+		return fmt.Errorf("cannot verify mount of Egress output %s", target)
+	}
+	if file.Mnt_id != parent.Mnt_id {
+		return fmt.Errorf("Egress output %s cannot be replaced on a separate file mount", target)
+	}
+	return nil
+}
+
 // Only the deployment view includes the actual runtime mounts.
 // Outer cleanup probes its independent image view by opening the lock.
 func checkGatewayMounts(dir string) error {
 	if err := checkGatewayMount(dir); err != nil {
 		return err
+	}
+	// The Gateway publishes these by renaming a temporary file in dir.
+	// A bind-mounted target cannot be replaced, even if writable.
+	for _, name := range []string{"startup.conf", "pid", "status.json"} {
+		target := filepath.Join(dir, name)
+		if err := checkGatewayOutput(dir, target); err != nil {
+			return err
+		}
 	}
 	lock := filepath.Join(dir, "owner.lock")
 	if info, err := os.Lstat(lock); err == nil {
@@ -566,18 +596,21 @@ func localSwitchReady(link egress.LinkStatus) error {
 	if !link.PairValid || !link.SwitchRunning || link.RecoveryRequired {
 		return errors.New("local Egress wiring requires recovery")
 	}
-	status := vswitch.StatusOutput{Conditions: link.SwitchConditions}
+	return switchReady(&vswitch.StatusOutput{Conditions: link.SwitchConditions})
+}
+
+func switchReady(status *vswitch.StatusOutput) error {
 	if !status.IsReady() {
 		reasons := status.GetNotReadyReasons()
 		if reasons == "" {
 			reasons = "Ready=True not reported"
 		}
-		for _, c := range link.SwitchConditions {
+		for _, c := range status.Conditions {
 			if c.Status != vswitch.ConditionTrue && c.Reason != "" {
 				reasons += fmt.Sprintf(" (%s: %s)", c.Type, c.Reason)
 			}
 		}
-		return fmt.Errorf("local Egress switch not ready: %s", reasons)
+		return fmt.Errorf("switch not ready: %s", reasons)
 	}
 	return nil
 }

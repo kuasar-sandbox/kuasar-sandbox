@@ -161,7 +161,7 @@ Conductor, Proxy, Telemetry and vSwitch start with their image base file, follow
 `/etc/<component>/conf.d/*.yaml`. The launcher passes one explicit
 `--config PATH[:PATH...]` value to the native loader. Maps merge recursively;
 later scalars and lists replace earlier values, and overlay null removes an
-inherited key. Discovery happens only in the launcher. All delivered Connector
+inherited key. The vSwitch preflight and launcher both skip hidden files and sort visible YAML overlays by filename. All delivered Connector
 files use YAML. Manifest retains `/etc/node-infra/manifest.yaml` as its native
 single-file entry. Egress uses `gateway.yaml` plus its explicit `area_files`;
 it does not participate in the `conf.d` merge.
@@ -409,15 +409,23 @@ the image can create or open the directory and acquire the Gateway lock there.
 The volume root may resolve to a public directory in the image and fail this check.
 
 Both the runtime directory and `owner.lock` must be on writable mounts.
-A writable submount inside a read-only volume is supported. Preparation checks
-the preflight digest before creating the network. If the deployment configuration
-changes, repeat preflight and preparation.
+A writable submount inside a read-only volume is supported. Keep `startup.conf`,
+`pid` and `status.json` on the runtime directory's mount so the Gateway can
+replace them atomically. Binding an individual output file prevents replacement.
+
+Preflight hashes the same ordered Connector configuration bytes it parses.
+Preparation checks that digest and the interface index and MAC address of any
+dedicated Transit device before handing it over. If the deployment configuration
+or device changes, repeat preflight and preparation. Gateway rules can still be
+reloaded independently.
 
 A local pair requires a ready switch throughout its lifetime, including when
 using a shared Pool. With `transit_dev_addr: auto`, use a Gateway that reports
 `local_receiver_lease` in `status.json`. The node waits until the active rules
 accept the switch’s current lease and next hop. A rejected reload leaves the
-previous rules in effect.
+previous rules in effect. A readiness timeout reports the last valid switch
+failure reason, or a separate capacity error if a healthy switch has no
+provisioned ports.
 
 For multiple Nodes, the logical transit/gateway addresses can be reused inside
 independent network namespaces, while each gateway has legitimate uplink/SNAT
@@ -764,6 +772,19 @@ sudo ./bin/node-infra-ctl status --name node-a --json
 sudo ./bin/node-infra-ctl recover --name node-a
 sudo ./bin/node-infra-ctl check --name node-a --json
 ```
+
+Host preparation compares the dedicated Transit ifindex and MAC and the device
+and inode of every external namespace against preflight. A mismatch prevents
+handoff. Keep these inputs stable until the service starts. Just before the
+first switch start, the service rechecks the dedicated device index, MAC and
+DOWN state and records the handoff. Before that point cleanup leaves the
+device alone. Afterward, recovery requires the original Transit device to
+return DOWN. Its index may change when it crosses namespaces.
+
+Before unmounting a namespace, the privileged cleanup helper uses `open_tree`
+to record its underlying empty file. A retry after unmount can remove only
+that recorded file. If inspection fails or a replacement is found, retain
+the recovery directory for diagnosis.
 
 Recovery validates actual resource results. Do not replace a missing transit
 with a same-named device or remove retained namespace pins to clear an error;

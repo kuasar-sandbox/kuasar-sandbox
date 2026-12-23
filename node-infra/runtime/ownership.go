@@ -36,7 +36,7 @@ func ensureNamespaceMount() error {
 }
 
 func namespaceIdentity(path string) (uint64, uint64, error) {
-	f, err := os.Open(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -256,4 +256,100 @@ func planeSysctl(name string, args []string) error {
 		return execute("unshare", append(append([]string{"--mount", "--propagation", "private"}, script...), args...)...)
 	}
 	return execute("ip", append(append([]string{"netns", "exec", name}, script...), args...)...)
+}
+
+// A network namespace mount hides the regular file at the mountpoint.
+// Record that file before unmount, so retry after unmount and before
+// unlink cannot confuse an unrelated empty file with our mount target.
+type namespaceTarget struct {
+	Device  uint64 `json:"device"`
+	Inode   uint64 `json:"inode"`
+	Seconds int64  `json:"ctime_sec"`
+	Nanos   int64  `json:"ctime_nsec"`
+}
+
+func namespaceFile(dir int, name string) (namespaceTarget, error) {
+	var st unix.Stat_t
+	if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return namespaceTarget{}, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size != 0 || st.Nlink != 1 {
+		return namespaceTarget{}, fmt.Errorf("invalid namespace placeholder %s", name)
+	}
+	return namespaceTarget{st.Dev, st.Ino, st.Ctim.Sec, st.Ctim.Nsec}, nil
+}
+
+func checkNamespacePin(ns namespace) error {
+	dev, ino, err := namespaceIdentity(filepath.Join(namespaceRoot, ns.Name))
+	if err != nil {
+		return err
+	}
+	if ns.External && (dev != ns.InputDevice || ino != ns.InputInode) {
+		return fmt.Errorf("external namespace %s changed", ns.Name)
+	}
+	if ns.Inode != 0 && (dev != ns.Device || ino != ns.Inode) {
+		return fmt.Errorf("namespace %s changed", ns.Name)
+	}
+	return nil
+}
+
+func beginNamespaceRelease(r *record, ns *namespace) error {
+	if err := checkNamespacePin(*ns); err != nil {
+		return err
+	}
+	// A non-recursive detached clone exposes the underlying directory
+	// without changing mount propagation or touching the live handle.
+	dir, err := unix.OpenTree(unix.AT_FDCWD, namespaceRoot, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
+	if err != nil {
+		return fmt.Errorf("inspect namespace mount targets: %w", err)
+	}
+	defer unix.Close(dir)
+	target, err := namespaceFile(dir, ns.Name)
+	if err != nil {
+		return err
+	}
+	if ns.Release != nil {
+		if r.State != "releasing" || *ns.Release != target {
+			return fmt.Errorf("namespace release target %s changed", ns.Name)
+		}
+		return nil
+	}
+	r.State = "releasing"
+	ns.Release = &target
+	return writeRecord(r)
+}
+
+func checkDetachedTarget(r *record, ns namespace) error {
+	return validateDetachedFile(r, ns, filepath.Join(namespaceRoot, ns.Name))
+}
+
+func validateDetachedFile(r *record, ns namespace, path string) error {
+	if r.State != "releasing" || ns.Release == nil {
+		return fmt.Errorf("missing release intent for namespace %s", ns.Name)
+	}
+	current, err := namespaceFile(unix.AT_FDCWD, path)
+	if err != nil {
+		return err
+	}
+	if current != *ns.Release {
+		return fmt.Errorf("namespace release target %s changed", ns.Name)
+	}
+	return nil
+}
+
+func releaseNamespace(r *record, ns *namespace) error {
+	if err := beginNamespaceRelease(r, ns); err != nil {
+		return err
+	}
+	if err := checkNamespacePin(*ns); err != nil {
+		return err
+	}
+	path := filepath.Join(namespaceRoot, ns.Name)
+	if err := unix.Unmount(path, unix.UMOUNT_NOFOLLOW); err != nil {
+		return fmt.Errorf("unmount namespace %s: %w", ns.Name, err)
+	}
+	if err := checkDetachedTarget(r, *ns); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }

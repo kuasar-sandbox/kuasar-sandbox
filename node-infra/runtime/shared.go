@@ -7,7 +7,6 @@ import (
 	"net"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"github.com/vishvananda/netlink"
@@ -127,11 +126,7 @@ func sameTransit(a, b *record) bool {
 
 // Repeat the original selection immediately before the network unit
 // starts the switch. Only auto mode includes newly added addresses.
-func verifySelection(s *sharedTransit, paths []string) error {
-	cfg, err := vswitch.LoadConfigFile(strings.Join(paths, ":"))
-	if err != nil {
-		return err
-	}
+func verifySelection(s *sharedTransit, cfg *vswitch.Config) error {
 	current, err := inspectShared(s.Name, cfg.TransitAddr)
 	if err != nil {
 		return err

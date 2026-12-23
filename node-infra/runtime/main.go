@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -34,18 +35,22 @@ const (
 )
 
 type namespace struct {
-	Name        string `json:"name"`
-	Inode       uint64 `json:"inode"`
-	Device      uint64 `json:"device,omitempty"`
-	External    bool   `json:"external,omitempty"`
-	InputInode  uint64 `json:"input_inode,omitempty"`
-	InputDevice uint64 `json:"input_device,omitempty"`
+	Release     *namespaceTarget `json:"release_target,omitempty"`
+	Name        string           `json:"name"`
+	Inode       uint64           `json:"inode"`
+	Device      uint64           `json:"device,omitempty"`
+	External    bool             `json:"external,omitempty"`
+	InputInode  uint64           `json:"input_inode,omitempty"`
+	InputDevice uint64           `json:"input_device,omitempty"`
 }
 
 type transit struct {
 	Name            string `json:"name"`
 	MAC             string `json:"mac,omitempty"`
 	OriginalIfindex int    `json:"original_ifindex,omitempty"`
+	// Only a new, dedicated device can be pending. Old journals and
+	// devices already handed off require full return verification.
+	Pending bool `json:"handoff_pending,omitempty"`
 }
 
 type management struct {
@@ -59,6 +64,9 @@ type management struct {
 // Record is also the read-only describe output. It is written before namespace
 // creation or transit handoff, and survives destruction of the container layer.
 type record struct {
+	// Only fresh deployment descriptions carry this parsed snapshot.
+	// Never serialize it into the recovery journal.
+	config         *vswitch.Config
 	Egress         *egressRecord  `json:"egress,omitempty"`
 	Schema         int            `json:"schema"`
 	Generation     string         `json:"generation,omitempty"`
@@ -87,7 +95,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: node-infra-runtime describe|prepare|ready|cleanup [--config PATH[:PATH...]] [--force]")
+		return errors.New("usage: node-infra-runtime describe|prepare|check|activate|ready|cleanup [--config PATH[:PATH...]] [--force]")
 	}
 	command := args[0]
 	if command == "check-cleanup-dir" {
@@ -101,6 +109,8 @@ func run(args []string) error {
 	force := flags.Bool("force", false, "cleanup after the instance and all consumers have ended")
 	timeout := flags.Duration("timeout", 120*time.Second, "readiness timeout")
 	expected := flags.String("expected-config-sha256", "", "deployment digest from host preflight")
+	expectedInputs := flags.String("expected-inputs", "", "external namespace identities from host preflight")
+	expectedTransit := flags.String("expected-transit", "", "dedicated transit ifindex/MAC from host preflight")
 	retained := flags.Bool("retain-handles", false, "retain prepared handles for outer recovery")
 	internal := flags.Bool("internal", false, "normal in-container lifecycle cleanup")
 	primary := flags.Uint64("primary-netns-inode", 0, "expected host preparation namespace")
@@ -119,8 +129,8 @@ func run(args []string) error {
 	if command == "prepare" && *primary != 0 && *expected == "" {
 		return errors.New("host preparation requires the preflight configuration digest")
 	}
-	if *expected != "" && command != "prepare" {
-		return errors.New("--expected-config-sha256 is valid only for prepare")
+	if (*expected != "" || *expectedTransit != "" || *expectedInputs != "") && command != "prepare" {
+		return errors.New("--expected-config-sha256, --expected-transit and --expected-inputs are valid only for prepare")
 	}
 	if *force && command != "cleanup" {
 		return errors.New("--force is valid only for cleanup")
@@ -151,9 +161,13 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if command == "check" {
-		return checkConfiguration(*config, false)
+		r, err := readRecord()
+		if err != nil {
+			return err
+		}
+		return checkConfiguration(r, *config, false)
 	}
-	if command != "prepare" && command != "ready" && command != "cleanup" {
+	if command != "prepare" && command != "activate" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
 	}
 	if os.Geteuid() != 0 {
@@ -173,7 +187,22 @@ func run(args []string) error {
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 	switch command {
 	case "prepare":
-		return prepare(*config, *retained, *expected)
+		return prepare(*config, *retained, *expected, *expectedTransit, *expectedInputs)
+	case "activate":
+		// The switch service commits the first handoff under the cleanup
+		// lock. Ordinary checks by other services remain read-only.
+		r, err := readRecord()
+		if err != nil {
+			return err
+		}
+		if err := checkConfiguration(r, *config, r.Transit.Pending); err != nil {
+			return err
+		}
+		if r.Transit.Pending {
+			r.Transit.Pending = false
+			return writeRecord(r)
+		}
+		return nil
 	case "ready":
 		return ready(*timeout)
 	case "cleanup":
@@ -192,12 +221,31 @@ func configPaths(explicit string) ([]string, error) {
 		}
 		return paths, nil
 	}
-	fragments, err := filepath.Glob("/etc/connector-vswitch/conf.d/*.yaml")
-	if err != nil {
+	return nativeConfigPaths("/etc/connector-vswitch")
+}
+
+// Match the service's LC_ALL=C, non-dotglob conf.d/*.yaml list. Refuse
+// ambiguous path separators before handing any list to connector-ctl.
+func nativeConfigPaths(root string) ([]string, error) {
+	paths := []string{filepath.Join(root, "vswitch.yaml")}
+	dir := filepath.Join(root, "conf.d")
+	entries, err := os.ReadDir(dir) // sorted by filename
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	sort.Strings(fragments)
-	return append([]string{"/etc/connector-vswitch/vswitch.yaml"}, fragments...), nil
+	for _, entry := range entries {
+		n := entry.Name()
+		if strings.HasPrefix(n, ".") || !strings.HasSuffix(n, ".yaml") {
+			continue
+		}
+		path := filepath.Join(dir, n)
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || strings.Contains(n, ":") {
+			return nil, fmt.Errorf("invalid configuration path: %s", path)
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
 }
 
 func safeName(name string) error {
@@ -218,7 +266,18 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	}
 	// Use the selected Connector revision's parser, including its defaulting,
 	// JSON/YAML compatibility and ordered overlay semantics.
-	cfg, err := vswitch.LoadConfigFile(strings.Join(paths, ":"))
+	hash := sha256.New()
+	cfg, err := vswitch.LoadConfigFileWithReader(strings.Join(paths, ":"), func(path string) ([]byte, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		hash.Write([]byte(path))
+		hash.Write([]byte{0})
+		hash.Write(data)
+		hash.Write([]byte{0})
+		return data, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +290,7 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	if err := safeName(cfg.Name); err != nil {
 		return nil, err
 	}
-	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths}
+	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths, config: cfg}
 	if cfg.TransitDevMode == "shared" {
 		r.Schema = 3
 		r.Transit = transit{}
@@ -297,17 +356,6 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 			return nil, err
 		}
 	}
-	hash := sha256.New()
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		hash.Write([]byte(path))
-		hash.Write([]byte{0})
-		hash.Write(data)
-		hash.Write([]byte{0})
-	}
 	if r.Egress != nil {
 		data, _ := json.Marshal(r.Egress)
 		hash.Write(data)
@@ -367,11 +415,7 @@ func readRecord() (*record, error) {
 	return &r, nil
 }
 
-func checkConfiguration(explicit string, beforeActivation bool) error {
-	r, err := readRecord()
-	if err != nil {
-		return err
-	}
+func checkConfiguration(r *record, explicit string, beforeActivation bool) error {
 	if err := validateOwnership(r, false); err != nil {
 		return err
 	}
@@ -381,6 +425,9 @@ func checkConfiguration(explicit string, beforeActivation bool) error {
 	wanted, err := describeDeployment(explicit, true)
 	if err != nil {
 		return err
+	}
+	if beforeActivation && wanted.ConfigSHA256 != r.ConfigSHA256 {
+		return errors.New("configuration changed after host preparation")
 	}
 	if !sameEgress(r.Egress, wanted.Egress) {
 		return errors.New("Egress deployment identities changed; replace the instance after cleanup")
@@ -420,7 +467,7 @@ func checkConfiguration(explicit string, beforeActivation bool) error {
 	}
 	if r.Shared != nil {
 		if beforeActivation {
-			return verifySelection(r.Shared, wanted.ConfigPaths)
+			return verifySelection(r.Shared, wanted.config)
 		}
 		return checkActiveTransit(r, false)
 	}
@@ -494,20 +541,59 @@ func describeForPrepare(explicit, expected string) (*record, error) {
 	return r, nil
 }
 
-func prepare(explicit string, retained bool, expected string) error {
+func checkTransitHandoff(r *record, expected string) error {
+	if r.Transit.Name == "" || localEgress(r) {
+		if expected != "" {
+			return errors.New("unexpected dedicated transit identity")
+		}
+		return nil
+	}
+	if r.Transit.OriginalIfindex <= 0 || r.Transit.MAC == "" || expected != fmt.Sprintf("%d/%s", r.Transit.OriginalIfindex, r.Transit.MAC) {
+		return fmt.Errorf("dedicated transit %s changed since preflight", r.Transit.Name)
+	}
+	return nil
+}
+
+func checkInputHandoff(r *record, raw string) error {
+	expected := map[string][2]uint64{}
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &expected); err != nil || expected == nil {
+			return errors.New("invalid external namespace expectations")
+		}
+	}
+	actual := map[string][2]uint64{}
+	for _, ns := range r.Namespaces {
+		if ns.External {
+			if ns.InputDevice == 0 || ns.InputInode == 0 {
+				return fmt.Errorf("missing external namespace identity for %s", ns.Name)
+			}
+			actual[ns.Name] = [2]uint64{ns.InputDevice, ns.InputInode}
+		}
+	}
+	if !maps.Equal(actual, expected) {
+		return errors.New("external namespace inputs changed since preflight")
+	}
+	return nil
+}
+
+func prepare(explicit string, retained bool, expected, expectedTransit, expectedInputs string) error {
 	old, err := readRecord()
 	if err == nil && old.State != "cleaned" {
 		// Host preparation pins namespaces before PID 1 starts. The system
 		// container only verifies that exact generation and configuration.
 		if old.State == "prepared" {
-			wanted, err := describeForPrepare(explicit, expected)
-			if err != nil {
-				return err
-			}
-			if old.ConfigSHA256 != wanted.ConfigSHA256 {
+			if expected != "" && old.ConfigSHA256 != expected {
 				return errors.New("configuration changed after host preparation")
 			}
-			return checkConfiguration(explicit, true)
+			if expected != "" || expectedTransit != "" || expectedInputs != "" {
+				if err := checkInputHandoff(old, expectedInputs); err != nil {
+					return err
+				}
+				if err := checkTransitHandoff(old, expectedTransit); err != nil {
+					return err
+				}
+			}
+			return checkConfiguration(old, explicit, true)
 		}
 		return errors.New("previous Connector generation needs cleanup before preparation")
 	}
@@ -548,9 +634,6 @@ func prepare(explicit string, retained bool, expected string) error {
 	if err := os.MkdirAll(namespaceRoot, 0755); err != nil {
 		return err
 	}
-	if err := externalInputs(r); err != nil {
-		return err
-	}
 	for _, ns := range r.Namespaces {
 		if _, err := os.Lstat(filepath.Join(namespaceRoot, ns.Name)); err == nil {
 			return fmt.Errorf("namespace pin %s already exists; recover it before preparation", ns.Name)
@@ -576,6 +659,15 @@ func prepare(explicit string, retained bool, expected string) error {
 		r.Transit.MAC, r.Transit.OriginalIfindex = link.Attrs().HardwareAddr.String(), link.Attrs().Index
 		if r.Transit.MAC == "" {
 			return errors.New("transit has no stable hardware address for recovery")
+		}
+		r.Transit.Pending = true
+	}
+	if expected != "" || expectedTransit != "" || expectedInputs != "" {
+		if err := checkInputHandoff(r, expectedInputs); err != nil {
+			return err
+		}
+		if err := checkTransitHandoff(r, expectedTransit); err != nil {
+			return err
 		}
 	}
 	r.Retained = retained
@@ -627,6 +719,16 @@ func prepare(explicit string, retained bool, expected string) error {
 	return writeRecord(r)
 }
 
+func checkSwitchCapacity(status *vswitch.StatusOutput) error {
+	if err := switchReady(status); err != nil {
+		return err
+	}
+	if status.PortsAvailable == 0 && status.PortsUsed == 0 {
+		return errors.New("switch has no provisioned capacity")
+	}
+	return nil
+}
+
 func ready(timeout time.Duration) error {
 	if timeout <= 0 {
 		return errors.New("readiness timeout must be positive")
@@ -641,27 +743,18 @@ func ready(timeout time.Duration) error {
 	if r.State != "prepared" && r.State != "running" {
 		return fmt.Errorf("unexpected state %s", r.State)
 	}
+	if r.Transit.Pending {
+		return errors.New("dedicated transit handoff has not started")
+	}
 	deadline := time.Now().Add(timeout)
-	var last error
+	var last, readErr error
 	for time.Now().Before(deadline) {
 		out, err := exec.Command(connector, "vswitch", "status", "--", r.SwitchName).Output()
 		if err == nil {
-			var status struct {
-				PortsAvailable uint32 `json:"ports_available"`
-				PortsUsed      uint32 `json:"ports_used"`
-				Conditions     []struct {
-					Type   string `json:"type"`
-					Status string `json:"status"`
-				} `json:"conditions"`
-			}
+			var status vswitch.StatusOutput
 			if err = json.Unmarshal(out, &status); err == nil {
-				healthy := false
-				for _, c := range status.Conditions {
-					if c.Type == "Ready" && c.Status == "True" {
-						healthy = true
-					}
-				}
-				if healthy && status.PortsAvailable+status.PortsUsed > 0 {
+				last = checkSwitchCapacity(&status)
+				if last == nil {
 					if err := sharedReady(r); err != nil {
 						return err
 					}
@@ -705,11 +798,18 @@ func ready(timeout time.Duration) error {
 					r.State = "running"
 					return writeRecord(r)
 				}
-				err = errors.New("switch is not healthy or has no provisioned capacity")
 			}
 		}
-		last = err
+		if err != nil {
+			readErr = err
+		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	if last == nil {
+		last = readErr
+	}
+	if last == nil {
+		last = errors.New("no switch status received")
 	}
 	return fmt.Errorf("Connector readiness timeout: %w", last)
 }
@@ -733,31 +833,42 @@ func legacyConsumersGone() error {
 
 func validateNamespaces(r *record) error {
 	for _, ns := range r.Namespaces {
-		value, err := inode(filepath.Join(namespaceRoot, ns.Name))
+		path := filepath.Join(namespaceRoot, ns.Name)
+		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if r.Schema >= 2 && (ns.Inode != 0 || ns.External) {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("invalid namespace target %s", ns.Name)
+		}
+		if r.Schema >= 2 {
 			var fs unix.Statfs_t
-			if err := unix.Statfs(filepath.Join(namespaceRoot, ns.Name), &fs); err != nil {
+			if err := unix.Statfs(path, &fs); err != nil {
 				return err
 			}
-			if ns.Inode == 0 && fs.Type != unix.NSFS_MAGIC {
-				continue
-			} // reserved mount target before bind
-			dev, ino, err := namespaceIdentity(filepath.Join(namespaceRoot, ns.Name))
-			if err != nil {
+			if fs.Type != unix.NSFS_MAGIC {
+				if ns.Release != nil {
+					if err := checkDetachedTarget(r, ns); err != nil {
+						return err
+					}
+					continue
+				}
+				if ns.Inode == 0 && r.State == "preparing" && info.Size() == 0 {
+					continue
+				}
+				return fmt.Errorf("namespace %s is not an nsfs handle", ns.Name)
+			}
+			if err := checkNamespacePin(ns); err != nil {
 				return err
 			}
-			if ns.External && (dev != ns.InputDevice || ino != ns.InputInode) {
-				return fmt.Errorf("external namespace %s changed", ns.Name)
-			}
-			if ns.Inode != 0 && (dev != ns.Device || ino != ns.Inode) {
-				return fmt.Errorf("namespace %s changed", ns.Name)
-			}
+			continue
+		}
+		value, err := inode(path)
+		if err != nil {
+			return err
 		}
 		// Inode zero records a crash between creating the run-owned namespace
 		// and persisting its inode. Its name was reserved in the private pin
@@ -802,6 +913,15 @@ func lookupTransit(r *record) (netlink.Link, netlink.Link, *netlink.Handle, erro
 	return main, old, h, nil
 }
 
+func (t transit) checkPending(link netlink.Link) error {
+	if link == nil || t.OriginalIfindex <= 0 || link.Attrs().Index != t.OriginalIfindex ||
+		link.Attrs().Name != t.Name || t.MAC == "" ||
+		link.Attrs().HardwareAddr.String() != t.MAC || link.Attrs().Flags&net.FlagUp != 0 {
+		return fmt.Errorf("dedicated transit %s changed or is UP before handoff", t.Name)
+	}
+	return nil
+}
+
 func verifyTransit(r *record, restore bool) error {
 	if r.Shared != nil {
 		if restore {
@@ -812,7 +932,9 @@ func verifyTransit(r *record, restore bool) error {
 	if localEgress(r) {
 		return verifyEgressLink(r)
 	}
-	if r.Transit.Name == "" {
+	// Cleanup checks the return both before and after releasing namespace
+	// pins. Neither check may touch a device the service never took.
+	if r.Transit.Name == "" || (restore && r.Transit.Pending) {
 		return nil
 	}
 	main, old, handle, err := lookupTransit(r)
@@ -821,6 +943,12 @@ func verifyTransit(r *record, restore bool) error {
 	}
 	if handle != nil {
 		defer handle.Close()
+	}
+	if r.Transit.Pending {
+		if old != nil {
+			return errors.New("switch namespace already contains the pending transit name")
+		}
+		return r.Transit.checkPending(main)
 	}
 	if old != nil {
 		if old.Attrs().HardwareAddr.String() != r.Transit.MAC {
@@ -898,7 +1026,7 @@ func cleanup(force, internal bool) error {
 	// Remove it before native Stop or transit/peer lookup tries to enter it.
 	// validateNamespaces and the boot/generation owner guard run first.
 	for _, ns := range r.Namespaces {
-		if ns.Inode != 0 {
+		if ns.Inode != 0 && ns.Release == nil {
 			continue
 		}
 		path := filepath.Join(namespaceRoot, ns.Name)
@@ -909,6 +1037,11 @@ func cleanup(force, internal bool) error {
 			return err
 		}
 		if fs.Type != unix.NSFS_MAGIC {
+			if ns.Release != nil {
+				if err := checkDetachedTarget(r, ns); err != nil {
+					return err
+				}
+			}
 			info, err := os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
 				return fmt.Errorf("invalid reserved namespace target %s", path)
@@ -921,7 +1054,9 @@ func cleanup(force, internal bool) error {
 	// Reject return conflicts before native Stop changes any port state.
 	// A missing or replaced borrowed device cannot be restored. Stop
 	// only the private resources recorded by Connector in this case.
-	if r.Shared == nil {
+	// Before service authorization we own only the private resources.
+	// The primary device may already have been replaced by its owner.
+	if r.Shared == nil && !r.Transit.Pending {
 		if err := verifyTransit(r, false); err != nil {
 			return err
 		}
@@ -976,14 +1111,11 @@ func cleanup(force, internal bool) error {
 		} else if err != nil {
 			return err
 		}
-		var fs unix.Statfs_t
-		if r.Namespaces[i].Inode == 0 && unix.Statfs(filepath.Join(namespaceRoot, name), &fs) == nil && fs.Type != unix.NSFS_MAGIC {
-			if err := os.Remove(filepath.Join(namespaceRoot, name)); err != nil {
+		if r.Schema >= 2 {
+			if err := releaseNamespace(r, &r.Namespaces[i]); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := execute("ip", "netns", "delete", name); err != nil {
+		} else if err := execute("ip", "netns", "delete", name); err != nil {
 			return err
 		}
 		if _, err := os.Lstat(filepath.Join(namespaceRoot, name)); !errors.Is(err, os.ErrNotExist) {

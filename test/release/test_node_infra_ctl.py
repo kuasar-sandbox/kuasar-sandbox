@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import types
@@ -182,7 +183,8 @@ class DeploymentTests(unittest.TestCase):
         for adapter in (ctl.Instance, ctl.DockerInstance):
             node = adapter(adapter.__name__.lower())
             node.directory.mkdir(parents=True, exist_ok=True)
-            descriptor = {}
+            descriptor = {'transit': {'name': 'net1'}}
+            transit = {'ifname': 'net2', 'address': '02:00:00:00:00:01', 'ifindex': 42}
             selected = {'netns': '/proc/self/ns/net', 'network': 'host', 'volumes': []}
             installed = dict(owner='test', image='image', tool='helper', container_id='test', daemon='local')
 
@@ -190,7 +192,7 @@ class DeploymentTests(unittest.TestCase):
                 if path.name == 'primary':
                     applied['primary_inode'] = path.stat().st_ino
 
-            with self.subTest(runtime=node.runtime), patch.object(node, 'check', return_value=(selected, descriptor, None)), \
+            with self.subTest(runtime=node.runtime), patch.object(node, 'check', return_value=(selected, descriptor, transit)), \
                     patch.object(node, 'installed', return_value=installed), patch.object(node, 'group', return_value='test'), \
                     patch.object(node, 'initial_handles', return_value={}), patch.object(node, 'create_mount', side_effect=mount), \
                     patch.object(ctl, 'private_directory', side_effect=lambda p: p.mkdir(parents=True, exist_ok=True)), \
@@ -200,12 +202,148 @@ class DeploymentTests(unittest.TestCase):
                 helper.assert_not_called()
                 self.assertFalse(node.applied.exists())
                 descriptor['config_sha256'] = 'a' * 64
+                with self.assertRaisesRegex(ValueError, 'dedicated transit identity'):
+                    node.prepare()
+                helper.assert_not_called()
+                self.assertFalse(node.applied.exists())
+                descriptor['namespaces'] = [dict(name='mgmt', external=True, input_device=7, input_inode=23)]
+                transit['ifname'] = 'net1'
+
                 selected['primary_inode'] = Path('/proc/self/ns/net').stat().st_ino
                 with self.assertRaisesRegex(ValueError, 'changed since preflight'):
                     node.prepare()
                 self.assertIn('--expected-config-sha256=' + descriptor['config_sha256'], helper.call_args.args)
+                self.assertIn('--expected-transit=42/02:00:00:00:00:01', helper.call_args.args)
+                self.assertIn('--expected-inputs={"mgmt":[7,23]}', helper.call_args.args)
+                self.assertFalse(ctl.json_file(node.applied)['transit_handoff'])
                 self.assertFalse(node.connector.exists())
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+
+    def test_prepare_receipt_matches_handoff(self):
+        external = dict(name='gw', external=True, input_device=7, input_inode=23)
+        descriptor = dict(config_sha256='a' * 64, namespaces=[external])
+        applied = dict(descriptor=descriptor, transit=dict(ifname='net1', ifindex=42, address='02:00:00:00:00:01'))
+        record = dict(descriptor, state='prepared', transit=dict(name='net1', original_ifindex=42, mac='02:00:00:00:00:01'),
+                      namespaces=[dict(external, device=7, inode=23)])
+        ctl.check_prepared_inputs(applied, record)
+        with self.assertRaisesRegex(ValueError, 'namespace inventory'):
+            ctl.check_prepared_inputs(applied, dict(record, namespaces=[]))
+        with self.assertRaisesRegex(ValueError, 'has not prepared'):
+            ctl.check_prepared_inputs(applied, dict(record, state='preparing'))
+        for field, value in [('original_ifindex', 43), ('name', 'net2'), ('mac', '02:00:00:00:00:02')]:
+            with self.assertRaisesRegex(ValueError, 'dedicated transit changed'):
+                ctl.check_prepared_inputs(applied, dict(record, transit={**record['transit'], field: value}))
+        for field in ('input_device', 'input_inode', 'device', 'inode'):
+            with self.assertRaisesRegex(ValueError, 'external namespace'):
+                ctl.check_prepared_inputs(applied, dict(record, namespaces=[{**record['namespaces'][0], field: 100}]))
+
+    def test_transit_cleanup_receipt(self):
+        applied = dict(transit_generation='g1')
+        record = dict(generation='g1', state='cleaned', transit=dict(handoff_pending=True))
+        self.assertTrue(ctl.transit_never_activated(applied, record))
+        self.assertFalse(ctl.transit_never_activated({}, record))
+        for update in (dict(generation='g2'), dict(state='prepared'), dict(transit={}),
+                       dict(transit=dict(handoff_pending=False))):
+            self.assertFalse(ctl.transit_never_activated(applied, {**record, **update}))
+
+    def test_rejection_before_transit_handoff(self):
+        for prepared in (False, True):
+            self.verify_pending_release(prepared)
+
+    def verify_pending_release(self, prepared):
+        for runtime in (ctl.Instance, ctl.DockerInstance):
+            node = runtime(runtime.__name__.lower())
+            primary = node.run / 'primary'
+            ctl.save(node.run / 'owner.json', dict(owner='ours', generation='g1'))
+            primary.touch()
+            mounts = {str(primary): dict(type='nsfs', id='1')}
+            applied = dict(state='preparing', owner='ours', generation='g1', runtime=node.runtime,
+                           boot_id=ctl.boot_id(), tool=str(Path(ctl.__file__).resolve()), mounts=mounts,
+                           primary_inode=primary.stat().st_ino, transit_handoff=False,
+                           transit=dict(ifname='old', address='02:00:00:00:00:01'))
+            if prepared:
+                applied.update(state='prepared', image='pinned', transit_handoff=True, transit_generation='inner')
+                ctl.save(node.connector, dict(state='cleaned', generation='inner', transit=dict(handoff_pending=True)))
+            ctl.save(node.applied, applied)
+            interrupted = False
+
+            def command(*args):
+                nonlocal interrupted
+                self.assertEqual(args[0], 'umount')
+                if not interrupted:
+                    interrupted = True
+                    raise ValueError('interrupted unmount')
+                mounts.pop(str(args[1]))
+
+            with self.subTest(runtime=node.runtime, prepared=prepared), patch.object(node, 'installed', return_value={'owner': 'ours'}), \
+                    patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                    patch.object(node, 'run_helper'), patch.object(node, 'inspect', return_value=True), \
+                    patch.object(ctl, 'run', side_effect=command), \
+                    patch.object(ctl, 'mount_at', side_effect=lambda p: mounts.get(str(p), {})):
+                with self.assertRaisesRegex(ValueError, 'interrupted unmount'):
+                    node.recover()
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'releasing')
+                self.assertFalse(ctl.json_file(node.applied)['transit_handoff'])
+                node.recover()
+                node.recover()
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+                self.assertFalse(node.run.exists())
+
+    def test_interrupted_runtime_owner_publication(self):
+        for runtime in (ctl.Instance, ctl.DockerInstance):
+            for step in ('before', 'staged', 'published', 'unknown'):
+                with self.subTest(runtime=runtime.runtime, step=step):
+                    self.interrupt_owner(runtime, step)
+
+    def interrupt_owner(self, runtime, step):
+        node = runtime(runtime.runtime + '-' + step)
+        node.directory.mkdir(parents=True)
+        node.run.mkdir(parents=True)
+        if runtime is ctl.DockerInstance:
+            for name in ('bpf', 'netns'):
+                (node.run / name).mkdir()
+        installed = dict(owner='test', tool=str(Path(ctl.__file__).resolve()),
+                         daemon='local', container_id='test', image='image')
+        selected = dict(netns='/proc/self/ns/net', primary_inode=1, network='host', volumes=[])
+        descriptor = {'config_sha256': 'a' * 64}
+        replace = os.replace
+
+        def interrupt(src, dst):
+            if dst == node.applied and step == 'before':
+                replace(src, dst)
+                os._exit(41)
+            if dst == node.run / 'owner.json':
+                if step == 'published':
+                    replace(src, dst)
+                os._exit(41)
+            replace(src, dst)
+
+        with patch.object(node, 'check', return_value=(selected, descriptor, None)), \
+                patch.object(node, 'installed', return_value=installed), patch.object(node, 'group', return_value='test'), \
+                patch.object(ctl, 'private_directory', side_effect=lambda p: p.mkdir(parents=True, exist_ok=True)), \
+                patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                patch.object(ctl, 'mount_at', return_value={}), patch.object(ctl, 'run') as command:
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    with patch.object(ctl.os, 'replace', side_effect=interrupt):
+                        node.prepare()
+                finally:
+                    os._exit(42)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 41)
+            self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+            if step == 'unknown':
+                foreign = node.run / '.owner.jsonunknown'
+                foreign.write_text('unrelated')
+                with self.assertRaisesRegex(ValueError, 'unowned'):
+                    node.recover()
+                self.assertEqual(foreign.read_text(), 'unrelated')
+                foreign.unlink()
+            node.recover()
+            node.recover()
+            self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+            self.assertFalse(node.run.exists())
+            command.assert_not_called()
 
     def test_private_shared_gateway_journal_before_prepare(self):
         self.node.recovery.mkdir()
