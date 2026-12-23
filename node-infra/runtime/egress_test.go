@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kuasar-sandbox/connector/pkg/egress"
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"golang.org/x/sys/unix"
 )
@@ -122,7 +123,7 @@ routes:
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%+v: got %v", tc, err)
 			}
-		} else if err != nil || g.Link == nil || g.Link.MTU != tc.mtu {
+		} else if err != nil || g.Link == nil || !g.AutoTransit || g.Link.MTU != tc.mtu {
 			t.Errorf("%+v: got %+v, %v", tc, g, err)
 		}
 	}
@@ -142,6 +143,83 @@ routes:
 		g, err := describeEgress(r, sw, false)
 		if tc.want == "" && (err != nil || g.Link == nil) || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestLocalEgressRequiresSwitchReady(t *testing.T) {
+	link := egress.LinkStatus{PairValid: true, SwitchRunning: true}
+	for _, state := range []string{"True", "False", "Unknown", "", "True"} {
+		link.SwitchConditions = nil
+		if state != "" {
+			link.SwitchConditions = []vswitch.Condition{{Type: vswitch.ConditionReady, Status: state}}
+		}
+		if err := localSwitchReady(link); (err == nil) != (state == "True") {
+			t.Errorf("%q: %v", state, err)
+		}
+	}
+	link.PairValid = false
+	if localSwitchReady(link) == nil {
+		t.Error("ready switch bypassed pair check")
+	}
+	link.PairValid = true
+	link.SwitchConditions = []vswitch.Condition{{Type: vswitch.ConditionReady, Status: vswitch.ConditionFalse},
+		{Type: vswitch.ConditionTransitDeviceReady, Status: vswitch.ConditionFalse, Reason: "TCFilterMissing"}}
+	if err := localSwitchReady(link); err == nil || !strings.Contains(err.Error(), "TransitDeviceReady=False") || !strings.Contains(err.Error(), "TCFilterMissing") {
+		t.Fatalf("lost the failed condition: %v", err)
+	}
+}
+
+func TestLocalReceiverLease(t *testing.T) {
+	var absent *receiverLease
+	if absent.check("missing") == nil {
+		t.Fatal("accepted missing confirmation")
+	}
+	rejected := receiverLease{Error: "incompatible attachment"}
+	if err := rejected.check("missing"); err == nil || !strings.Contains(err.Error(), rejected.Error) {
+		t.Fatal(err)
+	}
+	meta := &vswitch.SwitchMetadata{TransitDevAddr: "198.18.0.2/24", TransitDevNexthop: "198.18.0.1"}
+	for _, tc := range []struct {
+		addr, hop string
+		ok        bool
+	}{
+		{"198.18.0.2/24", "198.18.0.1", true},
+		{"198.18.0.3/24", "198.18.0.1", false},
+		{"198.18.0.2/24", "198.18.0.4", false},
+		{"", "", false},
+	} {
+		lease := receiverLease{Address: tc.addr, NextHop: tc.hop}
+		if err := lease.match(meta); (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestGatewayMountDoesNotCreatePaths(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "new", "gateway")
+	if err := checkGatewayMounts(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Dir(dir)); !os.IsNotExist(err) {
+		t.Fatal("created the planned runtime directory")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(dir, "owner.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkGatewayMounts(dir); err == nil {
+		t.Fatal("accepted a symlink lock")
+	}
+	// sysfs may be writable on development machines. A read-only mount
+	// must also reject missing descendants without probing by creation.
+	var fs unix.Statfs_t
+	if unix.Statfs("/sys", &fs) == nil && fs.Flags&unix.ST_RDONLY != 0 {
+		if err := checkGatewayMounts("/sys/node-infra-missing/gateway"); err == nil || !strings.Contains(err.Error(), "read-only") {
+			t.Fatal(err)
 		}
 	}
 }

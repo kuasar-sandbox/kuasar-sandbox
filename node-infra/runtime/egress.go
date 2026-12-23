@@ -20,6 +20,7 @@ import (
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
 	"github.com/vishvananda/netlink"
 	"github.com/vishvananda/netns"
+	"golang.org/x/sys/unix"
 )
 
 var egressConfigPath = "/etc/connector-egress/gateway.yaml"
@@ -30,6 +31,7 @@ type egressRecord struct {
 	SharedInterfaces []string    `json:"shared_interfaces,omitempty"`
 	RuntimeDir       string      `json:"runtime_dir"`
 	Link             *egressLink `json:"link,omitempty"`
+	AutoTransit      bool        `json:"auto_transit,omitempty"`
 }
 
 // These files may not exist when the deployment preflight runs.
@@ -116,6 +118,47 @@ func runtimeBlocker(root, dir, state string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Probe the effective mount without creating anything. A writable
+// submount may sit below a read-only parent. The lock itself can also
+// be a separate bind mount.
+func checkGatewayMount(path string) error {
+	for {
+		var fs unix.Statfs_t
+		err := unix.Statfs(path, &fs)
+		if errors.Is(err, unix.ENOENT) && path != "/" {
+			path = filepath.Dir(path)
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("Egress mount %s: %w", path, err)
+		}
+		if fs.Flags&unix.ST_RDONLY != 0 {
+			return fmt.Errorf("Egress path %s is on a read-only mount", path)
+		}
+		return nil
+	}
+}
+
+// Only the deployment view includes the actual runtime mounts.
+// Outer cleanup probes its independent image view by opening the lock.
+func checkGatewayMounts(dir string) error {
+	if err := checkGatewayMount(dir); err != nil {
+		return err
+	}
+	lock := filepath.Join(dir, "owner.lock")
+	if info, err := os.Lstat(lock); err == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("Egress owner.lock must be a regular file")
+		}
+		if err := checkGatewayMount(lock); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func validateGatewayPaths(root, dir string, link *egressLink) error {
@@ -250,6 +293,7 @@ func describeEgress(r *record, sw *vswitch.Config, active bool) (*egressRecord, 
 	if err != nil {
 		return nil, err
 	}
+	result.AutoTransit = sw.TransitAddrAuto
 	receiver := egress.LocalReceiver{Link: *result.Link, Switch: sw}
 	validate := receiver.Validate
 	if active {
@@ -511,11 +555,64 @@ func verifyEgressLink(r *record) error {
 	}
 	return nil
 }
+
+type receiverLease struct {
+	Address string `json:"address"`
+	NextHop string `json:"next_hop"`
+	Error   string `json:"error"`
+}
+
+func localSwitchReady(link egress.LinkStatus) error {
+	if !link.PairValid || !link.SwitchRunning || link.RecoveryRequired {
+		return errors.New("local Egress wiring requires recovery")
+	}
+	status := vswitch.StatusOutput{Conditions: link.SwitchConditions}
+	if !status.IsReady() {
+		reasons := status.GetNotReadyReasons()
+		if reasons == "" {
+			reasons = "Ready=True not reported"
+		}
+		for _, c := range link.SwitchConditions {
+			if c.Status != vswitch.ConditionTrue && c.Reason != "" {
+				reasons += fmt.Sprintf(" (%s: %s)", c.Type, c.Reason)
+			}
+		}
+		return fmt.Errorf("local Egress switch not ready: %s", reasons)
+	}
+	return nil
+}
+
+// Compare the accepted Gateway generation with the lease currently
+// pinned by the switch. A rejected reload leaves unaccepted rules on
+// disk, and a recent status can still describe a previous switch.
+func (lease *receiverLease) check(name string) error {
+	if lease == nil {
+		return errors.New("Gateway has not confirmed the local Egress lease")
+	}
+	if lease.Error != "" {
+		return fmt.Errorf("local Egress lease: %s", lease.Error)
+	}
+	sw, err := vswitch.Open(name)
+	if err != nil {
+		return err
+	}
+	defer sw.Close()
+	return lease.match(sw.Metadata())
+}
+
+func (lease *receiverLease) match(meta *vswitch.SwitchMetadata) error {
+	if lease.Address == "" || lease.NextHop == "" || lease.Address != meta.TransitDevAddrStr() || lease.NextHop != meta.TransitDevNexthopStr() {
+		return errors.New("Gateway confirmation does not match the current local Egress lease")
+	}
+	return nil
+}
+
 func egressReady(r *record) error {
 	if r.Egress == nil {
 		return nil
 	}
 	var status struct {
+		Lease      *receiverLease              `json:"local_receiver_lease"`
 		PID        int                         `json:"pid"`
 		NativePID  int                         `json:"native_pid"`
 		Generation uint64                      `json:"configuration_generation"`
@@ -579,8 +676,11 @@ func egressReady(r *record) error {
 		if err != nil {
 			return err
 		}
-		if !link.PairValid || !link.SwitchRunning || link.RecoveryRequired {
-			return errors.New("local Egress wiring requires recovery")
+		if err := localSwitchReady(link); err != nil {
+			return err
+		}
+		if r.Egress.AutoTransit || status.Lease != nil {
+			return status.Lease.check(r.SwitchName)
 		}
 	}
 	return nil

@@ -4,6 +4,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,12 @@ mgmt_extracts: ["custom-mgmt:metadata:169.254.169.254/32"]
 	r, err := describe(base + ":" + overlay)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := describeForPrepare(base+":"+overlay, r.ConfigSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := describeForPrepare(base, r.ConfigSHA256); err == nil || !strings.Contains(err.Error(), "preflight") {
+		t.Fatalf("accepted changed preflight: %v", err)
 	}
 	if r.SwitchName != "custom" || r.SwitchNetNS != "custom-switch" || r.Transit.Name != "tenant-uplink" {
 		t.Fatalf("not the effective native configuration: %+v", r)

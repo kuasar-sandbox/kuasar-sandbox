@@ -824,6 +824,9 @@ class Instance:
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
             self.recover()
         selected, descriptor, transit = self.check()
+        digest = descriptor.get('config_sha256')
+        require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
+                'preflight did not return a valid Connector configuration digest')
         installed = self.installed()
         private_directory(self.run)
         require(not (self.run / 'owner.json').exists(), 'run handles already exist; recover first')
@@ -864,7 +867,8 @@ class Instance:
                 value = str(pins) + ':/run/netns:rw,rshared'
             volumes += ['--volume', value]
         self.run_helper(applied, 'prepare', ['--network=ns:' + str(primary), *volumes],
-                        '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles')
+                        '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles',
+                        '--expected-config-sha256=' + digest)
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
         require(record.get('shared_transit') == descriptor.get('shared_transit'),
