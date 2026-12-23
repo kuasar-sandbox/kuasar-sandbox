@@ -59,6 +59,9 @@ type management struct {
 // Record is also the read-only describe output. It is written before namespace
 // creation or transit handoff, and survives destruction of the container layer.
 type record struct {
+	// Only fresh deployment descriptions carry this parsed snapshot.
+	// Never serialize it into the recovery journal.
+	config         *vswitch.Config
 	Egress         *egressRecord  `json:"egress,omitempty"`
 	Schema         int            `json:"schema"`
 	Generation     string         `json:"generation,omitempty"`
@@ -101,6 +104,7 @@ func run(args []string) error {
 	force := flags.Bool("force", false, "cleanup after the instance and all consumers have ended")
 	timeout := flags.Duration("timeout", 120*time.Second, "readiness timeout")
 	expected := flags.String("expected-config-sha256", "", "deployment digest from host preflight")
+	expectedTransit := flags.String("expected-transit", "", "dedicated transit ifindex/MAC from host preflight")
 	retained := flags.Bool("retain-handles", false, "retain prepared handles for outer recovery")
 	internal := flags.Bool("internal", false, "normal in-container lifecycle cleanup")
 	primary := flags.Uint64("primary-netns-inode", 0, "expected host preparation namespace")
@@ -119,8 +123,8 @@ func run(args []string) error {
 	if command == "prepare" && *primary != 0 && *expected == "" {
 		return errors.New("host preparation requires the preflight configuration digest")
 	}
-	if *expected != "" && command != "prepare" {
-		return errors.New("--expected-config-sha256 is valid only for prepare")
+	if (*expected != "" || *expectedTransit != "") && command != "prepare" {
+		return errors.New("--expected-config-sha256 and --expected-transit are valid only for prepare")
 	}
 	if *force && command != "cleanup" {
 		return errors.New("--force is valid only for cleanup")
@@ -151,7 +155,11 @@ func run(args []string) error {
 		return json.NewEncoder(os.Stdout).Encode(r)
 	}
 	if command == "check" {
-		return checkConfiguration(*config, false)
+		r, err := readRecord()
+		if err != nil {
+			return err
+		}
+		return checkConfiguration(r, *config, false)
 	}
 	if command != "prepare" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
@@ -173,7 +181,7 @@ func run(args []string) error {
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 	switch command {
 	case "prepare":
-		return prepare(*config, *retained, *expected)
+		return prepare(*config, *retained, *expected, *expectedTransit)
 	case "ready":
 		return ready(*timeout)
 	case "cleanup":
@@ -218,7 +226,18 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	}
 	// Use the selected Connector revision's parser, including its defaulting,
 	// JSON/YAML compatibility and ordered overlay semantics.
-	cfg, err := vswitch.LoadConfigFile(strings.Join(paths, ":"))
+	hash := sha256.New()
+	cfg, err := vswitch.LoadConfigFileWithReader(strings.Join(paths, ":"), func(path string) ([]byte, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		hash.Write([]byte(path))
+		hash.Write([]byte{0})
+		hash.Write(data)
+		hash.Write([]byte{0})
+		return data, nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +250,7 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	if err := safeName(cfg.Name); err != nil {
 		return nil, err
 	}
-	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths}
+	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths, config: cfg}
 	if cfg.TransitDevMode == "shared" {
 		r.Schema = 3
 		r.Transit = transit{}
@@ -297,17 +316,6 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 			return nil, err
 		}
 	}
-	hash := sha256.New()
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-		hash.Write([]byte(path))
-		hash.Write([]byte{0})
-		hash.Write(data)
-		hash.Write([]byte{0})
-	}
 	if r.Egress != nil {
 		data, _ := json.Marshal(r.Egress)
 		hash.Write(data)
@@ -367,11 +375,7 @@ func readRecord() (*record, error) {
 	return &r, nil
 }
 
-func checkConfiguration(explicit string, beforeActivation bool) error {
-	r, err := readRecord()
-	if err != nil {
-		return err
-	}
+func checkConfiguration(r *record, explicit string, beforeActivation bool) error {
 	if err := validateOwnership(r, false); err != nil {
 		return err
 	}
@@ -381,6 +385,9 @@ func checkConfiguration(explicit string, beforeActivation bool) error {
 	wanted, err := describeDeployment(explicit, true)
 	if err != nil {
 		return err
+	}
+	if beforeActivation && wanted.ConfigSHA256 != r.ConfigSHA256 {
+		return errors.New("configuration changed after host preparation")
 	}
 	if !sameEgress(r.Egress, wanted.Egress) {
 		return errors.New("Egress deployment identities changed; replace the instance after cleanup")
@@ -420,7 +427,7 @@ func checkConfiguration(explicit string, beforeActivation bool) error {
 	}
 	if r.Shared != nil {
 		if beforeActivation {
-			return verifySelection(r.Shared, wanted.ConfigPaths)
+			return verifySelection(r.Shared, wanted.config)
 		}
 		return checkActiveTransit(r, false)
 	}
@@ -494,20 +501,34 @@ func describeForPrepare(explicit, expected string) (*record, error) {
 	return r, nil
 }
 
-func prepare(explicit string, retained bool, expected string) error {
+func checkTransitHandoff(r *record, expected string) error {
+	if r.Transit.Name == "" || localEgress(r) {
+		if expected != "" {
+			return errors.New("unexpected dedicated transit identity")
+		}
+		return nil
+	}
+	if r.Transit.OriginalIfindex <= 0 || r.Transit.MAC == "" || expected != fmt.Sprintf("%d/%s", r.Transit.OriginalIfindex, r.Transit.MAC) {
+		return fmt.Errorf("dedicated transit %s changed since preflight", r.Transit.Name)
+	}
+	return nil
+}
+
+func prepare(explicit string, retained bool, expected, expectedTransit string) error {
 	old, err := readRecord()
 	if err == nil && old.State != "cleaned" {
 		// Host preparation pins namespaces before PID 1 starts. The system
 		// container only verifies that exact generation and configuration.
 		if old.State == "prepared" {
-			wanted, err := describeForPrepare(explicit, expected)
-			if err != nil {
-				return err
-			}
-			if old.ConfigSHA256 != wanted.ConfigSHA256 {
+			if expected != "" && old.ConfigSHA256 != expected {
 				return errors.New("configuration changed after host preparation")
 			}
-			return checkConfiguration(explicit, true)
+			if expected != "" || expectedTransit != "" {
+				if err := checkTransitHandoff(old, expectedTransit); err != nil {
+					return err
+				}
+			}
+			return checkConfiguration(old, explicit, true)
 		}
 		return errors.New("previous Connector generation needs cleanup before preparation")
 	}
@@ -578,6 +599,11 @@ func prepare(explicit string, retained bool, expected string) error {
 			return errors.New("transit has no stable hardware address for recovery")
 		}
 	}
+	if expected != "" || expectedTransit != "" {
+		if err := checkTransitHandoff(r, expectedTransit); err != nil {
+			return err
+		}
+	}
 	r.Retained = retained
 	if err := initializeOwnership(r); err != nil {
 		return err
@@ -627,6 +653,16 @@ func prepare(explicit string, retained bool, expected string) error {
 	return writeRecord(r)
 }
 
+func checkSwitchCapacity(status *vswitch.StatusOutput) error {
+	if err := switchReady(status); err != nil {
+		return err
+	}
+	if status.PortsAvailable == 0 && status.PortsUsed == 0 {
+		return errors.New("switch has no provisioned capacity")
+	}
+	return nil
+}
+
 func ready(timeout time.Duration) error {
 	if timeout <= 0 {
 		return errors.New("readiness timeout must be positive")
@@ -642,26 +678,14 @@ func ready(timeout time.Duration) error {
 		return fmt.Errorf("unexpected state %s", r.State)
 	}
 	deadline := time.Now().Add(timeout)
-	var last error
+	var last, readErr error
 	for time.Now().Before(deadline) {
 		out, err := exec.Command(connector, "vswitch", "status", "--", r.SwitchName).Output()
 		if err == nil {
-			var status struct {
-				PortsAvailable uint32 `json:"ports_available"`
-				PortsUsed      uint32 `json:"ports_used"`
-				Conditions     []struct {
-					Type   string `json:"type"`
-					Status string `json:"status"`
-				} `json:"conditions"`
-			}
+			var status vswitch.StatusOutput
 			if err = json.Unmarshal(out, &status); err == nil {
-				healthy := false
-				for _, c := range status.Conditions {
-					if c.Type == "Ready" && c.Status == "True" {
-						healthy = true
-					}
-				}
-				if healthy && status.PortsAvailable+status.PortsUsed > 0 {
+				last = checkSwitchCapacity(&status)
+				if last == nil {
 					if err := sharedReady(r); err != nil {
 						return err
 					}
@@ -705,11 +729,18 @@ func ready(timeout time.Duration) error {
 					r.State = "running"
 					return writeRecord(r)
 				}
-				err = errors.New("switch is not healthy or has no provisioned capacity")
 			}
 		}
-		last = err
+		if err != nil {
+			readErr = err
+		}
 		time.Sleep(200 * time.Millisecond)
+	}
+	if last == nil {
+		last = readErr
+	}
+	if last == nil {
+		last = errors.New("no switch status received")
 	}
 	return fmt.Errorf("Connector readiness timeout: %w", last)
 }

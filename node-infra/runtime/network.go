@@ -131,10 +131,11 @@ func preflightGateway(r *record) error {
 }
 
 func preflight(r *record) error {
-	cfg, err := vswitch.LoadConfigFile(strings.Join(r.ConfigPaths, ":"))
-	if err != nil {
-		return err
+	cfg := r.config
+	if cfg == nil {
+		return errors.New("missing parsed preflight configuration")
 	}
+	var err error
 	if r.Shared != nil {
 		r.Shared, err = inspectShared(r.Shared.Name, cfg.TransitAddr)
 		if err != nil {

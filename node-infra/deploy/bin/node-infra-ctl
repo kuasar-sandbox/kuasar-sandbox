@@ -827,6 +827,11 @@ class Instance:
         digest = descriptor.get('config_sha256')
         require(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest),
                 'preflight did not return a valid Connector configuration digest')
+        expected_transit = []
+        if transit:
+            require(transit['ifname'] == descriptor['transit']['name'] and transit.get('ifindex') and
+                    transit.get('address'), 'missing dedicated transit identity from preflight')
+            expected_transit = [f"--expected-transit={transit['ifindex']}/{transit['address']}"]
         installed = self.installed()
         private_directory(self.run)
         require(not (self.run / 'owner.json').exists(), 'run handles already exist; recover first')
@@ -868,7 +873,7 @@ class Instance:
             volumes += ['--volume', value]
         self.run_helper(applied, 'prepare', ['--network=ns:' + str(primary), *volumes],
                         '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles',
-                        '--expected-config-sha256=' + digest)
+                        '--expected-config-sha256=' + digest, *expected_transit)
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
         require(record.get('shared_transit') == descriptor.get('shared_transit'),

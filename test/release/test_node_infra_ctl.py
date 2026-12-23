@@ -182,7 +182,8 @@ class DeploymentTests(unittest.TestCase):
         for adapter in (ctl.Instance, ctl.DockerInstance):
             node = adapter(adapter.__name__.lower())
             node.directory.mkdir(parents=True, exist_ok=True)
-            descriptor = {}
+            descriptor = {'transit': {'name': 'net1'}}
+            transit = {'ifname': 'net2', 'address': '02:00:00:00:00:01', 'ifindex': 42}
             selected = {'netns': '/proc/self/ns/net', 'network': 'host', 'volumes': []}
             installed = dict(owner='test', image='image', tool='helper', container_id='test', daemon='local')
 
@@ -190,7 +191,7 @@ class DeploymentTests(unittest.TestCase):
                 if path.name == 'primary':
                     applied['primary_inode'] = path.stat().st_ino
 
-            with self.subTest(runtime=node.runtime), patch.object(node, 'check', return_value=(selected, descriptor, None)), \
+            with self.subTest(runtime=node.runtime), patch.object(node, 'check', return_value=(selected, descriptor, transit)), \
                     patch.object(node, 'installed', return_value=installed), patch.object(node, 'group', return_value='test'), \
                     patch.object(node, 'initial_handles', return_value={}), patch.object(node, 'create_mount', side_effect=mount), \
                     patch.object(ctl, 'private_directory', side_effect=lambda p: p.mkdir(parents=True, exist_ok=True)), \
@@ -200,10 +201,16 @@ class DeploymentTests(unittest.TestCase):
                 helper.assert_not_called()
                 self.assertFalse(node.applied.exists())
                 descriptor['config_sha256'] = 'a' * 64
+                with self.assertRaisesRegex(ValueError, 'dedicated transit identity'):
+                    node.prepare()
+                helper.assert_not_called()
+                self.assertFalse(node.applied.exists())
+                transit['ifname'] = 'net1'
                 selected['primary_inode'] = Path('/proc/self/ns/net').stat().st_ino
                 with self.assertRaisesRegex(ValueError, 'changed since preflight'):
                     node.prepare()
                 self.assertIn('--expected-config-sha256=' + descriptor['config_sha256'], helper.call_args.args)
+                self.assertIn('--expected-transit=42/02:00:00:00:00:01', helper.call_args.args)
                 self.assertFalse(node.connector.exists())
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
 

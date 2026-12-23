@@ -409,15 +409,23 @@ the image can create or open the directory and acquire the Gateway lock there.
 The volume root may resolve to a public directory in the image and fail this check.
 
 Both the runtime directory and `owner.lock` must be on writable mounts.
-A writable submount inside a read-only volume is supported. Preparation checks
-the preflight digest before creating the network. If the deployment configuration
-changes, repeat preflight and preparation.
+A writable submount inside a read-only volume is supported. Keep `startup.conf`,
+`pid` and `status.json` on the runtime directory's mount so the Gateway can
+replace them atomically. Binding an individual output file prevents replacement.
+
+Preflight hashes the same ordered Connector configuration bytes it parses.
+Preparation checks that digest and the interface index and MAC address of any
+dedicated Transit device before handing it over. If the deployment configuration
+or device changes, repeat preflight and preparation. Gateway rules can still be
+reloaded independently.
 
 A local pair requires a ready switch throughout its lifetime, including when
 using a shared Pool. With `transit_dev_addr: auto`, use a Gateway that reports
 `local_receiver_lease` in `status.json`. The node waits until the active rules
 accept the switch’s current lease and next hop. A rejected reload leaves the
-previous rules in effect.
+previous rules in effect. A readiness timeout reports the last valid switch
+failure reason, or a separate capacity error if a healthy switch has no
+provisioned ports.
 
 For multiple Nodes, the logical transit/gateway addresses can be reused inside
 independent network namespaces, while each gateway has legitimate uplink/SNAT

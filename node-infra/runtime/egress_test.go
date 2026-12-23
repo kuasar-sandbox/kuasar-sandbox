@@ -470,3 +470,30 @@ func TestGatewayRuntimePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayOutputsMustBeReplaceable(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"startup.conf", "pid", "status.json"} {
+		path := filepath.Join(dir, name)
+		if err := os.Symlink("missing", path); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkGatewayMounts(dir); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("output %s: %v", name, err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkGatewayMounts(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// procfs provides an ordinary file with a different mount ID without
+	// requiring privileged mount operations during unit tests.
+	if err := checkGatewayOutput(dir, "/proc/version"); err == nil || !strings.Contains(err.Error(), "separate file mount") {
+		t.Fatalf("foreign mount: %v", err)
+	}
+}
