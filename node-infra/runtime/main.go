@@ -462,7 +462,9 @@ func checkConfiguration(r *record, explicit string, beforeActivation bool, snaps
 	if err != nil {
 		return err
 	}
-	if beforeActivation && wanted.ConfigSHA256 != r.ConfigSHA256 {
+	// Local links have no pending dedicated device. Both services must
+	// still use the prepared deployment until the first successful ready.
+	if (beforeActivation || r.State == "prepared") && wanted.ConfigSHA256 != r.ConfigSHA256 {
 		return errors.New("configuration changed after host preparation")
 	}
 	if !sameEgress(r.Egress, wanted.Egress) {

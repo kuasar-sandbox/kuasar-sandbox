@@ -217,6 +217,39 @@ func TestSwitchSnapshotSurvivesSiteReplacement(t *testing.T) {
 	}
 }
 
+func TestPreparedDigestWithoutPendingDevice(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "vswitch.yaml")
+	data := `switch_name: sw0
+switch_netns: sw0-switch
+num_ports: 8
+mac_addr: "02:00:00:00:00:01"
+floating_ip_base: 100.100.96.0
+transit_dev: egress-tx
+transit_dev_addr: 198.18.0.2/24:198.18.0.1
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := describe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Schema = 1 // No host ownership file in this test.
+	r.State = "prepared"
+	// The sender address changes without changing device or namespace
+	// identity. Both Gateway check and switch activation must reject it.
+	changed := strings.Replace(data, "198.18.0.2", "198.18.0.3", 1)
+	if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, snapshot := range []string{"", filepath.Join(dir, "input")} {
+		if err := checkConfiguration(r, path, false, snapshot); err == nil || !strings.Contains(err.Error(), "configuration changed") {
+			t.Errorf("expected prepared digest mismatch, got %v", err)
+		}
+	}
+}
+
 func TestDedicatedTransitHandoff(t *testing.T) {
 	r := &record{Transit: transit{Name: "net1", MAC: "02:00:00:00:00:01", OriginalIfindex: 42}}
 	const expected = "42/02:00:00:00:00:01"
