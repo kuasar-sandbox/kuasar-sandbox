@@ -55,7 +55,7 @@ case "${1:-}" in
         ;;
     connector)
         configs="$(config_list /etc/connector-vswitch vswitch.yaml)"
-        /usr/libexec/node-infra/node-infra-runtime check --config "$configs"
+        /usr/libexec/node-infra/node-infra-runtime activate --config "$configs"
         exec connector-ctl vswitch serve --config "$configs" --mode=tap --tapfd-listen=/run/connector-vswitch/tapfd.sock
         ;;
     prepare)

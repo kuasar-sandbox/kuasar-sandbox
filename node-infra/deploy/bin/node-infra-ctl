@@ -350,6 +350,14 @@ def check_prepared_inputs(applied, record):
                     'external namespace pin changed during prepare')
 
 
+def transit_never_activated(applied, record):
+    """Only the matching inner generation can discharge the host's return check."""
+    return (bool(applied.get('transit_generation')) and
+            record.get('generation') == applied['transit_generation'] and
+            record.get('state') == 'cleaned' and
+            record.get('transit', {}).get('handoff_pending') is True)
+
+
 def check_transit(descriptor, links):
     """Return only a dedicated device that cleanup must recover DOWN."""
     transit = descriptor['transit']['name']
@@ -932,6 +940,10 @@ class Instance:
                     (identity.st_dev, identity.st_ino) == (namespace['device'], namespace['inode']),
                     'native namespace did not propagate to the host: ' + namespace['name'])
         # Only a durably prepared generation can be handed to the service.
+        if transit:
+            require(record.get('generation') and record['transit'].get('handoff_pending') is True,
+                    'missing dedicated transit handoff receipt')
+            applied['transit_generation'] = record['generation']
         applied['transit_handoff'] = bool(transit)
         applied['state'] = 'prepared'
         save(self.applied, applied)
@@ -1026,10 +1038,13 @@ class Instance:
                     '--volume', str(self.recovery) + ':/run/node-infra/recovery:rw',
                     '--volume', str(self.run / 'netns') + ':/run/netns:rw,rshared',
                     '--volume', str(self.run / 'bpf') + ':/sys/fs/bpf:rw'], '--force')
-                require(json_file(self.connector)['state'] == 'cleaned', 'runtime did not confirm cleanup')
-            # During preflight rejection no service was authorized to take
-            # this device. Older records lack this proof and remain strict.
-            before_handoff = applied['state'] == 'preparing' and applied.get('transit_handoff') is False
+                record = json_file(self.connector)
+                require(record['state'] == 'cleaned', 'runtime did not confirm cleanup')
+                if transit_never_activated(applied, record):
+                    applied['transit_handoff'] = False
+            # Preserve the inner receipt across retries of the outer unmounts.
+            # Older records lack this proof and remain strict.
+            before_handoff = applied.get('transit_handoff') is False
             if not before_handoff and mount_at(primary) and applied.get('transit'):
                 links = json.loads(run('nsenter', '--net=' + str(primary), 'ip', '-j', 'link', 'show',
                                        'dev', applied['transit']['ifname']).stdout)

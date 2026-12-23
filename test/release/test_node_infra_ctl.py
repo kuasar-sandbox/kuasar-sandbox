@@ -237,7 +237,20 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'external namespace'):
                 ctl.check_prepared_inputs(applied, dict(record, namespaces=[{**record['namespaces'][0], field: 100}]))
 
+    def test_transit_cleanup_receipt(self):
+        applied = dict(transit_generation='g1')
+        record = dict(generation='g1', state='cleaned', transit=dict(handoff_pending=True))
+        self.assertTrue(ctl.transit_never_activated(applied, record))
+        self.assertFalse(ctl.transit_never_activated({}, record))
+        for update in (dict(generation='g2'), dict(state='prepared'), dict(transit={}),
+                       dict(transit=dict(handoff_pending=False))):
+            self.assertFalse(ctl.transit_never_activated(applied, {**record, **update}))
+
     def test_rejection_before_transit_handoff(self):
+        for prepared in (False, True):
+            self.verify_pending_release(prepared)
+
+    def verify_pending_release(self, prepared):
         for runtime in (ctl.Instance, ctl.DockerInstance):
             node = runtime(runtime.__name__.lower())
             primary = node.run / 'primary'
@@ -248,16 +261,29 @@ class DeploymentTests(unittest.TestCase):
                            boot_id=ctl.boot_id(), tool=str(Path(ctl.__file__).resolve()), mounts=mounts,
                            primary_inode=primary.stat().st_ino, transit_handoff=False,
                            transit=dict(ifname='old', address='02:00:00:00:00:01'))
+            if prepared:
+                applied.update(state='prepared', image='pinned', transit_handoff=True, transit_generation='inner')
+                ctl.save(node.connector, dict(state='cleaned', generation='inner', transit=dict(handoff_pending=True)))
             ctl.save(node.applied, applied)
+            interrupted = False
 
             def command(*args):
+                nonlocal interrupted
                 self.assertEqual(args[0], 'umount')
+                if not interrupted:
+                    interrupted = True
+                    raise ValueError('interrupted unmount')
                 mounts.pop(str(args[1]))
 
-            with self.subTest(runtime=node.runtime), patch.object(node, 'installed', return_value={'owner': 'ours'}), \
+            with self.subTest(runtime=node.runtime, prepared=prepared), patch.object(node, 'installed', return_value={'owner': 'ours'}), \
                     patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                    patch.object(node, 'run_helper'), patch.object(node, 'inspect', return_value=True), \
                     patch.object(ctl, 'run', side_effect=command), \
                     patch.object(ctl, 'mount_at', side_effect=lambda p: mounts.get(str(p), {})):
+                with self.assertRaisesRegex(ValueError, 'interrupted unmount'):
+                    node.recover()
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'releasing')
+                self.assertFalse(ctl.json_file(node.applied)['transit_handoff'])
                 node.recover()
                 node.recover()
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')

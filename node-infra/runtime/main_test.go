@@ -2,12 +2,14 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kuasar-sandbox/connector/pkg/vswitch"
+	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 )
 
@@ -168,6 +170,32 @@ func TestDedicatedTransitHandoff(t *testing.T) {
 	}
 	if checkTransitHandoff(&record{}, expected) == nil || checkTransitHandoff(&record{}, "") != nil {
 		t.Fatal("accepted unexpected dedicated handoff or required one without a device")
+	}
+}
+
+func TestDedicatedTransitBeforeActivation(t *testing.T) {
+	id := transit{Name: "net1", OriginalIfindex: 42, MAC: "02:00:00:00:00:01", Pending: true}
+	link := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Index: 42, Name: "net1", HardwareAddr: net.HardwareAddr{2, 0, 0, 0, 0, 1}}}
+	if err := id.checkPending(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTransit(&record{Transit: id}, true); err != nil {
+		t.Fatalf("cleanup waited for an unclaimed device: %v", err)
+	}
+	if err := id.checkPending(nil); err == nil {
+		t.Fatal("missing device accepted")
+	}
+	for _, change := range []func(*netlink.Dummy){
+		func(d *netlink.Dummy) { d.Name = "another" },
+		func(d *netlink.Dummy) { d.Index++ },
+		func(d *netlink.Dummy) { d.Flags |= net.FlagUp },
+		func(d *netlink.Dummy) { d.HardwareAddr = net.HardwareAddr{2, 0, 0, 0, 0, 2} },
+	} {
+		device := *link
+		change(&device)
+		if err := id.checkPending(&device); err == nil || !strings.Contains(err.Error(), "before handoff") {
+			t.Fatalf("did not reject changed device %+v: %v", device.LinkAttrs, err)
+		}
 	}
 }
 

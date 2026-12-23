@@ -48,6 +48,9 @@ type transit struct {
 	Name            string `json:"name"`
 	MAC             string `json:"mac,omitempty"`
 	OriginalIfindex int    `json:"original_ifindex,omitempty"`
+	// Only a new, dedicated device can be pending. Old journals and
+	// devices already handed off require full return verification.
+	Pending bool `json:"handoff_pending,omitempty"`
 }
 
 type management struct {
@@ -92,7 +95,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: node-infra-runtime describe|prepare|ready|cleanup [--config PATH[:PATH...]] [--force]")
+		return errors.New("usage: node-infra-runtime describe|prepare|check|activate|ready|cleanup [--config PATH[:PATH...]] [--force]")
 	}
 	command := args[0]
 	if command == "check-cleanup-dir" {
@@ -164,7 +167,7 @@ func run(args []string) error {
 		}
 		return checkConfiguration(r, *config, false)
 	}
-	if command != "prepare" && command != "ready" && command != "cleanup" {
+	if command != "prepare" && command != "activate" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
 	}
 	if os.Geteuid() != 0 {
@@ -185,6 +188,21 @@ func run(args []string) error {
 	switch command {
 	case "prepare":
 		return prepare(*config, *retained, *expected, *expectedTransit, *expectedInputs)
+	case "activate":
+		// The switch service commits the first handoff under the cleanup
+		// lock. Ordinary checks by other services remain read-only.
+		r, err := readRecord()
+		if err != nil {
+			return err
+		}
+		if err := checkConfiguration(r, *config, r.Transit.Pending); err != nil {
+			return err
+		}
+		if r.Transit.Pending {
+			r.Transit.Pending = false
+			return writeRecord(r)
+		}
+		return nil
 	case "ready":
 		return ready(*timeout)
 	case "cleanup":
@@ -642,6 +660,7 @@ func prepare(explicit string, retained bool, expected, expectedTransit, expected
 		if r.Transit.MAC == "" {
 			return errors.New("transit has no stable hardware address for recovery")
 		}
+		r.Transit.Pending = true
 	}
 	if expected != "" || expectedTransit != "" || expectedInputs != "" {
 		if err := checkInputHandoff(r, expectedInputs); err != nil {
@@ -723,6 +742,9 @@ func ready(timeout time.Duration) error {
 	}
 	if r.State != "prepared" && r.State != "running" {
 		return fmt.Errorf("unexpected state %s", r.State)
+	}
+	if r.Transit.Pending {
+		return errors.New("dedicated transit handoff has not started")
 	}
 	deadline := time.Now().Add(timeout)
 	var last, readErr error
@@ -891,6 +913,15 @@ func lookupTransit(r *record) (netlink.Link, netlink.Link, *netlink.Handle, erro
 	return main, old, h, nil
 }
 
+func (t transit) checkPending(link netlink.Link) error {
+	if link == nil || t.OriginalIfindex <= 0 || link.Attrs().Index != t.OriginalIfindex ||
+		link.Attrs().Name != t.Name || t.MAC == "" ||
+		link.Attrs().HardwareAddr.String() != t.MAC || link.Attrs().Flags&net.FlagUp != 0 {
+		return fmt.Errorf("dedicated transit %s changed or is UP before handoff", t.Name)
+	}
+	return nil
+}
+
 func verifyTransit(r *record, restore bool) error {
 	if r.Shared != nil {
 		if restore {
@@ -901,7 +932,9 @@ func verifyTransit(r *record, restore bool) error {
 	if localEgress(r) {
 		return verifyEgressLink(r)
 	}
-	if r.Transit.Name == "" {
+	// Cleanup checks the return both before and after releasing namespace
+	// pins. Neither check may touch a device the service never took.
+	if r.Transit.Name == "" || (restore && r.Transit.Pending) {
 		return nil
 	}
 	main, old, handle, err := lookupTransit(r)
@@ -910,6 +943,12 @@ func verifyTransit(r *record, restore bool) error {
 	}
 	if handle != nil {
 		defer handle.Close()
+	}
+	if r.Transit.Pending {
+		if old != nil {
+			return errors.New("switch namespace already contains the pending transit name")
+		}
+		return r.Transit.checkPending(main)
 	}
 	if old != nil {
 		if old.Attrs().HardwareAddr.String() != r.Transit.MAC {
@@ -1015,7 +1054,9 @@ func cleanup(force, internal bool) error {
 	// Reject return conflicts before native Stop changes any port state.
 	// A missing or replaced borrowed device cannot be restored. Stop
 	// only the private resources recorded by Connector in this case.
-	if r.Shared == nil {
+	// Before service authorization we own only the private resources.
+	// The primary device may already have been replaced by its owner.
+	if r.Shared == nil && !r.Transit.Pending {
 		if err := verifyTransit(r, false); err != nil {
 			return err
 		}

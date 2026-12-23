@@ -775,8 +775,11 @@ sudo ./bin/node-infra-ctl check --name node-a --json
 
 Host preparation compares the dedicated Transit ifindex and MAC and the device
 and inode of every external namespace against preflight. A mismatch prevents
-handoff. Keep these inputs stable until the service starts. Recovery after a
-successful handoff still requires the original Transit device to return DOWN.
+handoff. Keep these inputs stable until the service starts. Just before the
+first switch start, the service rechecks the dedicated device index, MAC and
+DOWN state and records the handoff. Before that point cleanup leaves the
+device alone. Afterward, recovery requires the original Transit device to
+return DOWN. Its index may change when it crosses namespaces.
 
 Before unmounting a namespace, the privileged cleanup helper uses `open_tree`
 to record its underlying empty file. A retry after unmount can remove only
