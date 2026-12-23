@@ -206,14 +206,62 @@ class DeploymentTests(unittest.TestCase):
                     node.prepare()
                 helper.assert_not_called()
                 self.assertFalse(node.applied.exists())
+                descriptor['namespaces'] = [dict(name='mgmt', external=True, input_device=7, input_inode=23)]
                 transit['ifname'] = 'net1'
+
                 selected['primary_inode'] = Path('/proc/self/ns/net').stat().st_ino
                 with self.assertRaisesRegex(ValueError, 'changed since preflight'):
                     node.prepare()
                 self.assertIn('--expected-config-sha256=' + descriptor['config_sha256'], helper.call_args.args)
                 self.assertIn('--expected-transit=42/02:00:00:00:00:01', helper.call_args.args)
+                self.assertIn('--expected-inputs={"mgmt":[7,23]}', helper.call_args.args)
+                self.assertFalse(ctl.json_file(node.applied)['transit_handoff'])
                 self.assertFalse(node.connector.exists())
                 self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+
+    def test_prepare_receipt_matches_handoff(self):
+        external = dict(name='gw', external=True, input_device=7, input_inode=23)
+        descriptor = dict(config_sha256='a' * 64, namespaces=[external])
+        applied = dict(descriptor=descriptor, transit=dict(ifname='net1', ifindex=42, address='02:00:00:00:00:01'))
+        record = dict(descriptor, state='prepared', transit=dict(name='net1', original_ifindex=42, mac='02:00:00:00:00:01'),
+                      namespaces=[dict(external, device=7, inode=23)])
+        ctl.check_prepared_inputs(applied, record)
+        with self.assertRaisesRegex(ValueError, 'namespace inventory'):
+            ctl.check_prepared_inputs(applied, dict(record, namespaces=[]))
+        with self.assertRaisesRegex(ValueError, 'has not prepared'):
+            ctl.check_prepared_inputs(applied, dict(record, state='preparing'))
+        for field, value in [('original_ifindex', 43), ('name', 'net2'), ('mac', '02:00:00:00:00:02')]:
+            with self.assertRaisesRegex(ValueError, 'dedicated transit changed'):
+                ctl.check_prepared_inputs(applied, dict(record, transit={**record['transit'], field: value}))
+        for field in ('input_device', 'input_inode', 'device', 'inode'):
+            with self.assertRaisesRegex(ValueError, 'external namespace'):
+                ctl.check_prepared_inputs(applied, dict(record, namespaces=[{**record['namespaces'][0], field: 100}]))
+
+    def test_rejection_before_transit_handoff(self):
+        for runtime in (ctl.Instance, ctl.DockerInstance):
+            node = runtime(runtime.__name__.lower())
+            primary = node.run / 'primary'
+            ctl.save(node.run / 'owner.json', dict(owner='ours', generation='g1'))
+            primary.touch()
+            mounts = {str(primary): dict(type='nsfs', id='1')}
+            applied = dict(state='preparing', owner='ours', generation='g1', runtime=node.runtime,
+                           boot_id=ctl.boot_id(), tool=str(Path(ctl.__file__).resolve()), mounts=mounts,
+                           primary_inode=primary.stat().st_ino, transit_handoff=False,
+                           transit=dict(ifname='old', address='02:00:00:00:00:01'))
+            ctl.save(node.applied, applied)
+
+            def command(*args):
+                self.assertEqual(args[0], 'umount')
+                mounts.pop(str(args[1]))
+
+            with self.subTest(runtime=node.runtime), patch.object(node, 'installed', return_value={'owner': 'ours'}), \
+                    patch.object(node, 'owned_container', return_value=None), patch.object(node, 'consumers_gone'), \
+                    patch.object(ctl, 'run', side_effect=command), \
+                    patch.object(ctl, 'mount_at', side_effect=lambda p: mounts.get(str(p), {})):
+                node.recover()
+                node.recover()
+                self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
+                self.assertFalse(node.run.exists())
 
     def test_interrupted_runtime_owner_publication(self):
         for runtime in (ctl.Instance, ctl.DockerInstance):

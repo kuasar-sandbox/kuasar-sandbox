@@ -161,7 +161,7 @@ Conductor, Proxy, Telemetry and vSwitch start with their image base file, follow
 `/etc/<component>/conf.d/*.yaml`. The launcher passes one explicit
 `--config PATH[:PATH...]` value to the native loader. Maps merge recursively;
 later scalars and lists replace earlier values, and overlay null removes an
-inherited key. Discovery happens only in the launcher. All delivered Connector
+inherited key. The vSwitch preflight and launcher both skip hidden files and sort visible YAML overlays by filename. All delivered Connector
 files use YAML. Manifest retains `/etc/node-infra/manifest.yaml` as its native
 single-file entry. Egress uses `gateway.yaml` plus its explicit `area_files`;
 it does not participate in the `conf.d` merge.
@@ -772,6 +772,16 @@ sudo ./bin/node-infra-ctl status --name node-a --json
 sudo ./bin/node-infra-ctl recover --name node-a
 sudo ./bin/node-infra-ctl check --name node-a --json
 ```
+
+Host preparation compares the dedicated Transit ifindex and MAC and the device
+and inode of every external namespace against preflight. A mismatch prevents
+handoff. Keep these inputs stable until the service starts. Recovery after a
+successful handoff still requires the original Transit device to return DOWN.
+
+Before unmounting a namespace, the privileged cleanup helper uses `open_tree`
+to record its underlying empty file. A retry after unmount can remove only
+that recorded file. If inspection fails or a replacement is found, retain
+the recovery directory for diagnosis.
 
 Recovery validates actual resource results. Do not replace a missing transit
 with a same-named device or remove retained namespace pins to clear an error;

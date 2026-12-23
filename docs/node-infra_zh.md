@@ -134,8 +134,8 @@ Quadlet 管理镜像、网络空间、设备、挂载、实例资源额度及宿
 
 Conductor、Proxy、Telemetry 与 vSwitch 先读取镜像主文件，再读取按名称排序的 `/etc/<component>/conf.d/*.yaml`。
 启动脚本向原生加载器传入一个明确的 `--config PATH[:PATH...]` 参数值。对象递归
-合并；后层标量和列表替换前层值，覆盖层 null 删除继承字段。文件发现仅在启动脚本中
-执行。交付的全部 Connector 文件使用 YAML。Manifest 保留原生单文件入口
+合并；后层标量和列表替换前层值，覆盖层 null 删除继承字段。vSwitch 预检和启动脚本都按文件名排序，跳过隐藏文件。
+交付的全部 Connector 文件使用 YAML。Manifest 保留原生单文件入口
 `/etc/node-infra/manifest.yaml`。Egress 使用 `gateway.yaml` 和显式 `area_files`，不参与 `conf.d` 合并。
 
 站点策略放在 `50-platform.yaml`，实例绑定放在 `90-instance.yaml`。挂载单文件或
@@ -526,6 +526,12 @@ sudo ./bin/node-infra-ctl status --name node-a --json
 sudo ./bin/node-infra-ctl recover --name node-a
 sudo ./bin/node-infra-ctl check --name node-a --json
 ```
+
+宿主在准备时核对专用 Transit 的 ifindex 和 MAC，以及各外借命名空间的设备号和 inode。
+与预检记录不一致时终止交接。请在服务启动之前保持这些输入不变。交接后执行恢复仍需确认原 Transit 已归还并处于 DOWN。
+
+特权清理程序在卸载命名空间前通过 `open_tree` 记录底层空文件的身份。若卸载后中断，
+重试只会删除匹配的原文件。无法检查或遇到替换文件时，请保留恢复目录以便排查。
 
 恢复检查实际资源结果。不要用同名设备替代尚未归还的 transit，或删除保留的 netns
 pins 来消除错误；这些对象标识正在恢复的旧资源。工具管理组件创建的资源，宿主继续

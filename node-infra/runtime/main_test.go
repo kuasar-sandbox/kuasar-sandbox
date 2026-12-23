@@ -192,3 +192,90 @@ func TestSwitchReadinessAndCapacity(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalInputHandoff(t *testing.T) {
+	r := &record{Namespaces: []namespace{{Name: "switch"}, {Name: "gw", External: true, InputDevice: 7, InputInode: 123}}}
+	expected := `{"gw":[7,123]}`
+	if err := checkInputHandoff(r, expected); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"", `{}`, `{"gw":[7,124]}`, `{"gw":[8,123]}`, `{"old":[7,123]}`, `{"gw":[7,123],"extra":[1,2]}`} {
+		if err := checkInputHandoff(r, raw); err == nil {
+			t.Fatalf("accepted mismatched inputs %q", raw)
+		}
+	}
+	r.Namespaces[1].External = false
+	if checkInputHandoff(r, expected) == nil || checkInputHandoff(r, "") != nil {
+		t.Fatal("external input removal not detected")
+	}
+}
+
+func TestNativeConfigPaths(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "conf.d")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"20-site.yaml", ".draft.yaml", "10-base.yaml", "README"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := nativeConfigPaths(root)
+	if err != nil || len(got) != 3 || filepath.Base(got[0]) != "vswitch.yaml" || filepath.Base(got[1]) != "10-base.yaml" || filepath.Base(got[2]) != "20-site.yaml" {
+		t.Fatalf("paths=%v err=%v", got, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "invalid:path.yaml"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := nativeConfigPaths(root); err == nil {
+		t.Fatal("accepted ambiguous configuration path")
+	}
+}
+
+func TestNamespaceReleaseTarget(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "pin")
+	create := func() {
+		if err := os.WriteFile(path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create()
+	stamp, err := namespaceFile(unix.AT_FDCWD, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &record{State: "releasing"}
+	ns := namespace{Name: "pin", Inode: 123}
+	if validateDetachedFile(r, ns, path) == nil {
+		t.Fatal("accepted an unowned file")
+	}
+	ns.Release = &stamp
+	if err := validateDetachedFile(r, ns, path); err != nil {
+		t.Fatal(err)
+	}
+	if validateDetachedFile(&record{State: "prepared"}, ns, path) == nil {
+		t.Fatal("accepted a file before release")
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	create()
+	other, err := namespaceFile(unix.AT_FDCWD, path)
+	if err != nil || other == stamp || validateDetachedFile(r, ns, path) == nil {
+		t.Fatalf("replacement: %+v %v", other, err)
+	}
+	if err := os.WriteFile(path, []byte("unrelated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := namespaceFile(unix.AT_FDCWD, path); err == nil {
+		t.Fatal("accepted nonempty target")
+	}
+	if err := os.Symlink(path+".old", path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := namespaceFile(unix.AT_FDCWD, path+".link"); err == nil {
+		t.Fatal("accepted symlink")
+	}
+}

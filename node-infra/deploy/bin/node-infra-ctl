@@ -319,6 +319,37 @@ def memory_bytes(value):
     return int(float(match[1]) * 1024 ** ('KMGTPE'.find(match[2].upper()) + 1 if match[2] else 0))
 
 
+def external_inputs(descriptor):
+    handles = {}
+    for ns in descriptor.get('namespaces', []):
+        if ns.get('external'):
+            name = ns['name']
+            require(ns.get('input_device') and ns.get('input_inode') and name not in handles,
+                    'invalid external namespace identity for ' + name)
+            handles[name] = [ns['input_device'], ns['input_inode']]
+    return handles
+
+
+def check_prepared_inputs(applied, record):
+    descriptor = applied['descriptor']
+    require(record.get('state') == 'prepared' and record.get('config_sha256') == descriptor['config_sha256'],
+            'helper has not prepared the preflight configuration')
+    require(sorted(ns['name'] for ns in record['namespaces']) ==
+            sorted(ns['name'] for ns in descriptor['namespaces']), 'helper namespace inventory changed')
+    dedicated = applied.get('transit')
+    if dedicated:
+        actual = record.get('transit', {})
+        require((actual.get('name'), actual.get('original_ifindex'), actual.get('mac')) ==
+                (dedicated['ifname'], dedicated['ifindex'], dedicated['address']),
+                'dedicated transit changed between preflight and prepare')
+    expected = external_inputs(descriptor)
+    require(external_inputs(record) == expected, 'external namespace inputs changed between preflight and prepare')
+    for ns in record.get('namespaces', []):
+        if ns.get('external'):
+            require([ns.get('device'), ns.get('inode')] == expected[ns['name']],
+                    'external namespace pin changed during prepare')
+
+
 def check_transit(descriptor, links):
     """Return only a dedicated device that cleanup must recover DOWN."""
     transit = descriptor['transit']['name']
@@ -842,6 +873,8 @@ class Instance:
             require(transit['ifname'] == descriptor['transit']['name'] and transit.get('ifindex') and
                     transit.get('address'), 'missing dedicated transit identity from preflight')
             expected_transit = [f"--expected-transit={transit['ifindex']}/{transit['address']}"]
+        inputs = external_inputs(descriptor)
+        expected_inputs = ['--expected-inputs=' + json.dumps(inputs, sort_keys=True, separators=(',', ':'))] if inputs else []
         installed = self.installed()
         private_directory(self.run)
         require(not (self.run / 'owner.json').exists(), 'run handles already exist; recover first')
@@ -855,7 +888,7 @@ class Instance:
                    'boot_id': boot_id(), 'generation': uuid.uuid4().hex, 'image': installed['image'],
                    'tool': installed['tool'], 'cgroup': group, 'netns': selected['netns'],
                    'network': selected['network'], 'primary_inode': selected['primary_inode'], 'mounts': {},
-                   'descriptor': descriptor, 'transit': transit, 'error': '', 'runtime': self.runtime,
+                   'descriptor': descriptor, 'transit': transit, 'transit_handoff': False, 'error': '', 'runtime': self.runtime,
                    'placeholders': placeholders}
         if self.runtime == 'docker':
             applied.update(container_id=installed['container_id'], daemon=installed['daemon'])
@@ -883,9 +916,10 @@ class Instance:
             volumes += ['--volume', value]
         self.run_helper(applied, 'prepare', ['--network=ns:' + str(primary), *volumes],
                         '--primary-netns-inode=' + str(applied['primary_inode']), '--retain-handles',
-                        '--expected-config-sha256=' + digest, *expected_transit)
+                        '--expected-config-sha256=' + digest, *expected_transit, *expected_inputs)
         record = json_file(self.connector)
         require(record['main_netns_inode'] == applied['primary_inode'], 'helper joined another namespace')
+        check_prepared_inputs(applied, record)
         require(record.get('shared_transit') == descriptor.get('shared_transit'),
                 'shared transit changed between preflight and prepare')
         require(record.get('egress', {}).get('shared_interfaces') ==
@@ -893,8 +927,12 @@ class Instance:
                 'shared Egress changed between preflight and prepare')
         for namespace in record['namespaces']:
             pin = pins / namespace['name']
-            require(mount_at(pin).get('type') == 'nsfs' and pin.stat().st_ino == namespace['inode'],
+            identity = pin.stat()
+            require(mount_at(pin).get('type') == 'nsfs' and
+                    (identity.st_dev, identity.st_ino) == (namespace['device'], namespace['inode']),
                     'native namespace did not propagate to the host: ' + namespace['name'])
+        # Only a durably prepared generation can be handed to the service.
+        applied['transit_handoff'] = bool(transit)
         applied['state'] = 'prepared'
         save(self.applied, applied)
 
@@ -989,8 +1027,10 @@ class Instance:
                     '--volume', str(self.run / 'netns') + ':/run/netns:rw,rshared',
                     '--volume', str(self.run / 'bpf') + ':/sys/fs/bpf:rw'], '--force')
                 require(json_file(self.connector)['state'] == 'cleaned', 'runtime did not confirm cleanup')
-            # Also verify when inner prepare failed before writing its record.
-            if mount_at(primary) and applied.get('transit'):
+            # During preflight rejection no service was authorized to take
+            # this device. Older records lack this proof and remain strict.
+            before_handoff = applied['state'] == 'preparing' and applied.get('transit_handoff') is False
+            if not before_handoff and mount_at(primary) and applied.get('transit'):
                 links = json.loads(run('nsenter', '--net=' + str(primary), 'ip', '-j', 'link', 'show',
                                        'dev', applied['transit']['ifname']).stdout)
                 require(len(links) == 1 and links[0]['address'] == applied['transit']['address'] and
