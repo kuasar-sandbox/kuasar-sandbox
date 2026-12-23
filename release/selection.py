@@ -254,9 +254,9 @@ def require_stable(value: object, field: str, source: str) -> str:
 # New producers on the active 0.x lines. A later cut updates this ownership
 # without changing how historical releases or accepted stages are consumed.
 PUBLICATION_BRANCHES = {"0.1": "release/v0.1.x", "0.2": "release/v0.2.x", "0.3": "main"}
-# These units have cut a maintenance branch for 0.3 previews. Connector and
-# runtime still produce 0.3 previews on main. Stable admission is independent.
-PREVIEW_BRANCHES = {
+# A unit moves both Stable and Preview to its maintenance line at cutover.
+# Other units can still release the same minor version from main.
+UNIT_PUBLICATION_BRANCHES = {
     ("0.3", "platform"): "release/v0.3.x",
     ("0.3", "sandboxer"): "release/v0.3.x",
     ("0.3", "orchestrator"): "release/v0.3.x",
@@ -270,10 +270,9 @@ def validate_publication_source(version: str, source_ref: str, *, unit: str | No
         raise ManifestError(f"invalid publication version: {version}")
     line = ".".join(core.split(".")[:2])
     owner = "main" if version.startswith("vmlinux-") else PUBLICATION_BRANCHES.get(line)
-    if "-preview." in version:
-        if version.startswith("release-"):
-            unit = "platform"
-        owner = PREVIEW_BRANCHES.get((line, unit), owner)
+    if version.startswith("release-"):
+        unit = "platform"
+    owner = UNIT_PUBLICATION_BRANCHES.get((line, unit), owner)
     if owner is not None and source_ref != owner:
         raise ManifestError(f"new {version} must be published from {owner}, got {source_ref}")
     if source_ref not in ('main', f'release/v{line}.x'):

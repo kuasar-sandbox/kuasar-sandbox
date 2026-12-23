@@ -213,7 +213,7 @@ def main() -> None:
         if candidate_ref is None:
             raise coordinator.Deferred(f"{source_ref} requires a published kernel: {tag}; publish it from guest-runtime main")
         if publication is PublicationState.NEW:
-            coordinator.selection.validate_publication_source(tag, candidate_ref)
+            coordinator.selection.validate_publication_source(tag, candidate_ref, unit=unit.name)
         _, started_sha, _ = producer_state(unit, tag, status)
         if started_sha is None:
             unstarted.append(unit.name)

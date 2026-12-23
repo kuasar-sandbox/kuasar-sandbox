@@ -1082,8 +1082,7 @@ components:
         for suffix in ("", "-preview.20261113"):
             for core, owner, other in (("0.1.15", "release/v0.1.x", "main"),
                                        ("0.2.1", "release/v0.2.x", "main"),
-                                       ("0.3.2", "release/v0.3.x", "main") if suffix else
-                                       ("0.3.2", "main", "release/v0.3.x")):
+                                       ("0.3.2", "release/v0.3.x", "main")):
                 command = [sys.executable, str(coordinator.CONTROL_ROOT / "release/selection.py"),
                            "--validate-publication-source", "release-v" + core + suffix]
                 with self.subTest(core=core, suffix=suffix):
@@ -2343,32 +2342,50 @@ class StableComponentPreparationTest(unittest.TestCase):
         self.assertFalse(any(row[1] == 'runtime' for row in self.events))
 
     def test_final_aggregate_freeze_uses_prepared_component_sources(self):
+        self.check_stable_freeze('main', 'release-v0.4.0')
+
+    def test_maintenance_stable_admits_new_units_and_reuses_existing_tags(self):
+        self.check_stable_freeze('release/v0.3.x', 'release-v0.3.2')
+
+    def check_stable_freeze(self, ref, version):
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
-        components = '\n'.join(f'  {unit.name}: ' + ('runtime-' if unit.name == 'runtime' else 'vmlinux-' if unit.name == 'vmlinux' else '')
-                               + ('v0.1.7' if unit.name == 'vmlinux' else 'v0.3.0') for unit in coordinator.UNITS)
-        manifest = ('delivery: node-infra-v2\nversion: release-v0.3.0\ncomponents:\n' + components +
+        tags = {unit.name: ('vmlinux-v0.1.7' if unit.name == 'vmlinux' else
+                             'runtime-v0.4.0' if unit.name == 'runtime' else 'v0.4.0')
+                for unit in coordinator.UNITS}
+        fixed = set()
+        if ref != 'main':
+            tags.update(accelerator='v0.3.0', connector='v0.2.0', runtime='runtime-v0.3.0',
+                        sandboxer='v0.3.2', orchestrator='v0.3.2')
+            fixed = {'accelerator', 'connector', 'runtime', 'vmlinux'}
+        components = '\n'.join(f'  {name}: {tag}' for name, tag in tags.items())
+        manifest = (f'delivery: node-infra-v2\nversion: {version}\ncomponents:\n' + components +
                     '\nnotes:\n  mode: fixed\n  body: |\n    # Reviewed release\n')
         preview = manifest.replace('components:\n', 'preview_version: preview.20261128\ncomponents:\n')
         source = repository.commit_files('planned Stable', {'releases/release.yaml': manifest,
                                                            'releases/daily-preview.yaml': preview})
         events = []
+        def state(unit):
+            status = coordinator.ReleaseStatus({}, 'd' * 40, True) if unit.name in fixed else coordinator.ReleaseStatus(None, None, False)
+            return mock.Mock(status=lambda tag: status)
         def prepared(plans, version, platform_sha):
+            for name, plan in plans.items():
+                self.assertEqual(plan.source_ref, None if name in fixed else ref)
             events.append('components')
             for name, plan in list(plans.items()):
-                plans[name] = coordinator.replace(plan, source_sha=self.merges.get(name, plan.source_sha),
+                plans[name] = coordinator.replace(plan, source_sha=plan.source_sha if name in fixed else self.merges.get(name, plan.source_sha),
                                                   source_ref=None, action='fixed')
         def freeze(*args, **kwargs):
             events.append('freeze')
-            self.assertEqual(kwargs['source_shas']['runtime'], self.merges['runtime'])
+            self.assertEqual(kwargs['source_shas']['runtime'], 'd' * 40 if 'runtime' in fixed else self.merges['runtime'])
             self.assertEqual(kwargs['source_shas']['sandboxer'], self.merges['sandboxer'])
             return 'f' * 40
         with (mock.patch.object(formal, 'ROOT', repository.root),
-              mock.patch.dict(formal.os.environ, RELEASE_VERSION='release-v0.3.0', PLATFORM_REF='main', PLATFORM_SHA=source),
+              mock.patch.dict(formal.os.environ, RELEASE_VERSION=version, PLATFORM_REF=ref, PLATFORM_SHA=source),
               mock.patch.object(formal, 'existing_publication', return_value=formal.PublicationState.NEW),
               mock.patch.object(coordinator, 'branch_sha', side_effect=lambda repo, ref:
                                 source if repo == coordinator.PLATFORM_REPOSITORY else 'a' * 40),
-              mock.patch.object(coordinator, 'RepositoryState', return_value=mock.Mock(status=lambda tag: coordinator.ReleaseStatus(None, None, False))),
+              mock.patch.object(coordinator, 'RepositoryState', side_effect=state),
               mock.patch.object(coordinator, 'release_runs', return_value=[]),
               mock.patch.object(coordinator, 'source_dependencies', side_effect=lambda unit, sha: unit.dependencies),
               mock.patch.object(coordinator, 'confirm_producer'),
