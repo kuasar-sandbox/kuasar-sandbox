@@ -1,38 +1,33 @@
 delivery: node-infra-v2
-version: release-v0.3.1
-previous_version: release-v0.3.0
+version: release-v0.3.2
+previous_version: release-v0.3.1
 components:
   accelerator: v0.3.0
   connector: v0.2.0
-  sandboxer: v0.3.1
-  orchestrator: v0.3.1
+  sandboxer: v0.3.2
+  orchestrator: v0.3.2
   runtime: runtime-v0.3.0
   vmlinux: vmlinux-v0.1.7
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.1
+    # Kuasar Sandbox release-v0.3.2
 
-    Kuasar Sandbox 0.3.1 fixes failures when reconnecting to a sandbox or exporting its contents immediately after Pause. It also reduces redundant work when saving and restoring memory checkpoints.
+    Kuasar Sandbox 0.3.2 fixes a Pause timeout on large disks with limited IOPS and two problems with how sandbox launches handle the stop signal declared by an OCI image.
 
-    ## Pause, reconnect and export
+    ## Pause with large disks
 
-    - **Reconnect and whole-sandbox export.** If the previous runtime is still retiring, an immediate Connect or export can now wait briefly and retry admission against the same paused instance. If retirement is still pending after four backoffs totaling 1.5 seconds, the API returns HTTP 503. The backoff budget excludes cleanup time. Publication itself runs only once. [Orchestrator #660](https://github.com/kuasar-sandbox/orchestrator/pull/660) · [#662](https://github.com/kuasar-sandbox/orchestrator/pull/662)
-    - **Protect the source during resume.** If a resume starts while a migration export is waiting for the previous runtime to retire, the export returns HTTP 409. Even if startup fails and the sandbox returns to the same checkpoint, the old request cannot publish it or delete the source. Check the sandbox state before starting a new export.
-    - **Single Workspace export.** Export can read the selected frozen disk from its Checkpoint Holder before local disk replay finishes. Previously, a request in this window could fail with HTTP 503. [Sandboxer #585](https://github.com/kuasar-sandbox/sandboxer/pull/585)
+    - A whole-sandbox Pause could remain in `pausing` when scanning all disk mappings took longer than the Checkpoint Holder's 30-second registration deadline. The next attempt repeated the same scan. The Holder now opens frozen disks using the presence bitmap and reads detailed mappings in bounded ranges as needed. [Sandboxer #592](https://github.com/kuasar-sandbox/sandboxer/pull/592)
+    - The on-disk checkpoint format is unchanged. The root is checked on open. Damage deeper in the mapping tree can surface on first access to the affected range or during export.
 
-    ## Memory checkpoints
+    ## Image stop signals
 
-    - Pause limits how far it scans parent memory bitmaps when fragmented layers advance only a few pages at a time. [Sandboxer #580](https://github.com/kuasar-sandbox/sandboxer/pull/580)
-    - When a restored application reads memory sequentially, a foreground fault can fill the beginning of a pending read. The fault handler now reuses the next contiguous range of missing pages in that buffer, reducing repeated reads. [Sandboxer #587](https://github.com/kuasar-sandbox/sandboxer/pull/587)
+    - Sandboxer now accepts valid Linux real-time signal names such as `SIGRTMIN+3` in image metadata. Existing flattened images work without a rebuild. Invalid offsets still fail before boot. [Sandboxer #595](https://github.com/kuasar-sandbox/sandboxer/pull/595)
+    - New E2B sandbox definitions and temporary Builder launches use `SIGTERM` for managed `envd`. This prevents the image entrypoint's stop signal from blocking startup or sending the wrong signal to `envd`. Bare sandboxes retain image defaults and explicit overrides. Direct launches of saved Sandbox and Snapshot artifacts keep their recorded settings. [Orchestrator #667](https://github.com/kuasar-sandbox/orchestrator/pull/667)
 
-    ## Upgrade and compatibility
+    ## Upgrade from 0.3.1
 
-    Upgrade `node-ctl` and `sandbox-ctl` together. The Workspace export fix is also linked into `node-ctl`. No configuration or checkpoint format migration is required when upgrading from 0.3.0. For earlier versions, review the [0.3.0 upgrade notes](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.0), including the checkpoint memory limit.
-
-    Repeated Pause on an already paused sandbox and ordinary Connect to a missing sandbox now return structured E2B errors. After Connect, wait for the sandbox to enter `running` before pausing again. A Pause during startup still returns HTTP 409, which some SDK versions handle incorrectly. [Known SDK limitation](https://github.com/kuasar-sandbox/orchestrator/issues/658)
-
-    **Offline tests with Docker 29.** Use the classic `overlay2` image store in Workbench. With the containerd image store, an offline image can load successfully and a later lookup by its configuration digest can fail. [Known Docker limitation](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577)
+    Upgrade `node-ctl` and `sandbox-ctl` together. The changes require no configuration or checkpoint migration. For upgrades from earlier release lines, review the [0.3.0 upgrade notes](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.0).
 
     ## Component versions
 
@@ -40,15 +35,15 @@ notes:
     |---|---|
     | Accelerator | [v0.3.0](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.3.0) |
     | Connector | [v0.2.0](https://github.com/kuasar-sandbox/connector/releases/tag/v0.2.0) |
-    | Sandboxer | [v0.3.1](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.3.1) |
-    | Orchestrator | [v0.3.1](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.3.1) |
+    | Sandboxer | [v0.3.2](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.3.2) |
+    | Orchestrator | [v0.3.2](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.3.2) |
     | Guest runtime | [runtime-v0.3.0](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.0) |
     | Guest kernel | [vmlinux-v0.1.7](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/vmlinux-v0.1.7) |
 
-    [Sandboxer changes](https://github.com/kuasar-sandbox/sandboxer/compare/v0.3.0...v0.3.1) · [Orchestrator changes](https://github.com/kuasar-sandbox/orchestrator/compare/v0.3.0...v0.3.1) · [Platform changes](https://github.com/kuasar-sandbox/kuasar-sandbox/compare/release-v0.3.0...release-v0.3.1)
+    [Sandboxer changes](https://github.com/kuasar-sandbox/sandboxer/compare/v0.3.1...v0.3.2) · [Orchestrator changes](https://github.com/kuasar-sandbox/orchestrator/compare/v0.3.1...v0.3.2) · [Platform changes](https://github.com/kuasar-sandbox/kuasar-sandbox/compare/release-v0.3.1...release-v0.3.2)
 
     ## Download and use
 
     Choose the Linux x86_64 or aarch64 assets for your host and verify their sizes and SHA-256 digests. Extract the six component packages and the platform release archive together. Import the separate Workbench image with `docker load -i`. Workbench system mode requires trusted administrators and privileged Docker access.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.1/docs/quickstart.md) and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.1/docs/deployment.md). Use demo credentials and self-signed certificates only for evaluation. Report security issues through [private disclosure](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new).
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2/docs/quickstart.md) and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.2/docs/deployment.md). Use demo credentials and self-signed certificates only for evaluation. Report security issues through [private disclosure](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new).
