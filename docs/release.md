@@ -103,7 +103,7 @@ Daily uses the existing CI GitHub App to open alignment PRs. Its component write
 
 ## 3. Branches and version lines
 
-Each platform branch maintains its own Stable and Daily manifests and can reuse complete component Releases by exact tag. The platform mainline targets 0.4. New 0.3 Previews for the platform, Sandboxer and Orchestrator come from their respective `release/v0.3.x` branches. Accelerator, Connector and Runtime retain `main` for new 0.3 builds. The 0.1 and 0.2 lines use their own maintenance branches. The Daily schedule does not change Stable admission.
+Each platform branch maintains its own Stable and Daily manifests and can reuse complete component Releases by exact tag. The platform mainline targets 0.4. New 0.3 Stable and Preview releases for the platform, Sandboxer and Orchestrator come from their respective `release/v0.3.x` branches. Accelerator, Connector and Runtime retain `main` for new 0.3 builds. The 0.1 and 0.2 lines use their own maintenance branches. The Daily schedule does not change Stable admission.
 
 The vmlinux release unit publishes every new kernel from `guest-runtime/main`, including `vmlinux-v0.1.x` versions. A maintenance aggregate pins a complete kernel Release. To select a new kernel in maintenance, publish it from guest-runtime main first, then update the maintenance manifest. Runtime follows the usual component branch rules.
 
