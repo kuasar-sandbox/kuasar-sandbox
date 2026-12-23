@@ -280,6 +280,8 @@ namespace 中的正常 halt 可能返回 130，需同时检查网络 cleanup 完
 
 使用配置化站点实例，不使用 `quickstart` profile。从匹配部署包的 `examples/local-egress/` 开始。网络所有者需要提供保留的 `egress` 命名空间，其中已有专用、接通且为 UP 的 `egress-uplink`，并具备可达的上游 next hop。不要在 Linux 配置 VPP 网关/SNAT 地址，也不要对这些地址另做 Linux SNAT。此处前提是站点分配的网络资源，不是让用户移走管理接口或承载宿主默认路由的接口。
 
+不使用 `link.json` 的独立 Gateway 与 Worker 共用主网络命名空间。请为两者的专用接口分配不同设备。本地托管 pair 在不同网络命名空间内可以使用同名设备。
+
 实例预算应同时容纳网关、Node 资源池和管理服务。示例网关声明 `heap_size: 4G` 与 `stats_size: 1G`；Quick Start 的整节点 6 GiB 体验预算不是网关/Builder 的容量建议。按工作负载设置每个 Area/Pool 面向每个 outer access 的 `max_connections`、CPU 和内存。外部 uplink MTU 必须与 `gateway.yaml` 精确一致，启动时会检查。
 
 ### 2. 安装相互匹配的配置
@@ -448,7 +450,8 @@ geneve_port_base: 61000
 
 Docker 借入 transit 或共享 Egress 时，在第一次启动前显式准备保留句柄。这个路径接受本地
 rootful Docker daemon 中完整、从未启动过的容器 ID，使用原生 host 网络。使用专用链路的普通开发仍可使用 bridge。保留镜像正常入口，禁用自动重启/自动删除，并
-提供三个恢复绑定。使用专用原生 cgroup parent，即使调用方在 `docker start` 后
+提供三个恢复绑定。Docker 的辅助容器在 `/run/node-infra-primary` 挂载主网络命名空间句柄，站点卷请避开该路径及其子路径。
+使用专用原生 cgroup parent，即使调用方在 `docker start` 后
 立即退出，恢复仍可证明旧消费者已经全部结束：
 
 ```sh

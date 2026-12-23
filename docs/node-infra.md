@@ -376,6 +376,10 @@ addresses out of Linux address configuration; do not also apply Linux SNAT to
 those addresses. This prerequisite is the site's network allocation, not a
 request to move its management or host-default-route interface.
 
+An independent Gateway without `link.json` shares the primary network
+namespace with the Worker. Assign different devices to their dedicated
+interfaces. A local pair can use the same name in separate namespaces.
+
 Size the instance for the gateway as well as Node pools and management. The
 example gateway declares `heap_size: 4G` and `stats_size: 1G`; the Quick Start's
 6 GiB whole-node trial budget is not a gateway/Builder sizing recommendation.
@@ -676,6 +680,8 @@ first start. This optional path accepts a complete, never-started container ID
 from the local rootful Docker daemon. It uses native host networking; ordinary
 bridge development remains available with dedicated links. Keep the normal
 image entrypoint, no automatic restart/auto-remove, and the three recovery binds.
+Docker reserves `/run/node-infra-primary` for the helper's network namespace
+handle. Keep site mounts off that path and its descendants.
 Use a dedicated native cgroup parent so recovery can prove that all old consumers
 have ended even when the caller dies immediately after `docker start`:
 

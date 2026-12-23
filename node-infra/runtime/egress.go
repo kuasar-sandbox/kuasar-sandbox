@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -310,6 +311,15 @@ func describeEgress(r *record, sw *vswitch.Config, active bool) (*egressRecord, 
 	result := &egressRecord{RuntimeDir: gateway.RuntimeDir, SharedInterfaces: gateway.SharedInterfaces()}
 	stateRoot := filepath.Dir(recordPath)
 	if noLink {
+		// Only an independent Gateway uses the Worker's primary namespace.
+		// A local pair can have identically named links in separate namespaces.
+		if name := r.Transit.Name; name != "" && !slices.Contains(result.SharedInterfaces, name) {
+			for _, iface := range gateway.Interfaces {
+				if iface.Name == name {
+					return nil, fmt.Errorf("Worker Transit and Gateway both require exclusive use of %s in the primary namespace", name)
+				}
+			}
+		}
 		if err := validateGatewayPaths(stateRoot, result.RuntimeDir, nil); err != nil {
 			return nil, err
 		}
