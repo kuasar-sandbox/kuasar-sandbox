@@ -1,54 +1,63 @@
 delivery: node-infra-v2
-version: release-v0.3.1
-previous_version: release-v0.3.0
+version: release-v0.4.0
+previous_version: release-v0.3.1
 components:
-  accelerator: v0.3.0
-  connector: v0.2.0
-  sandboxer: v0.3.1
-  orchestrator: v0.3.1
-  runtime: runtime-v0.3.0
+  accelerator: v0.4.0
+  connector: v0.3.0
+  sandboxer: v0.4.0
+  orchestrator: v0.4.0
+  runtime: runtime-v0.3.1
   vmlinux: vmlinux-v0.1.7
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.1
+    # Kuasar Sandbox release-v0.4.0
 
-    Kuasar Sandbox 0.3.1 fixes failures when reconnecting to a sandbox or exporting its contents immediately after Pause. It also reduces redundant work when saving and restoring memory checkpoints.
+    Kuasar Sandbox 0.4.0 lets a standalone node start from a checkpoint on another node before the full copy arrives. It also lets sandboxes use an existing Linux uplink while the host keeps its addresses and routes.
 
-    ## Pause, reconnect and export
+    ## Start from a remote checkpoint
 
-    - **Reconnect and whole-sandbox export.** If the previous runtime is still retiring, an immediate Connect or export can now wait briefly and retry admission against the same paused instance. If retirement is still pending after four backoffs totaling 1.5 seconds, the API returns HTTP 503. The backoff budget excludes cleanup time. Publication itself runs only once. [Orchestrator #660](https://github.com/kuasar-sandbox/orchestrator/pull/660) · [#662](https://github.com/kuasar-sandbox/orchestrator/pull/662)
-    - **Protect the source during resume.** If a resume starts while a migration export is waiting for the previous runtime to retire, the export returns HTTP 409. Even if startup fails and the sandbox returns to the same checkpoint, the old request cannot publish it or delete the source. Check the sandbox state before starting a new export.
-    - **Single Workspace export.** Export can read the selected frozen disk from its Checkpoint Holder before local disk replay finishes. Previously, a request in this window could fail with HTTP 503. [Sandboxer #585](https://github.com/kuasar-sandbox/sandboxer/pull/585)
+    With [Live Export](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/docs/node-api.md#live-export), retain a checkpoint when you pause. Use the sandbox ID and checkpoint ID to restore a whole sandbox, launch independent sandboxes from a template, or attach one Workspace disk. The source sandbox can resume while consumers read the frozen version.
 
-    ## Memory checkpoints
+    The target fetches missing data on demand and builds a local copy in the background. Import creates a paused sandbox. Its first Connect opens the source connection. Use `--ttl` and `--max-sessions` to control how long a checkpoint admits new readers and how many can connect at once.
 
-    - Pause limits how far it scans parent memory bitmaps when fragmented layers advance only a few pages at a time. [Sandboxer #580](https://github.com/kuasar-sandbox/sandboxer/pull/580)
-    - When a restored application reads memory sequentially, a foreground fault can fill the beginning of a pending read. The fault handler now reuses the next contiguous range of missing pages in that buffer, reducing repeated reads. [Sandboxer #587](https://github.com/kuasar-sandbox/sandboxer/pull/587)
+    - **Choose the restore mode.** A memory restore preserves process state. A remote page fault can cost a network round trip. Measure latency through the first successful guest command. For a fresh boot with the saved disks, set `memory` to `false` on Import. Use ordinary export if you need to shut down the source immediately.
+    - **Retire the source safely.** Start or attach every intended consumer, then withdraw the publication. Existing sessions continue. Wait for `liveLocalized` to be true on every target and for `liveStarting` and `liveSessions` to reach zero on the source. Keep storage for any ordinary remote parent layers available.
+
+    ## Share a Linux uplink
+
+    A Worker can send GENEVE traffic over an existing IPv4 interface with `transit_dev_mode: shared`. A Gateway can use one uplink for both GENEVE ingress and its SNAT Pool. Linux keeps the device in its namespace, and the host retains its network configuration.
+
+    Configure IPv4 and return routes, and reserve the required UDP ports. Allow for encapsulation and options in the MTU. Use separate uplinks for a Worker and an independent Gateway in the same namespace. A managed local pair keeps its dedicated link and can share the Gateway's external uplink. See the [node deployment guide](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/node-infra.md#optional-namespace-isolation-and-transit).
+
+    **Per-sandbox routing metadata.** On Create or Build registration, pass ordered outbound GENEVE options in `transit_geneve_opts`. Omit the field to inherit the options or send `[]` to clear them. The settings apply when the port is allocated. [Network settings and limits](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/docs/sandbox-lifecycle.md#select-the-network-and-outbound-egress)
+
+    ## Checkpoint storage and node recovery
+
+    - **Checkpoint format.** Start with `sandbox-ctl run --enable-checkpoint`. New checkpoint descriptors use local storage. At publication, `publish --mode local` writes new payloads as tarstreams and `--mode bundle` writes Manifest Bundles. Copies preserve their original format. The deprecated `run --checkpoint-mode` affects only automatic Live reception and BindDisk. [Checkpoint storage](https://github.com/kuasar-sandbox/sandboxer/blob/v0.4.0/docs/runtime.md#checkpoint-memory-save)
+    - **Large sparse disks.** Opening a frozen disk uses its coverage bitmap. The node resolves the detailed layout in bounded ranges as needed, reducing work before the first read.
+    - **Network readiness.** Dedicated Transit setup checks the address source before moving a device. Reopening a switch checks a requested MTU against the existing links. Readiness identifies missing forwarding programs even when statistics filters remain.
+    - **Interrupted deployment.** The node checks device conflicts before handoff, records helper identity for recovery and reclaims verified temporary ownership files on retry. Docker deployments must reserve `/run/node-infra-primary` and its descendants for the helper.
 
     ## Upgrade and compatibility
 
-    Upgrade `node-ctl` and `sandbox-ctl` together. The Workspace export fix is also linked into `node-ctl`. No configuration or checkpoint format migration is required when upgrading from 0.3.0. For earlier versions, review the [0.3.0 upgrade notes](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.3.0), including the checkpoint memory limit.
-
-    Repeated Pause on an already paused sandbox and ordinary Connect to a missing sandbox now return structured E2B errors. After Connect, wait for the sandbox to enter `running` before pausing again. A Pause during startup still returns HTTP 409, which some SDK versions handle incorrectly. [Known SDK limitation](https://github.com/kuasar-sandbox/orchestrator/issues/658)
-
-    **Offline tests with Docker 29.** Use the classic `overlay2` image store in Workbench. With the containerd image store, an offline image can load successfully and a later lookup by its configuration digest can fail. [Known Docker limitation](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577)
+    - Install V2 readers and the matching Sandboxer on every target before enabling Live Export. Drain existing Live dependencies before changing reference formats. The standalone publisher listener is off by default. Use a reachable advertised address on a controlled, encrypted network.
+    - Upgrade Connector and node-infra together. Before switching network modes or downgrading, [stop and recover the instance](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/node-infra.md#stop-recover-and-replace-an-instance) with its original image and tools. Older helpers cannot read recovery schema 3.
+    - Wait for `running` before calling Pause again. Some SDKs misinterpret [HTTP 409 during startup](https://github.com/kuasar-sandbox/orchestrator/issues/658). For offline Workbench tests with Docker 29, use the classic `overlay2` store to avoid [image lookup failures](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577) with the containerd image store.
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | Accelerator | [v0.3.0](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.3.0) |
-    | Connector | [v0.2.0](https://github.com/kuasar-sandbox/connector/releases/tag/v0.2.0) |
-    | Sandboxer | [v0.3.1](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.3.1) |
-    | Orchestrator | [v0.3.1](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.3.1) |
-    | Guest runtime | [runtime-v0.3.0](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.0) |
+    | Accelerator | [v0.4.0](https://github.com/kuasar-sandbox/accelerator/releases/tag/v0.4.0) |
+    | Connector | [v0.3.0](https://github.com/kuasar-sandbox/connector/releases/tag/v0.3.0) |
+    | Sandboxer | [v0.4.0](https://github.com/kuasar-sandbox/sandboxer/releases/tag/v0.4.0) |
+    | Orchestrator | [v0.4.0](https://github.com/kuasar-sandbox/orchestrator/releases/tag/v0.4.0) |
+    | Guest runtime | [runtime-v0.3.1](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/runtime-v0.3.1) |
     | Guest kernel | [vmlinux-v0.1.7](https://github.com/kuasar-sandbox/guest-runtime/releases/tag/vmlinux-v0.1.7) |
-
-    [Sandboxer changes](https://github.com/kuasar-sandbox/sandboxer/compare/v0.3.0...v0.3.1) · [Orchestrator changes](https://github.com/kuasar-sandbox/orchestrator/compare/v0.3.0...v0.3.1) · [Platform changes](https://github.com/kuasar-sandbox/kuasar-sandbox/compare/release-v0.3.0...release-v0.3.1)
 
     ## Download and use
 
-    Choose the Linux x86_64 or aarch64 assets for your host and verify their sizes and SHA-256 digests. Extract the six component packages and the platform release archive together. Import the separate Workbench image with `docker load -i`. Workbench system mode requires trusted administrators and privileged Docker access.
+    Choose the Linux x86_64 or aarch64 assets for your host and verify their sizes and SHA-256 digests. Extract the six component archives and `platform-release` together. Load the separate Workbench image with `docker load -i`. Workbench system mode requires a trusted administrator and privileged Docker access.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.1/docs/quickstart.md) and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.1/docs/deployment.md). Use demo credentials and self-signed certificates only for evaluation. Report security issues through [private disclosure](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new).
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/quickstart.md) and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/deployment.md). Use demo credentials and self-signed certificates only for evaluation. Report security issues through [private disclosure](https://github.com/kuasar-sandbox/kuasar-sandbox/security/advisories/new).
