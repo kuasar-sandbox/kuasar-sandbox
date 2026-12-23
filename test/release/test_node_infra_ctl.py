@@ -332,7 +332,35 @@ class DeploymentTests(unittest.TestCase):
                 finally:
                     os._exit(42)
             self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 41)
-            self.assertEqual(ctl.json_file(node.applied)['state'], 'preparing')
+            applied = ctl.json_file(node.applied)
+            self.assertEqual(applied['state'], 'preparing')
+            staging = node.run.parent / '.owner-staging'
+            if step == 'staged':
+                original, = staging.iterdir()
+                # A different generation and unknown files share this private directory.
+                other = staging / '.owner.jsonother123'
+                other.write_text(json.dumps(dict(owner=applied['owner'], generation='other')))
+                payload = original.read_bytes()
+                prefix = original.name.rsplit('-', 1)[0]
+                unknown = staging / (prefix + '-unknown1')
+                unknown.write_bytes(b'?' * len(payload))
+                peer = staging / original.name.replace(node.name, 'peer', 1)
+                peer.write_bytes(payload)
+                linked = staging / (prefix + '-symlink1')
+                linked.symlink_to(peer)
+                shared = staging / (prefix + '-hardlink')
+                os.link(peer, shared)
+                preserved = {unknown, other, peer, linked, shared}
+                for _ in range(2):
+                    pid = os.fork()
+                    if pid == 0:
+                        try:
+                            with patch.object(ctl.os, 'replace', side_effect=interrupt):
+                                node.recover()
+                        finally:
+                            os._exit(42)
+                    self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 41)
+                    self.assertEqual(len(set(staging.iterdir()) - preserved), 1)
             if step == 'unknown':
                 foreign = node.run / '.owner.jsonunknown'
                 foreign.write_text('unrelated')
@@ -345,6 +373,17 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(ctl.json_file(node.applied)['state'], 'cleaned')
             self.assertFalse(node.run.exists())
             command.assert_not_called()
+            if step == 'staged':
+                self.assertEqual(set(staging.iterdir()), preserved)
+                self.assertTrue(linked.is_symlink())
+                self.assertTrue(shared.samefile(peer))
+                self.assertEqual(peer.read_bytes(), payload)
+                self.assertEqual(unknown.read_bytes(), b'?' * len(payload))
+                self.assertEqual(ctl.json_file(other)['generation'], 'other')
+                for path in preserved:
+                    path.unlink()
+            else:
+                self.assertFalse(list(staging.iterdir()))
 
     def test_private_shared_gateway_journal_before_prepare(self):
         self.node.recovery.mkdir()
@@ -477,7 +516,17 @@ class DeploymentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'reuses recovery source'):
                 docker.native_bindings(data, {'driver': 'cgroupfs'})
             mounts[-1]['Source'] = str(self.root / 'site')
-            docker.native_bindings(data, {'driver': 'cgroupfs'})
+            internal = '/run/node-infra-primary'
+            for target in (internal, internal + '/child', '/run/site/../node-infra-primary', internal + '/'):
+                mounts[-1]['Destination'] = target
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, 'node-infra-primary'):
+                    docker.native_bindings(data, {'driver': 'cgroupfs'})
+            mounts[-1]['Destination'] = internal + '-site'
+            selected = docker.native_bindings(data, {'driver': 'cgroupfs'})
+            args, _ = docker.helper_arguments(['--network=ns:' + str(docker.run / 'primary'), *selected['volumes']])
+            self.assertEqual(sum(':' + internal + ':' in arg for arg in args), 1)
+            ctl.bindings(text + f'\n[Container]\nVolume={self.root}/site:{internal}:rw', 'test')
+            mounts[-1]['Destination'] = '/run/site-netns'
 
             def quadlet(src, mode):
                 ctl.bindings(text + f'\n[Container]\nVolume={src}:/run/site:{mode}', 'test')

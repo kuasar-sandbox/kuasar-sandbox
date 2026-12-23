@@ -17,6 +17,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -141,10 +142,10 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic(path, data, mode=0o600, *, staging=None):
+def atomic(path, data, mode=0o600, *, staging=None, prefix=None):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     require(not path.is_symlink(), f'refusing symlink: {path}')
-    fd, temporary = tempfile.mkstemp(prefix='.' + path.name, dir=staging or path.parent)
+    fd, temporary = tempfile.mkstemp(prefix=prefix or '.' + path.name, dir=staging or path.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
             os.fchmod(stream.fileno(), mode)
@@ -871,7 +872,18 @@ class Instance:
         staging = self.run.parent / '.owner-staging'
         private_directory(staging)
         owner = dict(owner=applied['owner'], generation=applied['generation'])
-        atomic(self.run / 'owner.json', json.dumps(owner, sort_keys=True, indent=2) + '\n', staging=staging)
+        data = json.dumps(owner, sort_keys=True, indent=2) + '\n'
+        # The instance lock excludes a second writer for this generation.
+        # Do not touch another instance's files, links or unrecognized contents.
+        payload = data.encode()
+        prefix = f'.owner.json-{self.name}-{hash_bytes(payload)}-'
+        for path in staging.glob(prefix + '*'):
+            info = path.lstat()
+            if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.geteuid()
+                    and info.st_size == len(payload) and path.read_bytes() == payload
+                    and os.path.samestat(info, path.lstat())):
+                path.unlink()
+        atomic(self.run / 'owner.json', data, staging=staging, prefix=prefix)
 
     def prepare(self):
         if self.applied.exists() and json_file(self.applied)['state'] != 'cleaned':
@@ -1130,6 +1142,7 @@ class DockerInstance(Instance):
     the immutable, never-started container supplies its native bindings.
     """
     runtime = 'docker'
+    helper_primary = '/run/node-infra-primary'
 
     def daemon(self):
         endpoint = os.environ.get('DOCKER_HOST')
@@ -1212,6 +1225,9 @@ class DockerInstance(Instance):
             require(item['Type'] == 'bind', 'retained Docker bindings must be explicit host paths')
             source, target = item['Source'], item['Destination']
             safe_path(source)
+            normalized = Path(os.path.normpath('/' + target.lstrip('/')))
+            require(not normalized.is_relative_to(self.helper_primary),
+                    f'Docker volume conflicts with helper mount {self.helper_primary}: {target}')
             require(target not in mounts, 'duplicate Docker destination')
             mounts[target] = (source, 'rw' if item['RW'] else 'ro', item.get('Propagation', 'rprivate'))
         required = {'/run/node-infra/recovery': (str(self.recovery), 'rw'),
@@ -1284,9 +1300,9 @@ class DockerInstance(Instance):
         network = '--network=ns:' + str(primary)
         require(network in arguments, 'helper must use the saved primary namespace')
         arguments = [value for value in arguments if value != network]
-        return (['--network=none', '--volume', str(primary) + ':/run/node-infra-primary:ro',
+        return (['--network=none', '--volume', f'{primary}:{self.helper_primary}:ro',
                  '--entrypoint=/usr/bin/nsenter', *arguments],
-                ['/usr/bin/nsenter', '--net=/run/node-infra-primary', RUNTIME])
+                ['/usr/bin/nsenter', '--net=' + self.helper_primary, RUNTIME])
 
     def service_state(self):
         return 'active'

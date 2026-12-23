@@ -82,6 +82,15 @@ routes:
 	if err != nil || g.RuntimeDir != "/run/connector-egress/local" {
 		t.Fatal(g, err)
 	}
+	// Independent dedicated interfaces share the primary namespace.
+	conflict := strings.ReplaceAll(policy, "right", "left")
+	write(egressConfigPath, "name: local\n"+conflict)
+	for _, active := range []bool{false, true} {
+		_, err := describeEgress(r, sw, active)
+		if err == nil || !strings.Contains(err.Error(), "left") || !strings.Contains(err.Error(), "Gateway") || !strings.Contains(err.Error(), "Worker") {
+			t.Errorf("accepted conflicting dedicated interface (active=%v): %v", active, err)
+		}
+	}
 	for _, input := range []string{
 		`{"name":"local","runtime_dir":"` + runtime + `","interfaces":[{"name":"out0","snat_ports":["40000-40063"]}],"area_files":["area.yaml"]}`,
 		"# gateway file\nName: local\nRuntime_dir: " + runtime + "\n" + policy,
@@ -126,6 +135,11 @@ routes:
 		} else if err != nil || g.Link == nil || !g.AutoTransit || g.Link.MTU != tc.mtu {
 			t.Errorf("%+v: got %+v, %v", tc, g, err)
 		}
+	}
+	// A separate gateway namespace can have its own device called left.
+	write(egressConfigPath, "name: local\nruntime_dir: "+runtime+"\n"+strings.Replace(policy, "name: unused", "name: left", 1))
+	if g, err := describeEgress(r, sw, false); err != nil || g.Link == nil {
+		t.Fatal("distinct namespace", err)
 	}
 	for _, tc := range []struct {
 		ports string
