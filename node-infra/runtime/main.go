@@ -67,6 +67,7 @@ type record struct {
 	// Only fresh deployment descriptions carry this parsed snapshot.
 	// Never serialize it into the recovery journal.
 	config         *vswitch.Config
+	switchInputs   [][]byte
 	Egress         *egressRecord  `json:"egress,omitempty"`
 	Schema         int            `json:"schema"`
 	Generation     string         `json:"generation,omitempty"`
@@ -106,6 +107,7 @@ func run(args []string) error {
 	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	config := flags.String("config", "", "explicit native Connector configuration list")
+	snapshot := flags.String("switch-snapshot", "", "new directory for the service's validated vSwitch inputs")
 	force := flags.Bool("force", false, "cleanup after the instance and all consumers have ended")
 	timeout := flags.Duration("timeout", 120*time.Second, "readiness timeout")
 	expected := flags.String("expected-config-sha256", "", "deployment digest from host preflight")
@@ -134,6 +136,9 @@ func run(args []string) error {
 	}
 	if *force && command != "cleanup" {
 		return errors.New("--force is valid only for cleanup")
+	}
+	if *snapshot != "" && command != "activate" && command != "prepare" {
+		return errors.New("--switch-snapshot is valid only for activate or prepare")
 	}
 	if command == "drain" {
 		return drain(*timeout)
@@ -165,7 +170,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return checkConfiguration(r, *config, false)
+		return checkConfiguration(r, *config, false, "")
 	}
 	if command != "prepare" && command != "activate" && command != "ready" && command != "cleanup" {
 		return fmt.Errorf("unknown command %q", command)
@@ -187,7 +192,7 @@ func run(args []string) error {
 	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
 	switch command {
 	case "prepare":
-		return prepare(*config, *retained, *expected, *expectedTransit, *expectedInputs)
+		return prepare(*config, *retained, *expected, *expectedTransit, *expectedInputs, *snapshot)
 	case "activate":
 		// The switch service commits the first handoff under the cleanup
 		// lock. Ordinary checks by other services remain read-only.
@@ -195,7 +200,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := checkConfiguration(r, *config, r.Transit.Pending); err != nil {
+		if err := checkConfiguration(r, *config, r.Transit.Pending, *snapshot); err != nil {
 			return err
 		}
 		if r.Transit.Pending {
@@ -267,6 +272,7 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 	// Use the selected Connector revision's parser, including its defaulting,
 	// JSON/YAML compatibility and ordered overlay semantics.
 	hash := sha256.New()
+	var inputs [][]byte
 	cfg, err := vswitch.LoadConfigFileWithReader(strings.Join(paths, ":"), func(path string) ([]byte, error) {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -276,6 +282,7 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 		hash.Write([]byte{0})
 		hash.Write(data)
 		hash.Write([]byte{0})
+		inputs = append(inputs, data)
 		return data, nil
 	})
 	if err != nil {
@@ -291,6 +298,7 @@ func describeDeployment(explicit string, active bool) (*record, error) {
 		return nil, err
 	}
 	r := &record{Schema: 2, State: "described", SwitchName: cfg.Name, SwitchNetNS: cfg.SwitchNetNS, PortNetNS: cfg.PortNetNS, Transit: transit{Name: cfg.TransitDev}, ConfigPaths: paths, config: cfg}
+	r.switchInputs = inputs
 	if cfg.TransitDevMode == "shared" {
 		r.Schema = 3
 		r.Transit = transit{}
@@ -415,7 +423,35 @@ func readRecord() (*record, error) {
 	return &r, nil
 }
 
-func checkConfiguration(r *record, explicit string, beforeActivation bool) error {
+// Materialize only the bytes read by the native parser. Keep the original
+// paths in the deployment digest and journal, and preserve overlay order
+// independently of the source filenames. The service owns the parent directory.
+func (r *record) writeSwitchSnapshot(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if len(r.switchInputs) == 0 || len(r.switchInputs) != len(r.ConfigPaths) {
+		return errors.New("missing validated vSwitch inputs")
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	if err := os.Mkdir(filepath.Join(dir, "conf.d"), 0700); err != nil {
+		return err
+	}
+	for i, data := range r.switchInputs {
+		path := filepath.Join(dir, "vswitch.yaml")
+		if i != 0 {
+			path = filepath.Join(dir, "conf.d", fmt.Sprintf("%08d.yaml", i))
+		}
+		if err := os.WriteFile(path, data, 0400); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkConfiguration(r *record, explicit string, beforeActivation bool, snapshot string) error {
 	if err := validateOwnership(r, false); err != nil {
 		return err
 	}
@@ -467,11 +503,17 @@ func checkConfiguration(r *record, explicit string, beforeActivation bool) error
 	}
 	if r.Shared != nil {
 		if beforeActivation {
-			return verifySelection(r.Shared, wanted.config)
+			err = verifySelection(r.Shared, wanted.config)
+		} else {
+			err = checkActiveTransit(r, false)
 		}
-		return checkActiveTransit(r, false)
+	} else {
+		err = verifyTransit(r, false)
 	}
-	return verifyTransit(r, false)
+	if err != nil {
+		return err
+	}
+	return wanted.writeSwitchSnapshot(snapshot)
 }
 
 func writeRecord(r *record) error {
@@ -576,7 +618,7 @@ func checkInputHandoff(r *record, raw string) error {
 	return nil
 }
 
-func prepare(explicit string, retained bool, expected, expectedTransit, expectedInputs string) error {
+func prepare(explicit string, retained bool, expected, expectedTransit, expectedInputs, snapshot string) error {
 	old, err := readRecord()
 	if err == nil && old.State != "cleaned" {
 		// Host preparation pins namespaces before PID 1 starts. The system
@@ -593,7 +635,11 @@ func prepare(explicit string, retained bool, expected, expectedTransit, expected
 					return err
 				}
 			}
-			return checkConfiguration(old, explicit, true)
+			// Only shared transit starts a switch in the network unit.
+			if old.Shared == nil {
+				snapshot = ""
+			}
+			return checkConfiguration(old, explicit, true, snapshot)
 		}
 		return errors.New("previous Connector generation needs cleanup before preparation")
 	}

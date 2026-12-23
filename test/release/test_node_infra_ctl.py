@@ -2,6 +2,7 @@
 """Deployment journal and ownership regression tests; not runtime acceptance."""
 import importlib.machinery
 import importlib.util
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -804,41 +805,66 @@ class DeploymentTests(unittest.TestCase):
         self.assertTrue(linked.is_symlink())
 
     def test_helper_intent_survives_create_start_and_remove_death(self):
-        for boundary in ('create', 'start', 'remove'):
-            with self.subTest(boundary=boundary):
-                applied = {'owner': 'ours', 'generation': 'g1', 'image': 'sha256:' + '1' * 64}
+        for adapter, operation, boundary in product((ctl.Instance, ctl.DockerInstance),
+                                                    ('prepare', 'cleanup'), ('create', 'start', 'rm')):
+            with self.subTest(runtime=adapter.runtime, operation=operation, boundary=boundary):
+                node = adapter('test')
+                node.lock_fd = 99
+                applied = {'owner': 'ours', 'generation': 'g1', 'image': 'sha256:' + '1' * 64,
+                           'boot_id': ctl.boot_id()}
                 containers, calls = {}, []
-                self.node.lock_fd = 99
+                identity = 'a' * 64
 
                 def command(*args, **kwargs):
+                    self.assertEqual(args[0], node.runtime)
                     calls.append(args[1])
-                    saved = ctl.json_file(self.node.applied)['helper']
+                    saved = ctl.json_file(node.applied)['helper']
                     if args[1] == 'create':
                         self.assertEqual(kwargs['pass_fds'], (99,))
                         self.assertNotIn('id', saved)
-                        containers[saved['name']] = {'Id': 'immutable-id', 'Image': applied['image'], 'Config': {'Labels': {
-                            ctl.LABEL: 'ours', ctl.LABEL + '.generation': 'g1', ctl.LABEL + '.operation': 'prepare'}}}
+                        containers[saved['name']] = {'Id': identity, 'Image': applied['image'], 'Config': {'Labels': {
+                            ctl.LABEL: 'ours', ctl.LABEL + '.generation': 'g1', ctl.LABEL + '.operation': operation}}}
                     if args[1] == 'start':
-                        self.assertEqual(args[-1], 'immutable-id')
-                        self.assertEqual(saved['id'], 'immutable-id')
+                        self.assertEqual(args[-1], identity)
+                        self.assertEqual(saved['id'], identity)
                     if args[1] == 'rm':
-                        self.assertEqual(args[-1], 'immutable-id')
+                        self.assertEqual(args[-1], identity)
                         containers.clear()
-                    if args[1] == {'remove': 'rm'}.get(boundary, boundary):
+                    if args[1] == boundary:
                         raise SystemExit('injected helper hook death')
                     return types.SimpleNamespace(stdout='', returncode=0)
 
-                with patch.object(ctl, 'inspect', side_effect=lambda kind, name, runtime='podman': containers.get(name)), \
+                with patch.object(node, 'inspect', side_effect=lambda kind, name: containers.get(name)), \
                      patch.object(ctl, 'run', side_effect=command):
                     with self.assertRaises(SystemExit):
-                        self.node.run_helper(applied, 'prepare', ['--network=none'])
-                    applied = ctl.json_file(self.node.applied)
-                    self.assertIn('helper', applied)
-                    boundary = 'no-more-deaths'
-                    self.node.reap_helper(applied)
+                        node.run_helper(applied, operation, ['--network=ns:' + str(node.run / 'primary')])
+                    if boundary != 'rm':
+                        # Recovery dies after removing the helper but before clearing its intent.
+                        boundary = 'rm'
+                        with self.assertRaises(SystemExit):
+                            node.reap_helper(ctl.json_file(node.applied))
+                    self.assertEqual(ctl.json_file(node.applied)['helper']['id'], identity)
+                    node.reap_helper(ctl.json_file(node.applied))
+                    node.reap_helper(ctl.json_file(node.applied))
                 self.assertFalse(containers)
-                self.assertNotIn('helper', ctl.json_file(self.node.applied))
-                self.assertIn('rm', calls)
+                self.assertNotIn('helper', ctl.json_file(node.applied))
+                self.assertEqual(calls.count('rm'), 1)
+
+    def test_docker_helper_id_save_failure_retains_container(self):
+        node = ctl.DockerInstance('test')
+        applied = {'owner': 'ours', 'generation': 'g1', 'image': 'sha256:' + '1' * 64,
+                   'helper': {'name': node.container + '-g1-prepare', 'operation': 'prepare'}}
+        ctl.save(node.applied, applied)
+        data = {'Id': 'a' * 64, 'Image': applied['image'], 'Config': {'Labels': {
+            ctl.LABEL: 'ours', ctl.LABEL + '.generation': 'g1', ctl.LABEL + '.operation': 'prepare'}}}
+        with patch.object(node, 'inspect', side_effect=[data, data, None]), patch.object(ctl, 'run') as command:
+            with patch.object(ctl, 'save', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                node.reap_helper(ctl.json_file(node.applied))
+            command.assert_not_called()
+            self.assertEqual(ctl.json_file(node.applied), applied)
+            node.reap_helper(ctl.json_file(node.applied))
+            command.assert_called_once_with('docker', 'rm', '--force', data['Id'])
+        self.assertNotIn('helper', ctl.json_file(node.applied))
 
     def test_foreign_helper_blocks_recovery_before_consumers_or_mounts(self):
         applied = {'state': 'preparing', 'owner': 'ours', 'generation': 'g1', 'image': 'sha256:' + '1' * 64,
