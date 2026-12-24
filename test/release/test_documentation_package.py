@@ -246,6 +246,19 @@ class DocumentationPackageTest(unittest.TestCase):
         self.assertEqual((self.root/'guest-runtime/README.md').read_text(),original)
         self.assertEqual((self.root/'vmlinux/docs/vmlinux.md').read_text(),original)
 
+    def test_legacy_erratum_follows_bilingual_selector(self):
+        (self.root / 'platform/docs/download_zh.md').write_text('# 下载\n')
+        header = '[English](README.md) | [简体中文](README_zh.md)'
+        for suffix in ('', '_zh'):
+            (self.root / 'guest-runtime' / f'README{suffix}.md').write_text(
+                '\n' + header + '\n\n# Legacy\n\nCheck SHA256SUMS.\n')
+        output, _ = self.assemble()
+        for suffix in ('', '_zh'):
+            page = (output / 'guide/guest-runtime' / f'README{suffix}.md').read_text()
+            self.assertEqual(page.lstrip().splitlines()[0], header)
+            self.assertIn(f'(../download{suffix}.md)', page)
+            self.assertLess(page.index('> **'), page.index('# Legacy'))
+
     def test_project_entry_and_documentation_index_have_distinct_bilingual_paths(self):
         source = self.root / 'platform'
         declaration = source / 'release/guide-inputs.txt'
