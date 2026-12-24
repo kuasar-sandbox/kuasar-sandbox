@@ -37,13 +37,17 @@ notes:
     - **Checkpoint format.** Start with `sandbox-ctl run --enable-checkpoint`. New checkpoint descriptors use local storage. At publication, `publish --mode local` writes new payloads as tarstreams and `--mode bundle` writes Manifest Bundles. Copies preserve their original format. The deprecated `run --checkpoint-mode` affects only automatic Live reception and BindDisk. [Checkpoint storage](https://github.com/kuasar-sandbox/sandboxer/blob/v0.4.0/docs/runtime.md#checkpoint-memory-save)
     - **Large sparse disks.** Opening a frozen disk uses its coverage bitmap. The node resolves the detailed layout in bounded ranges as needed, reducing work before the first read.
     - **Network readiness.** Dedicated Transit setup checks the address source before moving a device. Reopening a switch checks a requested MTU against the existing links. Readiness identifies missing forwarding programs even when statistics filters remain.
+    - **Node recovery.** After a systemd connection closes, the node reconnects automatically. If the manager remains unavailable, new launches can return HTTP 503. The node pauses pool refills until the connection recovers. Admission logs now distinguish a full queue from a request that expired while waiting.
     - **Interrupted deployment.** The node checks device conflicts before handoff, records helper identity for recovery and reclaims verified temporary ownership files on retry. Docker deployments must reserve `/run/node-infra-primary` and its descendants for the helper.
 
     ## Upgrade and compatibility
 
     - Install V2 readers and the matching Sandboxer on every target before enabling Live Export. Drain existing Live dependencies before changing reference formats. The standalone publisher listener is off by default. Use a reachable advertised address on a controlled, encrypted network.
     - Upgrade Connector and node-infra together. Before switching network modes or downgrading, [stop and recover the instance](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/node-infra.md#stop-recover-and-replace-an-instance) with its original image and tools. Older helpers cannot read recovery schema 3.
-    - Wait for `running` before calling Pause again. Some SDKs misinterpret [HTTP 409 during startup](https://github.com/kuasar-sandbox/orchestrator/issues/658). For offline Workbench tests with Docker 29, use the classic `overlay2` store to avoid [image lookup failures](https://github.com/kuasar-sandbox/kuasar-sandbox/issues/577) with the containerd image store.
+    - Wait for `running` before calling Pause again. Some SDKs misinterpret [HTTP 409 during startup](https://github.com/kuasar-sandbox/orchestrator/issues/658).
+    - If you still use `sandboxstats`, a missing usage file can cause the collector to drop a batch. [Enable Host OTLP](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/examples/custom-telemetry/README.md) and upgrade producers. Confirm that running sandboxes report usage with `sandbox.telemetry.source=runner` before removing the old receiver.
+    - Offline preparation now works with both the classic and containerd image stores on Docker 29. When Docker identifies an image by its manifest or index, allow temporary space for one exported image during verification.
+    - Check applications that require [System V shared memory or `/dev/shm`](https://github.com/kuasar-sandbox/sandboxer/issues/217) before deployment. The guest runtime mounts shared memory at `/run/shm`.
 
     ## Component versions
 
