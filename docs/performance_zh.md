@@ -28,7 +28,7 @@ make test-perf-tools
 ```
 
 `make perf` 先构建当前兄弟仓源码,再运行 accelerator cache benchmark 和主仓的 sandbox,
-Manifest、working-set、density 与 warm-pool deduplication harness。density harness 存在[节点资源与密度](#节点资源与密度)所述的兼容性限制；聚合入口不代表每个 harness 都已通过当前产品验证。单独运行 cache benchmark:
+Manifest、working-set、density 与 warm-pool deduplication harness。密度结果的适用范围见[节点资源与密度](#节点资源与密度)。单独运行 cache benchmark:
 
 ```bash
 make -C ../accelerator perf-cache
@@ -162,9 +162,11 @@ raw/
 三类负载.运行 `test/perf/density-perf.sh` 时应显式记录并发,memory zone,resource
 floor/startup/capacity,workload 参数,观察窗口和随机种子.
 
-当前 density harness 不能原样兼容当前 conductor 配置：它仍输出已移除的 `proxy.mode`、`resource_listen.audit_path` 和 `resource_listen.dampening` 字段。默认 `$WORK/run` 也需要满足当前最大 ID 的 Unix socket 路径预算。在 harness 更新并针对精确组件版本验证之前，不得把 `make perf-density` 当作当前 conductor 的验收。
+可用 `N=2 MODE=idle WL_DURATION=10 REQUIRE_KVM=1 make perf-density` 做短时检查。脚本使用独立的 socket 目录、cgroup 和 TAP 设备，各沙箱从共享的空 ext4 模板创建独立的可写层。晚准入的沙箱可继续完成负载，观察窗口最多延长至排队时限加负载时长，再加 5 秒宽限期。
 
-脚本的文本报告采样 host `MemAvailable`、从日志提取的 controller 计数以及 cgroup `memory.events.local`（`high` 和 `oom`，不是 `oom_kill`）。它不能证明 Guest 业务完成，也不收集下列完整的各池和绑定证据。其打印的 `PASS` 和容量推算不是生产容量结论；最终打印的 verdict 本身也不会转换为失败退出状态。除报告外还须保留 stderr 和工作日志（`PERF_KEEP=1` 保留工作目录）。
+全部沙箱均获准入、打印 `workload done`、上报应用正常退出且 sandbox-ctl 成功结束时，脚本才判定 `PASS` 并返回 0。拒绝和排队取消按客户端各计一次，判定 `DEGRADED` 并返回 2。负载失败、完成证据不足、进程挂起或 cgroup 出现 OOM 事件时，优先判定 `FAIL` 并返回 1。未设置 `REQUIRE_KVM=1` 时，缺少必要环境可能跳过运行。
+
+请保留 stderr 和报告。设置 `PERF_KEEP=1` 可保留日志和各客户端退出码。显式指定的 `WORK` 会保留，运行前目录内只允许有可选的预制 `blk0.img`。报告分别统计 cgroup 的 `oom` 和 `oom_kill`，仅凭 Guest 异常退出无法判断是否发生 OOM。当前日志无法确定队列深度和控制器回收次数。宿主机 `MemAvailable` 采样和容量推算不能作为生产容量结论。
 
 合格的密度报告必须同时观察:
 
@@ -200,7 +202,7 @@ Balloon 不是唯一弹性来源.空闲 CPU 调度,非活跃内存回收,Cgroup 
 
 ### Agent 业务完成基准
 
-原有 `density-perf.sh` 旨在表征资源控制行为，受上述兼容性和证据限制，不等同于完整 Agent 业务吞吐基准。`test/perf/agent-density/benchmark.py` 检查 BMS coding-Agent fixture 的 `summary.json` 和 `process-exit.json`：逻辑任务总数须为 24 或 48，计划须按固定三并发与动态十六并发分批顺序执行（末批可以不足）；全部任务被接纳并正确完成；工具工作次数与确定性结果哈希正确；没有宿主机 OOM Kill、清理失败或进程异常退出。每批从零重新编号的是**任务 ID，而不是重新执行业务**：比较按计划批次顺序、批内任务 ID 展平后的逻辑任务。准入拒绝不能算业务完成。运行实例数采样峰值单独报告，不能据此认定分配器的配置上限。
+`density-perf.sh` 用于表征资源控制行为，受上述证据限制，不等同于完整 Agent 业务吞吐基准。`test/perf/agent-density/benchmark.py` 检查 BMS coding-Agent fixture 的 `summary.json` 和 `process-exit.json`：逻辑任务总数须为 24 或 48，计划须按固定三并发与动态十六并发分批顺序执行（末批可以不足）；全部任务被接纳并正确完成；工具工作次数与确定性结果哈希正确；没有宿主机 OOM Kill、清理失败或进程异常退出。每批从零重新编号的是**任务 ID，而不是重新执行业务**：比较按计划批次顺序、批内任务 ID 展平后的逻辑任务。准入拒绝不能算业务完成。运行实例数采样峰值单独报告，不能据此认定分配器的配置上限。
 
 校验器要求计划禁用业务重试，且每个任务观测到一次业务启动、任务与启动身份一致；报告 `planned_business_retries` 和 `observed_business_restarts`，但**不独立审计全部客户端 POST 尝试**。非 200 HTTP 轮询错误、传输错误及迟到响应分别计数，并与逐请求记录和逐任务计数交叉核对。一次轮询失败不自动等于业务失败或业务重试；HTTP 200 响应身份校验失败、最终结果错误或业务未完成仍须判失败。独立审计需保留每批 `timeline.jsonl`、原始请求与进程日志、精确环境和版本。校验器不负责启动沙箱，也不认证这些外部记录；报告 `seconds` 和 `speedup` 使用各批预热与执行时间之和，外层总耗时另含准备和清理。
 
@@ -263,7 +265,7 @@ make perf-sandbox-working-set
 make test-uffd-performance-gate
 ```
 
-修改节点资源控制路径时，使用下列单元测试入口。density 入口仅适用于已经验证兼容的 harness 版本，限制见上文：
+修改节点资源控制路径时，使用下列单元测试入口。密度入口用于执行上文所述的负载检查：
 
 ```bash
 GOWORK=off make -C ../orchestrator test
