@@ -166,7 +166,7 @@ class PreparedDemoTests(unittest.TestCase):
 
     def execute_mocked(self, args, codes):
         with mock.patch.object(demo.os, 'geteuid', return_value=0), \
-             mock.patch.object(demo.workspace, 'load_images') as load, \
+             mock.patch.object(demo.workspace, 'load_images', return_value={'python': 'daemon-id'}) as load, \
              mock.patch.object(demo, 'python_launcher', return_value=self.directory / 'python'), \
              mock.patch.object(demo.subprocess, 'call', side_effect=codes) as call:
             status = demo.execute(args)
@@ -181,6 +181,8 @@ class PreparedDemoTests(unittest.TestCase):
             self.assertEqual(call.call_args.args[0][-1], str(self.root / 'test/demo/demo_e2b.sh'))
             self.assertEqual('DEMO_QUICKSTART' in call.call_args.kwargs['env'], quick)
             self.assertNotIn('DEMO_NETDIAG', call.call_args.kwargs['env'])
+            self.assertEqual(call.call_args.kwargs['env']['E2E_IMAGE'], 'daemon-id')
+            self.assertEqual(call.call_args.kwargs['env']['IMAGE'], 'daemon-id')
 
     def test_failed_prepare_does_not_run_demo(self):
         status, _, call = self.execute_mocked(self.args(), [7])

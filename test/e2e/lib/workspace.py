@@ -362,7 +362,7 @@ class _ImageArchiveReader:
             return 'sha256:' + hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verify_image_archive(path, target, *, include_metadata=False):
+def verify_image_archive(path, target, *, include_metadata=False, docker_id=None):
     """Verify a Docker-save archive without loading it or extracting its layers."""
     with tarfile.open(path) as archive:
         members = {}
@@ -409,6 +409,9 @@ def verify_image_archive(path, target, *, include_metadata=False):
                 require(target_name in verified_layers and members[target_name].isfile()
                         and target_name == verified_layers[target_name].removeprefix('sha256:') + '.tar',
                         f'legacy image alias must target a verified regular layer: {member.name}')
+        config_id = sha256_bytes(data)
+        if docker_id is not None and docker_id != config_id:
+            require('index.json' in members, 'saved image differs from resolved input')
         if 'index.json' in members:
             # Recent Docker saves also have an OCI index. Docker/containerd can
             # load that instead of manifest.json, so both must name one image.
@@ -419,6 +422,10 @@ def verify_image_archive(path, target, *, include_metadata=False):
                 require(reader.member(name).size == descriptor['size'] and reader.raw_digest(name) == identity,
                         'archive OCI descriptor mismatch')
                 return name
+
+            # Only IDs on the path to the one saved image are valid.
+            # A sibling index can refer solely to other, unsaved platforms.
+            saved_ids = set()
 
             def manifests_from(index, seen):
                 result = []
@@ -432,22 +439,24 @@ def verify_image_archive(path, target, *, include_metadata=False):
                     with regular(blob(descriptor)) as stream:
                         document = json.load(stream)
                     require(document['schemaVersion'] == 2, 'unsupported archive OCI document')
-                    if 'manifests' in document:
-                        result.extend(manifests_from(document, seen))
-                    else:
-                        result.append(document)
+                    children = manifests_from(document, seen) if 'manifests' in document else [document]
+                    if children:
+                        saved_ids.add(identity)
+                        result.extend(children)
                 return result
 
             with regular('index.json') as stream:
                 index = json.load(stream)
             require(index['schemaVersion'] == 2, 'unsupported archive OCI index')
             oci = manifests_from(index, set())
+            if docker_id is not None and docker_id != config_id:
+                require(docker_id in saved_ids, 'saved image differs from resolved input')
             require(len(oci) == 1, 'archive OCI index must describe exactly one saved image')
-            require(oci[0]['config']['digest'] == sha256_bytes(data) and
+            require(oci[0]['config']['digest'] == config_id and
                     blob(oci[0]['config']) == manifest['Config'] and
                     [blob(layer) for layer in oci[0]['layers']] == layers,
                     'archive OCI and Docker manifests disagree')
-        result = {'image_id': sha256_bytes(data), 'config_size': len(data), 'layers': len(layers)}
+        result = {'image_id': config_id, 'config_size': len(data), 'layers': len(layers)}
         if include_metadata:
             result.update(manifest=manifest, config=config)
         return result
@@ -529,6 +538,7 @@ def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False, *, prepare
     before = files(root)
     before_modes = {name: (root / name).stat().st_mode & 0o7777 for name in before}
     fixtures, images, python = {}, {}, {}
+    runtime_ids = {}
     node_infra = None
     for directory in ('images', 'fixtures'):
         (root / directory).mkdir(exist_ok=True)
@@ -568,8 +578,12 @@ def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False, *, prepare
             # temporary registry tags; without the prepared tag, removing the
             # last such tag also deletes the image needed by subsequent cases.
             subprocess.run(['docker', 'image', 'save', '--output', str(path), reference], env=environment, check=True)
-            require(image_id(path, go_arch) == record['Id'], 'saved image differs from resolved input')
-            images[label] = {'reference': reference, 'platform': target, 'image_id': record['Id'],
+            config_id = image_id(path, go_arch)
+            if config_id != record['Id']:
+                require(re.fullmatch(r'sha256:[0-9a-f]{64}', record['Id'] or ''), 'invalid Docker image ID')
+                verify_image_archive(path, target, docker_id=record['Id'])
+            runtime_ids[label] = record['Id']
+            images[label] = {'reference': reference, 'platform': target, 'image_id': config_id,
                              'archive': str(path.relative_to(root)), 'sha256': digest(path), 'owner': owner,
                              'repo_digests': record.get('RepoDigests', [])}
         for label, request in requests.items():
@@ -587,22 +601,22 @@ def prepare_fixtures(root, arch, cases, deps_dir=None, offline=False, *, prepare
         if orchestrator:
             require(platform.machine() == arch, 'orchestrator image preparation requires the selected native architecture')
             if 'python' in local:
-                load_images(root, {'images': {'python': images['python']}}, environment,
-                            prepared_workspace=prepared_workspace)
+                runtime_ids.update(load_images(root, {'images': {'python': images['python']}}, environment,
+                                               prepared_workspace=prepared_workspace))
             for variant in ('base', 'execute'):
                 label = 'orchestrator-' + variant
                 reference = 'kuasar-e2e-' + label + ':' + images['python']['image_id'].split(':')[1][:16]
                 subprocess.run(['bash', str(fixture_helper(root, 'orchestrator', 'prepare_base_image.sh')),
-                                images['python']['image_id'], reference, variant], env=environment, check=True)
+                                runtime_ids['python'], reference, variant], env=environment, check=True)
                 save(label, reference, 'orchestrator')
         if 'basic.node-infra-docker.sh' in names:
             require(platform.machine() == arch, 'node-infra COPY preparation requires the selected native architecture')
             require('node-infra-docker' in images, 'Docker case requires the delivered Docker archive')
-            load_images(root, {'images': {'node-infra-docker': images['node-infra-docker']}}, environment,
-                        prepared_workspace=prepared_workspace)
+            runtime_ids.update(load_images(root, {'images': {'node-infra-docker': images['node-infra-docker']}},
+                                           environment, prepared_workspace=prepared_workspace))
             reference = 'kuasar-e2e-node-infra-copy:' + images['node-infra']['image_id'].split(':')[1][:16]
             subprocess.run([sys.executable, '-B', str(fixture_helper(root, 'platform', 'prepare_node_infra_copy.py')),
-                            images['node-infra']['image_id'], reference, str(root / 'fixtures/bin')],
+                            runtime_ids['node-infra-docker'], reference, str(root / 'fixtures/bin')],
                            env=environment, check=True)
             save('node-infra-copy', reference, 'platform')
     after = files(root)
@@ -650,6 +664,39 @@ def prepared_image_reference(root, image_id):
     return f'kuasar-e2e-prepared/{owner}:{image_id.removeprefix("sha256:")}'
 
 
+def load_docker_image(path, config_id, target, environment, *, timeout=None):
+    """Resolve a daemon-local handle without changing the sealed config ID."""
+    loaded = subprocess.run(['docker', 'image', 'load', '--input', str(path)], env=environment,
+                            stdout=subprocess.PIPE, text=True, check=True, timeout=timeout)
+
+    def inspect(reference):
+        return json.loads(subprocess.check_output(['docker', 'image', 'inspect', reference],
+                                                  env=environment, stderr=subprocess.PIPE))[0]
+
+    try:
+        image = inspect(config_id)
+    except subprocess.CalledProcessError:
+        # Docker's containerd store reports a manifest/index ID, or a tag for
+        # named imports. A tag is only a hint. Verify the immutable ID's
+        # exported content before tagging or using it as a build input.
+        match = re.search(r'^Loaded image(?: ID)?: ([^-\s]\S*)\s*$', loaded.stdout, re.MULTILINE)
+        if not match:
+            raise
+        image = inspect(match[1])
+        identity = image['Id']
+        require(re.fullmatch(r'sha256:[0-9a-f]{64}', identity), 'invalid Docker image ID')
+        with tempfile.TemporaryDirectory(prefix='e2e-image-') as directory:
+            saved = Path(directory) / 'loaded.tar'
+            subprocess.run(['docker', 'image', 'save', '--output', str(saved), identity],
+                           env=environment, check=True, timeout=timeout)
+            verified = verify_image_archive(saved, target, docker_id=identity)
+            require(verified['image_id'] == config_id, 'loaded image differs from prepared config')
+    else:
+        require(image['Id'] == config_id, 'loaded image differs from prepared digest')
+    require(image['Os'] + '/' + image['Architecture'] == target, 'loaded image differs from prepared platform')
+    return image['Id']
+
+
 def load_images(root, provenance, environment, cases=None, *, prepared_workspace=None):
     # Archive paths can belong to the temporary prepare directory. The Docker
     # tag belongs to the workspace that will survive its atomic rename.
@@ -660,6 +707,7 @@ def load_images(root, provenance, environment, cases=None, *, prepared_workspace
     if 'node-infra' in selected and 'node-infra-docker' in images:
         selected.add('node-infra-docker')
     require(selected <= set(images), 'selected cases are missing prepared images: ' + ', '.join(sorted(selected - set(images))))
+    runtime_ids = {}
     for label, record in images.items():
         if label not in selected:
             continue
@@ -669,22 +717,23 @@ def load_images(root, provenance, environment, cases=None, *, prepared_workspace
         runtime = record.get('runtime', 'docker')
         require(runtime in ('docker', 'podman') and (runtime != 'podman' or label == 'node-infra'),
                 'invalid prepared image runtime')
-        subprocess.run([runtime, 'image', 'load', '--input', str(path)], env=environment, check=True)
-        image = json.loads(subprocess.check_output([runtime, 'image', 'inspect', record['image_id']], env=environment))[0]
-        image_identity = image['Id']
-        if runtime == 'podman' and not image_identity.startswith('sha256:'):
-            image_identity = 'sha256:' + image_identity
-        require(image_identity == record['image_id'] and image['Os'] + '/' + image['Architecture'] == record['platform'],
-                'loaded image differs from prepared platform/digest')
         if runtime == 'docker':
-            # Archive RepoTags need not name the requested registry reference.
-            # Pin the verified image before any case can remove its last tag.
-            subprocess.run([runtime, 'image', 'tag', record['image_id'],
+            identity = load_docker_image(path, record['image_id'], record['platform'], environment)
+            # Pin by config for a stable name even when daemons use different IDs.
+            subprocess.run([runtime, 'image', 'tag', identity,
                             prepared_image_reference(prepared_workspace, record['image_id'])], env=environment, check=True)
+        else:
+            subprocess.run([runtime, 'image', 'load', '--input', str(path)], env=environment, check=True)
+            image = json.loads(subprocess.check_output([runtime, 'image', 'inspect', record['image_id']], env=environment))[0]
+            identity = 'sha256:' + image['Id'].removeprefix('sha256:')
+            require(identity == record['image_id'] and image['Os'] + '/' + image['Architecture'] == record['platform'],
+                    'loaded image differs from prepared platform/digest')
+        runtime_ids[label] = identity
         report_disk_space(root, 'after image ' + label)
+    return runtime_ids
 
 
-def case_environment(root, provenance, case):
+def case_environment(root, provenance, case, runtime_ids=None):
     environment = dict(BIN=str(root / 'bin'), E2E_WORKSPACE=str(root), E2E_ARCH=provenance['arch'],
                        E2E_LIB=str(root / 'test/e2e/lib'), E2E_HELPERS_DIR=str(root / 'fixtures/bin'), PYTHONDONTWRITEBYTECODE='1', KUASAR_ARTIFACT_E2E='1',
                        TARGET_ARCH=provenance['arch'], MANIFEST_FIXTURE_DIR=str(root / 'fixtures/manifest'))
@@ -694,18 +743,24 @@ def case_environment(root, provenance, case):
     if provenance.get('embedded', {}).get('init'):
         environment['KUASAR_EXPECTED_RUNTIME_INIT_SHA256'] = provenance['embedded']['init']
     images = provenance.get('images', {})
+
+    def handle(label):
+        return (runtime_ids or {}).get(label, images[label]['image_id'])
+
     for label, variable in IMAGE_VARIABLES.items():
         if label in images:
-            environment[variable] = images[label]['image_id']
+            environment[variable] = handle(label)
     label = 'guest-runtime' if case in {'image.flatten.sh', 'image.registry.sh'} else 'python'
     if label in images:
-        environment.update(E2E_IMAGE=images[label]['image_id'], IMAGE=images[label]['image_id'])
+        environment.update(E2E_IMAGE=handle(label), IMAGE=handle(label))
     if needs_node_infra([case]):
         require('node-infra' in images and isinstance(provenance.get('node_infra'), dict),
                 'selected node-infra case is missing prepared deployment inputs')
         if 'node-infra-docker' in images:
             docker_image = images['node-infra-docker']
-            environment['E2E_NODE_INFRA_DOCKER_IMAGE'] = docker_image['image_id']
+            require(docker_image['image_id'] == images['node-infra']['image_id'],
+                    'Docker and OCI archives must both be prepared from the same image')
+            environment['E2E_NODE_INFRA_DOCKER_IMAGE'] = handle('node-infra-docker')
             environment['E2E_NODE_INFRA_DOCKER_ARCHIVE'] = str(root / docker_image['archive'])
         environment.update(E2E_NODE_INFRA_IMAGE=images['node-infra']['image_id'],
                            E2E_NODE_INFRA_DEPLOY=str(root / provenance['node_infra']['deploy']))

@@ -272,14 +272,14 @@ def cmd_run(args: argparse.Namespace) -> int:
             required = sorted({cap for case in cases for cap in contract['cases'][case.name]['requires']})
             report['capabilities'] = capability_probe.check(required)
         workspace.report_disk_space(run_root, "before selected images")
-        workspace.load_images(work, provenance, env_base, cases=cases)
+        runtime_ids = workspace.load_images(work, provenance, env_base, cases=cases)
         for case in cases:
             case_id = case.name
             case_work = run_root / case_id
             case_out = out_root / case_id
             case_work.mkdir(parents=True)
             case_out.mkdir(parents=True, exist_ok=True)
-            env = env_base | workspace.case_environment(work, provenance, case_id) | {
+            env = env_base | workspace.case_environment(work, provenance, case_id, runtime_ids) | {
                 "WORK": str(case_work), "OUT": str(case_out),
                 # Sandbox auto-created disk diffs are mutable case state too.
                 "SANDBOX_BASE_ROOT": str(case_work / "sandbox-base"),

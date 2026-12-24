@@ -108,6 +108,40 @@ class SelectedImageLoadTests(unittest.TestCase):
                 workspace.load_images(self.root, {'images': {'python': self.images['python']}}, {})
         self.assertEqual([call.args[0][1:3] for call in run.call_args_list], [['image', 'load']])
 
+    def test_docker_load_hint_cannot_substitute_another_images_config(self):
+        record = self.images['python']
+        other = image_fixture(self.root, label='other', config_labels={'different': 'config'})
+        missing = subprocess.CalledProcessError(1, ['docker', 'image', 'inspect'])
+        inspected = json.dumps([{'Id': other['image_id'], 'Os': 'linux', 'Architecture': 'amd64'}])
+
+        def run(args, **kwargs):
+            if args[2] == 'load':
+                return subprocess.CompletedProcess(args, 0, 'Loaded image: other:tag\n')
+            self.assertEqual(args[:4], ['docker', 'image', 'save', '--output'])
+            self.assertEqual(args[-1], other['image_id'])
+            shutil.copyfile(self.root / other['archive'], args[4])
+
+        with patch.object(workspace.subprocess, 'run', side_effect=run), patch.object(
+                workspace.subprocess, 'check_output', side_effect=[missing, inspected]):
+            with self.assertRaisesRegex(ValueError, 'loaded image differs from prepared config'):
+                workspace.load_images(self.root, {'images': {'python': record}}, {})
+
+    def test_runtime_handles_are_per_daemon_and_do_not_change_sealed_inputs(self):
+        images = self.images
+        provenance = {**self.provenance, 'images': {**images, 'node-infra': images['python'],
+                      'node-infra-docker': images['python']}, 'node_infra': {'deploy': 'deploy'}}
+        provenance['helper_contract'] = {'schema': 3, 'helpers': {}}
+        ids = {name: 'runtime-' + name for name in provenance['images']}
+        env = workspace.case_environment(self.root, provenance, 'basic.node-infra-docker.sh', ids)
+        for name, variable in workspace.IMAGE_VARIABLES.items():
+            if name in images:
+                self.assertEqual(env[variable], ids[name])
+        self.assertEqual(env['E2E_NODE_INFRA_IMAGE'], images['python']['image_id'])
+        self.assertEqual(env['E2E_NODE_INFRA_DOCKER_IMAGE'], ids['node-infra-docker'])
+        env = workspace.case_environment(self.root, provenance, 'image.registry.sh', ids)
+        self.assertEqual(env['IMAGE'], ids['guest-runtime'])
+        self.assertEqual(env['E2E_IMAGE'], ids['guest-runtime'])
+
     def test_each_group_loads_only_its_prepared_images(self):
         expected = {
             ('snapshot.restore.sh',): {'python', 'busybox'},
@@ -199,15 +233,24 @@ class PreparedImageLifecycleTests(unittest.TestCase):
                 prepared = workspace.prepared_image_reference(root, record['image_id'])
                 environment = os.environ.copy()
                 try:
-                    workspace.load_images(root, {'images': {'python': record}}, environment)
-                    subprocess.run(['docker', 'image', 'tag', record['image_id'], case_tag], check=True)
-                    if unrelated:
-                        subprocess.run(['docker', 'image', 'rm', archive_tag], check=True)
-                    subprocess.run(['docker', 'image', 'rm', case_tag], check=True)
-                    image = json.loads(subprocess.check_output(['docker', 'image', 'inspect', prepared]))[0]
-                    self.assertEqual(image['Id'], record['image_id'])
-                    self.assertEqual(image['RepoTags'], [prepared])
-                    subprocess.run(['docker', 'image', 'tag', record['image_id'], case_tag], check=True)
+                    provenance = {'arch': workspace.platform.machine(), 'images': {'python': record}}
+                    provenance['helper_contract'] = {'schema': 3, 'helpers': {}}
+                    sealed = copy.deepcopy(provenance)
+                    for _ in range(2):
+                        ids = workspace.load_images(root, provenance, environment)
+                        env = workspace.case_environment(root, provenance, 'basic.demo.sh', ids)
+                        self.assertEqual(env['IMAGE'], ids['python'])
+                        self.assertEqual(env['E2E_IMAGE'], ids['python'])
+                        self.assertEqual(provenance, sealed)
+                        subprocess.run(['docker', 'image', 'tag', env['IMAGE'], case_tag], check=True)
+                        if unrelated:
+                            subprocess.run(['docker', 'image', 'rm', archive_tag], check=True)
+                        subprocess.run(['docker', 'image', 'rm', case_tag], check=True)
+                        image = json.loads(subprocess.check_output(['docker', 'image', 'inspect', prepared]))[0]
+                        self.assertEqual(image['Id'], ids['python'])
+                        self.assertEqual(image['RepoTags'], [prepared])
+                        self.assertEqual(image['Config']['Labels']['kuasar.e2e.lifecycle'], directory)
+                    subprocess.run(['docker', 'image', 'tag', ids['python'], case_tag], check=True)
                 finally:
                     for reference in (case_tag, archive_tag, prepared):
                         subprocess.run(['docker', 'image', 'rm', reference], stdout=subprocess.DEVNULL,
@@ -495,9 +538,36 @@ class InputTests(unittest.TestCase):
             self.record['sha256'] = workspace.digest(path)
         save_oci()
         self.local()
+        verified = workspace.verify_image_archive(path, 'linux/amd64', docker_id=descriptor(manifest)['digest'])
+        self.assertEqual(verified['image_id'], self.record['image_id'])
+        with self.assertRaisesRegex(ValueError, 'saved image differs from resolved input'):
+            workspace.verify_image_archive(path, 'linux/amd64', docker_id=descriptor(layer)['digest'])
         save_oci(contradict=True)
         with self.assertRaisesRegex(ValueError, 'manifests disagree'):
             self.local()
+
+    def test_derived_recipe_consumes_loaded_handle_and_keeps_config_id(self):
+        self.write_records()
+        helper = self.work / 'test/e2e/lib/orchestrator/prepare_base_image.sh'
+        helper.parent.mkdir(parents=True)
+        helper.write_text('# base-image recipe')
+        runtime_id = 'sha256:' + 'e' * 64
+
+        def execute(command, **kwargs):
+            if command[0] == 'bash':
+                self.assertEqual(command[2], runtime_id)
+            if command[:3] == ['docker', 'image', 'save']:
+                shutil.copyfile(self.deps / self.record['archive'], command[4])
+            return subprocess.CompletedProcess(command, 0)
+
+        inspected = json.dumps([{'Id': self.record['image_id']}]).encode()
+        with patch.object(workspace.platform, 'machine', return_value='x86_64'), patch.object(
+                workspace, 'load_images', return_value={'python': runtime_id}), patch.object(
+                workspace.subprocess, 'run', side_effect=execute) as run, patch.object(
+                workspace.subprocess, 'check_output', return_value=inspected):
+            result = workspace.prepare_fixtures(self.work, 'x86_64', ['orchestrator.exec.sh'], self.deps, True)
+        self.assertEqual(sum(c.args[0][0] == 'bash' for c in run.call_args_list), 2)
+        self.assertEqual(result['images']['python']['image_id'], self.record['image_id'])
 
     def test_local_derived_recipe_loads_only_its_python_base(self):
         self.write_records()

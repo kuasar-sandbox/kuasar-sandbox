@@ -27,8 +27,11 @@ def execute(plan, arch, workspace, result_path):
             spec = importlib.util.spec_from_file_location("prepared_inputs", workspace / "test/e2e/lib/workspace.py")
             inputs = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(inputs)
-            inputs.load_images(workspace, provenance, environment, cases=['sandbox.working-set.sh'])
-            environment.update(inputs.case_environment(workspace, provenance, "sandbox.working-set.sh"))
+            case = 'sandbox.working-set.sh'
+            runtime_ids = inputs.load_images(workspace, provenance, environment, cases=[case])
+            # Historical prepared runners return None and accept three arguments.
+            options = {} if runtime_ids is None else {'runtime_ids': runtime_ids}
+            environment.update(inputs.case_environment(workspace, provenance, case, **options))
             revisions = state / "working-set-revisions.tsv"
             with revisions.open("w", newline="") as output:
                 writer = csv.writer(output, delimiter="\t")
