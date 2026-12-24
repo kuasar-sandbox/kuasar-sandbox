@@ -16,11 +16,30 @@ Only submit work that you have the right to contribute. Preserve applicable
 copyright, attribution, NOTICE, and SPDX declarations when modifying
 third-party or differently licensed material.
 
+## When to propose a change first
+
+**Open a proposal issue for discussion first** if you plan to do any of the following.
+
+- Add a feature, even if it is optional or disabled by default.
+- Change a public API, CLI, configuration option, default behavior or compatibility guarantee.
+- Change the architecture, component responsibilities, cross-component behavior or protocols.
+- Change a persisted format, data lifecycle, trust boundary, deployment requirement or upgrade path.
+
+**You can submit a PR directly** for documentation, tests, a focused fix that restores agreed behavior, or a behavior-preserving internal refactor. If a fix also changes a contract listed above, propose that change first.
+
+Search existing issues and reuse a matching proposal. Discuss a single-component change in its owning repository. For cross-component work, open one RFC in the [project repository](https://github.com/kuasar-sandbox/kuasar-sandbox/issues). Submit each implementation PR in the repository that owns the code.
+
+Explain the use case and why existing behavior falls short. Outline the smallest viable change, its scope and alternatives, and the responsibilities of each affected component. Cover compatibility, security, deployment impact and how to verify the result.
+
+**Wait for a maintainer to explicitly accept the design and scope in the issue before starting implementation or opening an implementation PR, including a draft.** Link the proposal and the acceptance decision in every implementation PR. Passing CI does not count as proposal acceptance.
+
+Target `main` for new features. Use supported release branches for maintenance fixes.
+
 ## Pull requests
 
-Keep each pull request focused, link the relevant issue when one exists, and
-describe the validation performed. Do not include credentials, private data, or
-unrelated generated files.
+Keep each PR focused and describe the validation performed. Link the accepted
+proposal and decision when required. For other changes, link any relevant issue.
+Do not include credentials, private data, or unrelated generated files.
 
 ## CI eligibility and external contributions
 
