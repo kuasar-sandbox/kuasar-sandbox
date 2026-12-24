@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 
 from node_infra import Node, Fixture, command, require, wait_for, write_json, network_snapshot, network_unchanged, metadata_sentinel
@@ -249,6 +250,7 @@ def cgroupfs_case(fixture):
     config = runtime / 'daemon.json'
     config.write_text(json.dumps({'storage-driver': 'overlay2'}) + '\n')
     original = os.environ.copy()
+    host_image = fixture.image
     # --bridge=none makes dockerd delete the default docker0 in its network
     # namespace. Give the task daemon its own explicit bridge instead.
     bridge = fixture.key + 'd'
@@ -273,9 +275,15 @@ def cgroupfs_case(fixture):
         require(command('docker', 'info', '--format', '{{.CgroupDriver}}').stdout.strip() == 'cgroupfs',
                 'isolated daemon did not use cgroupfs')
         archive = os.environ['E2E_NODE_INFRA_DOCKER_ARCHIVE']
-        command('docker', 'image', 'load', '--input', archive, timeout=180)
-        loaded = command('docker', 'image', 'inspect', '--format', '{{.Id}}', fixture.image)
-        require(loaded.stdout.strip() == fixture.image, 'isolated daemon loaded a different node image')
+        # This daemon can use a different image store than the host.
+        sys.path.insert(0, os.environ['E2E_LIB'])
+        try:
+            from workspace import load_docker_image
+        finally:
+            sys.path.pop(0)
+        arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}[os.environ['E2E_ARCH']]
+        fixture.image = load_docker_image(archive, os.environ['E2E_NODE_INFRA_IMAGE'],
+                                          'linux/' + arch, os.environ, timeout=180)
         node = DockerNode(fixture, 0)
         node.start()
         guest = node.create()
@@ -296,6 +304,7 @@ def cgroupfs_case(fixture):
             if node:
                 node.remove()
         finally:
+            fixture.image = host_image
             if 'DOCKER_HOST' in original:
                 os.environ['DOCKER_HOST'] = original['DOCKER_HOST']
             else:
@@ -363,6 +372,7 @@ def copy_case(fixture):
 
 def run():
     fixture = Fixture()
+    fixture.image = os.environ['E2E_NODE_INFRA_DOCKER_IMAGE']
     # A cold Docker bridge acquires kernel IPv6 routes and native firewall
     # tables on its first ordinary endpoint and port publication. Initialize
     # that engine-owned state without running node-infra before the baseline.
@@ -392,8 +402,6 @@ def run():
 
 
 def run_cases(fixture):
-    require(os.environ.get('E2E_NODE_INFRA_DOCKER_IMAGE') == fixture.image,
-            'Docker and OCI archives must both be prepared from the same image')
     before = network_snapshot()
     try:
         for bridge in (False, True):

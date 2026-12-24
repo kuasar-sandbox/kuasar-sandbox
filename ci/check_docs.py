@@ -19,7 +19,7 @@ HAN = re.compile(r'[\u3400-\u4dbf\u4e00-\u9fff]')
 FENCE = re.compile(r'^\s{0,3}(`{3,}|~{3,})')
 HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$')
 INLINE = re.compile(r'!?\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^\s]+?)(?:\s+[\"\'][^\n]*?[\"\'])?\s*\)')
-REFERENCE = re.compile(r'^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)')
+REFERENCE = re.compile(r'^\s{0,3}\[([^\]]+)\]:\s*(<[^>]+>|\S+)')
 EXPLICIT = re.compile(r'<(?:a|[a-z][\w-]*)\b[^>]*\b(?:id|name)=[\"\']([^\"\']+)[\"\']', re.I)
 EXCLUDED = {'vendor', 'third_party', 'third-party', 'LICENSES', '.git', 'node_modules'}
 
@@ -126,9 +126,35 @@ def destinations(text: str):
     for n, line in prose(mask_inline_code(text)):
         match = REFERENCE.match(line)
         if match:
-            yield n, match.group(1).strip('<>')
+            yield n, match.group(2).strip('<>')
         for match in INLINE.finditer(line):
             yield n, match.group(1).strip('<>')
+
+
+def selector_line(text: str, peer: str) -> int | None:
+    """Only a link on the first nonblank line counts, even for later definitions."""
+    first = next((n for n, line in enumerate(text.splitlines(), 1) if line.strip()), None)
+    if first is None:
+        return None
+    lines = prose(mask_inline_code(text))
+    header = next((line for n, line in lines if n == first), '')
+    targets = [m.group(1) for m in INLINE.finditer(header) if not m[0].startswith('!')]
+    references = {(key or label).casefold() for label, key in
+                  re.findall(r'(?<!!)\[([^\]]+)\]\[([^\]]*)\]', header)}
+    if references:
+        for _, line in lines:
+            match = REFERENCE.match(line)
+            if match and match.group(1).casefold() in references:
+                references.remove(match.group(1).casefold())
+                targets.append(match.group(2))
+    for target in targets:
+        try:
+            url = urlsplit(target.strip('<>'))
+        except ValueError:
+            continue  # Normal link validation reports the malformed URL.
+        if not url.scheme and not url.netloc and unquote(url.path) in (peer, './' + peer):
+            return first
+    return None
 
 
 def check_file(root: Path, path: Path) -> list[str]:
@@ -144,17 +170,18 @@ def check_file(root: Path, path: Path) -> list[str]:
     peer = path.with_name(path.stem[:-3] + path.suffix) if chinese else path.with_name(path.stem + '_zh' + path.suffix)
     if chinese and not peer.is_file():
         issues.append(f'{rel}: missing English counterpart {peer.name}')
+    selector = None
     if peer.is_file():
-        for item in (path, peer):
-            header = '\n'.join(item.read_text(encoding='utf-8').splitlines()[:5])
-            other = peer if item == path else path
-            targets = {urlsplit(dest).path for _, dest in destinations(header)}
-            if other.name not in targets:
-                issues.append(f'{item.relative_to(root)}: missing reciprocal language link to {other.name} in first five lines')
+        for item, content, other in ((path, text, peer), (peer, peer.read_text(encoding='utf-8'), path)):
+            number = selector_line(content, other.name)
+            if item == path:
+                selector = number
+            if number is None:
+                issues.append(f'{item.relative_to(root)}: missing reciprocal language link to {other.name} on first non-empty line')
     if not chinese:
         for n, line in prose(mask_inline_code(text)):
-            if n <= 5 and '[English]' in line and '[简体中文]' in line:
-                continue
+            if n == selector:
+                line = re.sub(r'\[简体中文\](?=[(\[])', '[]', line, count=1)
             cleaned = re.sub(r'<[^>]*>', '', line)
             # Exact-line exception is reviewable and cannot mask an entire file.
             if HAN.search(cleaned) and '<!-- docs:allow-han -->' not in line:

@@ -107,7 +107,8 @@ def execute(args) -> int:
         environment['DEMO_PAUSE'] = '1'
     data.parent.mkdir(parents=True, exist_ok=True)
     try:
-        workspace.load_images(root, {'images': {'python': provenance['images']['python']}}, environment)
+        loaded = workspace.load_images(root, {'images': {'python': provenance['images']['python']}}, environment)
+        environment.update(E2E_IMAGE=loaded['python'], IMAGE=loaded['python'])
         with tempfile.TemporaryDirectory(prefix='kuasar-demo-python-', dir=data.parent) as directory:
             environment['PYTHON_BIN'] = str(python_launcher(root, Path(directory) / 'python'))
             status = subprocess.call(['bash', str(script)], env=environment)

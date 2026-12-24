@@ -873,6 +873,22 @@ class ArtifactExecutionContracts(unittest.TestCase):
         self.assertEqual(result['conclusion'], 'success')
         self.assertEqual(result['cases'], [case])
 
+    def test_working_set_passes_runtime_ids_only_to_supporting_runners(self):
+        self.plan['sources'] = test_revisions('c' * 40)
+        self.plan['lanes']['x86_64']['performance'] = ['working-set-smoke']
+        perf = self.root / 'test/perf'
+        perf.mkdir()
+        (perf / 'working-set-netns.sh').write_text('test "$E2E_IMAGE" = "$EXPECTED_IMAGE"\n')
+        inputs = self.root / 'test/e2e/lib/workspace.py'
+        for result, arguments, value, expected in (
+                ("{'python': 'manifest'}", ', runtime_ids', "runtime_ids['python']", 'manifest'),
+                ('None', '', "'config'", 'config')):
+            with self.subTest(expected=expected), patch.dict(os.environ, EXPECTED_IMAGE=expected):
+                inputs.write_text(f'def load_images(root, provenance, env, cases): return {result}\n'
+                                  f'def case_environment(root, provenance, case{arguments}):\n'
+                                  f'    return dict(E2E_IMAGE={value})\n')
+                self.assertEqual(self.execute(performance=True)['conclusion'], 'success')
+
     def test_working_set_receives_exact_source_manifest_and_preserves_exit(self):
         self.plan['sources'] = test_revisions('c' * 40)
         self.plan['lanes']['x86_64']['performance'] = ['working-set-smoke']

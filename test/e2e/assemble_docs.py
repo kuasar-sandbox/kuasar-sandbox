@@ -489,8 +489,16 @@ def assemble(output: Path, roots: dict[str, Path], refs: dict[str, str], kernel:
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix.lower() == '.md':
             text = source.read_text(encoding='utf-8')
-            target.write_text(release_erratum(text, owner, path, dest, mapping) +
-                              rewrite(text, owner, path, dest), encoding='utf-8')
+            page = rewrite(text, owner, path, dest)
+            erratum = release_erratum(text, owner, path, dest, mapping)
+            if erratum:
+                # Keep the language selector first in the published guide.
+                selector = re.match(r'\s*\[English\][^\n]*\[简体中文\][^\n]*(?:\n|$)', page)
+                if selector:
+                    page = selector[0].rstrip('\n') + '\n\n' + erratum + page[selector.end():].lstrip('\n')
+                else:
+                    page = erratum + page
+            target.write_text(page, encoding='utf-8')
             shutil.copymode(source, target)
         else:
             shutil.copy2(source, target)
