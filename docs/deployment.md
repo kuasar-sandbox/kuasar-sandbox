@@ -48,7 +48,7 @@ recover lost execution ownership.
 |---|---|---|
 | Local files | Artifacts fit locally and node affinity/rebuild time is acceptable | Disk capacity, backups, immutable runtime/kernel retention; node loss may remove the only copy. |
 | Named shared file location | Multiple eligible nodes need the same native artifacts | Consistent location names, mount/access/identity checks, shared filesystem availability/latency and backups. Reachability alone does not prove restore eligibility ([restore eligibility](upgrading.md#restore-eligibility)). |
-| Manifest + durable Store | Remote persistence, large distribution or lazy object access is needed | Customer keys, generations, full parent closure, object integrity and origin availability; introduce local cache only with a memory/disk budget. |
+| Manifest + durable Store | Remote persistence, large-scale distribution or lazy object access is needed. For production, we recommend [S3-compatible object storage](#storage-backends). | Customer keys, generations, full parent closure, object integrity and origin availability. Budget memory and disk for any local cache. |
 | Optional L2 | Measured repeated remote misses/working-set distribution justify it | Peer failure domains, membership rollout, shard disk/memory and effective EC geometry. L2 is reconstructible acceleration, not the durable artifact copy. |
 | Registry/Router cluster; optional Placer | Placement across multiple nodes and a common entry are needed | Group-input/credential durability, Node and Registry ownership, private internal listeners, admission and recovery testing. Cluster mode does not turn incompatible nodes into restore targets. |
 
@@ -88,7 +88,7 @@ Select roles according to the data path and control-plane topology. Local files,
 | Resource | Purpose |
 |---|---|
 | Local/NAS/NFS | Local or shared native-file artifacts, without mandatory conversion to content chunks. |
-| FS or S3-compatible store | Durable backend for Manifests and chunks. |
+| Manifest Store | Durable storage for Manifests and chunks. We recommend S3-compatible object storage in production. |
 | Registry metadata storage (cluster deployment) | SQLite for one Registry, or shared PostgreSQL/FoundationDB for one or more peers. The selected database owns durable metadata/transactions; operate its persistence and redundancy independently of Registry membership. |
 | Platform management plane | Instance scheduling, configuration, tenancy and template-build credentials (registry pull tokens/customer keys). Maintains Node Groups directly, optionally imports them through Placer, or calls the standalone `node-ctl` E2B API. |
 | Container registry | Tenant image source, pulled as needed by `flatten-ctl` in the build sandbox; supports OCI 1.1 Referrers. |
@@ -253,9 +253,11 @@ SIGHUP reloads EC peer membership, not the codec or other daemon settings. Keep 
 
 ### Storage backends
 
-Local/named shared-file artifacts are carried directly by the filesystem. For Manifest data, store-ctl supports FS and S3-compatible backends: FS root can be local or shared, and S3-compatible storage can use one or multiple buckets. Operators choose capacity, failure domains and sharing scope. Store-ctl owns its internal paths; see store.md.
+**For production Manifest storage, we recommend an S3-compatible object store behind `store-ctl`.** Each node can run a local `store-ctl` sidecar. To share objects, point the instances at the same bucket and prefix and keep their generation lists in sync. New nodes can then read and publish chunks without mounting a shared directory. Choose bucket placement and capacity to match the sharing scope and failure domains.
 
-S3-compatible access uses deployment configuration or the SDK default credential chain. Origin credentials stay in trusted host services, outside guests and documentation examples. Each node may run a store-ctl sidecar against the same durable backend; FS can also use a node-local directory.
+Configure S3 credentials on trusted host services or use the SDK default credential chain. Keep credentials out of guests and examples. Point Manifest clients at the Store service through `store.endpoint`. The [Store deployment guide](https://github.com/kuasar-sandbox/accelerator/blob/main/docs/store.md) covers backend configuration and the object layout managed by `store-ctl`.
+
+For development, testing and small deployments, the FS backend can use a local or shared directory. Concurrent uploads to the same key can leave a chunk missing even after one upload succeeds. Native local files and named shared-file artifacts use the filesystem directly and can be deployed independently of Store.
 
 ### External management interface
 
@@ -428,7 +430,7 @@ the independent Proxy together. Workbench remains the isolated test environment.
 | Dimension | Selection |
 |---|---|
 | Compute | Peak working set, active ratio, restore cost and safety margin. |
-| Storage | Local NVMe / NAS / NFS / FS or S3-compatible store. |
+| Storage | We recommend S3-compatible storage for Manifest Store. Use local NVMe, NAS or NFS for native files. |
 | Optional cache | Local cache or L2 shards sized by hit rate and failure domain. |
 | Control plane | Standalone node-ctl, or Registry + Router with optional Placer import maintenance. |
 
@@ -436,7 +438,7 @@ Each compute node runs Conductor, the independent Proxy master/workers and one s
 
 ### Multiple AZs
 
-Each AZ can run its own compute and optional L2 and select shared storage/S3-compatible failure domains. Tiered compute typically prefers same-AZ peers to reduce cross-AZ hot-path traffic. Cross-AZ content sharing depends on content keys, security domains and backend configuration; equal bytes alone do not authorize cross-tenant or cross-domain sharing.
+Each AZ can run its own compute nodes and optional L2 cache. For Manifest Store, choose an S3-compatible service whose availability and replication meet your cross-AZ recovery requirements. Plan the failure domains of shared native files separately. Tiered compute typically prefers same-AZ peers to reduce cross-AZ hot-path traffic. Cross-AZ content sharing depends on content keys, security domains and backend configuration. Equal bytes alone do not authorize cross-tenant or cross-domain sharing.
 
 ## Configuration entry points
 

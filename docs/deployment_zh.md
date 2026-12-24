@@ -24,7 +24,7 @@
 |---|---|---|
 | 本地文件 | 工件放得下，允许节点亲和与重建时间 | 磁盘容量、备份、不可变 runtime/kernel 保留；节点损失可能丢唯一副本。 |
 | 命名共享文件位置 | 多个合格节点需读取相同原生工件 | 一致 location 名、挂载/访问/身份检查、共享文件系统可用性/延迟和备份。可达不等于可恢复（[恢复资格](upgrading_zh.md#restore-eligibility)）。 |
-| Manifest + 持久 Store | 需要远端持久化、大规模分发或对象按需读取 | 客户密钥、generation、完整父链、完整性和源站可用性；引入本地 cache 需内存/磁盘预算。 |
+| Manifest + 持久 Store | 需要远端持久化、大规模分发或对象按需读取。生产环境推荐使用 [S3 兼容对象存储](#存储后端)。 | 客户密钥、generation、完整父链、完整性和源站可用性。为本地缓存预留内存和磁盘空间。 |
 | 可选 L2 | 实测重复远端 miss/工作集分布值得增加缓存层 | peer 故障域、成员变更、shard 资源及有效 EC 几何。L2 是可重建加速层，不是持久工件副本。 |
 | Registry/Router 集群，Placer 可选 | 需要跨节点放置和公共入口 | Group 输入/凭据持久化、Node 和 Registry 所有权、内部私有 listener、准入与恢复验证；不会令不兼容节点可恢复。 |
 
@@ -60,7 +60,7 @@ Manifest/store/cache 可以分别使用,后两者不是单节点或集群部署�
 | 资源 | 用途 |
 |---|---|
 | Local/NAS/NFS | 本地或跨节点原生文件工件,不要求转换为内容分片 |
-| FS 或 S3-compatible store | Manifest 与 chunk 的远程持久化后端 |
+| Manifest Store | 持久化 Manifest 与数据分块。生产环境推荐使用 S3 兼容对象存储。 |
 | Registry 元数据存储（集群部署） | 单 Registry 可用 SQLite；一个或多个 peer 可用共享 PostgreSQL/FoundationDB。所选数据库负责持久元数据与事务，其持久性和冗余独立于 Registry membership 配置。 |
 | 平台管理面 | 沙箱实例调度、配置、租户管控、模板构建凭据(registry 拉取令牌 / 客户密钥);直接维护 Node Group、按需通过 Placer 导入，或在单机部署中调用 `node-ctl` e2b API |
 | 容器镜像仓库 | 租户镜像来源;构建沙箱内 `flatten-ctl` 按需拉取(OCI v1.1,支持 Referrers) |
@@ -259,14 +259,11 @@ SIGHUP 只重载 EC peer 成员表，不重建 codec，也不重载其他 daemon
 
 ### 存储后端
 
-本地和命名共享文件工件由文件系统直接承载.Manifest 路径的 `store-ctl` 支持
-FS 和 S3-compatible 后端:FS root 可以位于本地盘或共享文件系统,S3-compatible
-后端可以使用一个或多个 bucket.后端的容量,故障域和共享范围由部署方选择.
-store 内部路径由 `store-ctl` 维护,详见 [docs/store_zh.md](https://github.com/kuasar-sandbox/accelerator/blob/main/docs/store_zh.md).
+**生产环境推荐为 Manifest 路径的 `store-ctl` 配置 S3 兼容对象存储。** 每个节点都可以运行本地 `store-ctl` sidecar。需要共享对象时，让各实例使用同一 bucket 和前缀，并保持 generation 列表一致。这样，新节点无需挂载共享目录即可读取和发布分块。根据共享范围和故障域规划 bucket 的位置与容量。
 
-S3-compatible 后端使用部署配置或 SDK 默认凭据链.凭据只进入可信 host 服务,
-不写入 Guest 或文档示例.每个节点可以运行本地 `store-ctl` sidecar 并连接同一
-持久化后端;FS backend 也可以直接使用节点本地或共享目录.
+在可信宿主机服务中配置 S3 凭据，或使用 SDK 默认凭据链。凭据不进入 Guest 或文档示例。Manifest 客户端通过 `store.endpoint` 连接 Store 服务。后端配置及 `store-ctl` 管理的对象布局见 [Store 部署指南](https://github.com/kuasar-sandbox/accelerator/blob/main/docs/store_zh.md)。
+
+开发、测试和小规模部署可使用 FS 后端，根目录可位于本地盘或共享文件系统。并发上传同一 key 时，即使其中一次上传成功，分块仍可能缺失。原生本地文件和命名共享文件工件直接使用文件系统，可独立于 Store 部署。
 
 ### 外部管理面接口
 
@@ -443,12 +440,12 @@ L2 cluster 的关闭与 compute node 关闭无强序——每个 compute node �
 
 ### 生产单 AZ
 
-```
-Compute:           scale by peak working set, active ratio, restore cost, and safety margin
-Storage:           Local NVMe / NAS / NFS / FS or S3-compatible store
-Optional cache:    local cache or an L2 shard cluster sized by hit rate and failure domain
-Control plane:     node-ctl standalone or Registry + Router, optional Placer importer
-```
+| 维度 | 选型 |
+|---|---|
+| 计算 | 按峰值工作集、活跃比例、恢复成本和安全余量规划。 |
+| 存储 | Manifest Store 推荐使用 S3 兼容对象存储。原生文件可使用本地 NVMe、NAS 或 NFS。 |
+| 可选缓存 | 按命中率和故障域规划本地缓存或 L2 分片。 |
+| 控制面 | 单机 `node-ctl`，或 Registry + Router 集群，按需使用 Placer 维护导入。 |
 
 每个 compute 节点运行 Conductor、独立 Proxy master/workers 和当前沙箱对应的 `sandbox-ctl`;使用 Manifest
 数据路径时再部署 `store-ctl` 与可选 `cache-ctl`.节点数量,单节点并发和 cache
@@ -457,10 +454,7 @@ Cluster Control Plane 由 Registry 服务成员与 LB 后的 Router 组成；按
 
 ### 多 AZ
 
-每个 AZ 可以独立运行 compute 和可选 L2 cache,并按故障域选择共享文件系统或
-S3-compatible store.使用 tiered cache 时,compute 节点通常优先连接本 AZ peer,
-减少跨 AZ 热路径流量.是否跨 AZ 共享内容由内容密钥,安全域和后端配置共同决定,
-不能仅因内容相同自动跨租户或跨故障域共享.
+每个 AZ 可独立运行计算节点和可选的 L2 缓存。为 Manifest Store 选择 S3 兼容存储时，确认其可用性和复制策略满足跨 AZ 恢复要求。原生共享文件的故障域单独规划。使用分层缓存时，计算节点通常优先连接本 AZ 的 peer，减少跨 AZ 热路径流量。跨 AZ 内容共享取决于内容密钥、安全域和后端配置。即使内容相同，也不能自动跨租户或跨安全域共享。
 
 ## 配置入口
 
