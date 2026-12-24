@@ -23,7 +23,7 @@ make test-uffd-performance-gate
 make test-perf-tools
 ```
 
-`make perf` first builds the current sibling-repository sources, then runs accelerator's cache benchmark and the project's sandbox, Manifest, working-set, density and warm-pool deduplication harnesses. The density harness has the compatibility limitations described under [Node resources and density](#node-resources-and-density); an aggregate target does not certify every harness against current products. To run the cache benchmark separately:
+`make perf` first builds the current sibling-repository sources, then runs accelerator's cache benchmark and the project's sandbox, Manifest, working-set, density and warm-pool deduplication harnesses. See [Node resources and density](#node-resources-and-density) for the scope of the density results. To run the cache benchmark separately:
 
 ```bash
 make -C ../accelerator perf-cache
@@ -142,9 +142,11 @@ Snapshot layering, data carrier and cache state are three independent variables.
 
 `test/perf/workload.py` provides three workload classes: `idle`, deterministic grow/rest cycles and heavy-tailed active/idle activity. When running `test/perf/density-perf.sh`, explicitly record concurrency, memory zone, resource floor/startup/capacity, workload parameters, observation window and random seed.
 
-The current density harness is not compatible as-is with the current conductor configuration: it still emits removed `proxy.mode`, `resource_listen.audit_path` and `resource_listen.dampening` fields. Its default `$WORK/run` also needs to satisfy the current maximum-ID Unix-socket path budget. Do not treat `make perf-density` as current-conductor qualification until the harness has been updated and validated against the exact component revisions.
+For a short check, run `N=2 MODE=idle WL_DURATION=10 REQUIRE_KVM=1 make perf-density`. The harness uses a private socket directory, cgroup and TAP devices. Each sandbox starts with a separate writable layer backed by the shared empty ext4 template. The observation window can extend for late admissions, up to the queue TTL plus workload duration and five seconds of grace.
 
-The script's text report samples host `MemAvailable`, log-derived controller counters and cgroup `memory.events.local` (`high` and `oom`, not `oom_kill`). It does not establish guest business completion or collect the full per-pool and placement evidence below. Its printed `PASS` and projected ceiling are not a production capacity result; the final printed verdict is not itself propagated as a failing exit status. Retain stderr and work logs as well as the report (`PERF_KEEP=1` preserves the work directory).
+The script returns 0 for `PASS` only when all guests are admitted, print `workload done`, report a clean application exit and finish with a successful sandbox-ctl status. Rejections and queue cancellations count once per client (`DEGRADED`, exit 2). Failed or incomplete work, hangs and cgroup OOM events take precedence (`FAIL`, exit 1). Missing prerequisites can still skip the run unless `REQUIRE_KVM=1` is set.
+
+Keep stderr and the report. Set `PERF_KEEP=1` to keep logs and per-client exit codes. An explicit `WORK` is retained and must be empty except for an optional prepared `blk0.img`. The report distinguishes cgroup `oom` events from `oom_kill`. A Guest failure alone cannot establish OOM as its cause. Queue depth and controller reclaim counts are unavailable. Sampled host `MemAvailable` and projections cannot establish production capacity.
 
 A qualifying density report must observe all of the following:
 
@@ -172,7 +174,7 @@ High density is a result of improved resource utilization, not a promise of a pr
 
 ### Agent business-completion benchmark
 
-The existing `density-perf.sh` is intended to characterize resource-control behavior, subject to the compatibility and evidence limits above; it is not a complete Agent business-throughput benchmark. `test/perf/agent-density/benchmark.py` checks the prepared BMS coding-Agent fixture's `summary.json` and `process-exit.json`. It requires 24 or 48 logical Agents, sequential fixed-three versus dynamic-sixteen wave plans (with a smaller final wave when needed), complete admission and business completion, correct work counts and deterministic output hashes, no host OOM kills, successful cleanup and clean process exits. Tasks restart their **IDs**, not their work, at zero in each wave: comparisons flatten declared wave order and then wave-local task ID. Rejected admission is **not** business completion. Sampled running peaks are reported separately and do not establish an allocator's configured limit.
+The existing `density-perf.sh` is intended to characterize resource-control behavior, subject to the evidence limits above; it is not a complete Agent business-throughput benchmark. `test/perf/agent-density/benchmark.py` checks the prepared BMS coding-Agent fixture's `summary.json` and `process-exit.json`. It requires 24 or 48 logical Agents, sequential fixed-three versus dynamic-sixteen wave plans (with a smaller final wave when needed), complete admission and business completion, correct work counts and deterministic output hashes, no host OOM kills, successful cleanup and clean process exits. Tasks restart their **IDs**, not their work, at zero in each wave: comparisons flatten declared wave order and then wave-local task ID. Rejected admission is **not** business completion. Sampled running peaks are reported separately and do not establish an allocator's configured limit.
 
 The checker requires a disabled business-retry plan and one observed business start with matching task/start identity. It reports `planned_business_retries` and `observed_business_restarts`; it does **not** independently audit all client POST attempts. Non-200 HTTP polls and transport failures are counted separately, including late replies, and cross-checked against per-request records and per-task counters. A failed poll is not automatically a failed or retried business task. An HTTP 200 response with failed identity validation, an incorrect final result, or incomplete work still fails validation. Preserve per-wave `timeline.jsonl`, raw request/process logs and exact environment/versions for independent audit. The checker does not launch sandboxes or certify those external records. Its `seconds` and `speedup` use the sum of per-wave warmup and execution; outer case wall time also includes setup/cleanup.
 
@@ -227,7 +229,7 @@ make perf-sandbox-working-set
 make test-uffd-performance-gate
 ```
 
-For node-resource-control changes, use the unit-test entry below. The density entry is listed for compatibility-qualified harness revisions only; see the limitations above:
+For node-resource-control changes, use the unit-test entry below. Use the density entry for the workload checks described above:
 
 ```bash
 GOWORK=off make -C ../orchestrator test
