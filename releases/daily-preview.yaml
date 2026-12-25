@@ -1,12 +1,12 @@
 version: release-v0.3.3
 delivery: node-infra-v2
 previous_version: release-v0.3.2
-preview_version: preview.20261223
+preview_version: preview.20261225
 components:
   accelerator: v0.3.0
   connector: v0.2.0
   sandboxer: v0.3.2
-  orchestrator: v0.3.2
+  orchestrator: v0.3.3-preview.20261225
   runtime: runtime-v0.3.0
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
@@ -17,13 +17,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.3.3-preview.20261223
+    # Kuasar Sandbox release-v0.3.3-preview.20261225
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.3.2`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261223/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261225/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -32,7 +32,7 @@ notes:
     | `accelerator` | `v0.3.0` |
     | `connector` | `v0.2.0` |
     | `sandboxer` | `v0.3.2` |
-    | `orchestrator` | `v0.3.2` |
+    | `orchestrator` | `v0.3.3-preview.20261225` |
     | `runtime` | `runtime-v0.3.0` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
@@ -54,7 +54,11 @@ notes:
 
     ### orchestrator
 
-    Selected version unchanged: `v0.3.2`.
+    Selected version: `v0.3.2` → `v0.3.3-preview.20261225`.
+
+    - fix(orch): allow MMDS secret updates during export and reject deleting sandboxes \[0.3.x\] ([#682](https://github.com/kuasar-sandbox/orchestrator/pull/682), [commit 9ea3a139735d](https://github.com/kuasar-sandbox/orchestrator/commit/9ea3a139735d492da29f409f2dec1d9aba6642da)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/c0db8ac831608d9b4079ac848ddaf7cf36815b9e...9ea3a139735d492da29f409f2dec1d9aba6642da)
 
     ### runtime
 
@@ -70,7 +74,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261223/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261223/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261225/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.3.3-preview.20261225/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
