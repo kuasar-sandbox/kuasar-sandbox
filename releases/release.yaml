@@ -22,6 +22,7 @@ notes:
     The target fetches missing data on demand and builds a local copy in the background. Import creates a paused sandbox. Its first Connect opens the source connection. Use `--ttl` and `--max-sessions` to control how long a checkpoint admits new readers and how many can connect at once.
 
     - **Choose the restore mode.** A memory restore preserves process state. A remote page fault can cost a network round trip. Measure latency through the first successful guest command. For a fresh boot with the saved disks, set `memory` to `false` on Import. Use ordinary export if you need to shut down the source immediately.
+    - **Keep the source checkpoint.** For a whole sandbox, explicitly set `"keepSource": true` alongside `"live": true` in the export request so older servers that ignore `live` keep the checkpoint. Before sharing the result, verify that `live` and `refs` are both true and `liveRefs` is nonempty.
     - **Retire the source safely.** Start or attach every intended consumer, then withdraw the publication. Existing sessions continue. Wait for `liveLocalized` to be true on every target and for `liveStarting` and `liveSessions` to reach zero on the source. Keep storage for any ordinary remote parent layers available.
 
     ## Share a Linux uplink
@@ -36,6 +37,7 @@ notes:
 
     - **Checkpoint format.** Start with `sandbox-ctl run --enable-checkpoint`. New checkpoint descriptors use local storage. At publication, `publish --mode local` writes new payloads as tarstreams and `--mode bundle` writes Manifest Bundles. Copies preserve their original format. The deprecated `run --checkpoint-mode` affects only automatic Live reception and BindDisk. [Checkpoint storage](https://github.com/kuasar-sandbox/sandboxer/blob/v0.4.0/docs/runtime.md#checkpoint-memory-save)
     - **Large sparse disks.** Opening a frozen disk uses its coverage bitmap. The node resolves the detailed layout in bounded ranges as needed, reducing work before the first read.
+    - **MMDS secrets.** Administrators can [rotate or remove a sandbox's secrets](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/docs/node.md?plain=1#L806-L815) during a template or migration export without waiting for the upload. Both operations return HTTP 404 once deletion starts.
     - **Network readiness.** Dedicated Transit setup checks the address source before moving a device. Reopening a switch checks a requested MTU against the existing links. Readiness identifies missing forwarding programs even when statistics filters remain.
     - **Node recovery.** After a systemd connection closes, the node reconnects automatically. If the manager remains unavailable, new launches can return HTTP 503. The node pauses pool refills until the connection recovers. Admission logs now distinguish a full queue from a request that expired while waiting.
     - **Interrupted deployment.** The node checks device conflicts before handoff, records helper identity for recovery and reclaims verified temporary ownership files on retry. Docker deployments must reserve `/run/node-infra-primary` and its descendants for the helper.
@@ -44,10 +46,18 @@ notes:
 
     - Install V2 readers and the matching Sandboxer on every target before enabling Live Export. Drain existing Live dependencies before changing reference formats. The standalone publisher listener is off by default. Use a reachable advertised address on a controlled, encrypted network.
     - Upgrade Connector and node-infra together. Before switching network modes or downgrading, [stop and recover the instance](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/docs/node-infra.md#stop-recover-and-replace-an-instance) with its original image and tools. Older helpers cannot read recovery schema 3.
+    - Sandboxer accepts Linux real-time stop signals such as `SIGRTMIN+3`. New E2B definitions and temporary Builder sandboxes use `SIGTERM` for managed `envd`. Existing Sandbox and Snapshot launches keep their recorded signals.
     - Wait for `running` before calling Pause again. Some SDKs misinterpret [HTTP 409 during startup](https://github.com/kuasar-sandbox/orchestrator/issues/658).
     - If you still use `sandboxstats`, a missing usage file can cause the collector to drop a batch. [Enable Host OTLP](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/examples/custom-telemetry/README.md) and upgrade producers. Confirm that running sandboxes report usage with `sandbox.telemetry.source=runner` before removing the old receiver.
     - Offline preparation now works with both the classic and containerd image stores on Docker 29. When Docker identifies an image by its manifest or index, allow temporary space for one exported image during verification.
     - Check applications that require [System V shared memory or `/dev/shm`](https://github.com/kuasar-sandbox/sandboxer/issues/217) before deployment. The guest runtime mounts shared memory at `/run/shm`.
+
+    ## Storage and retries
+
+    - **Protect active disks during export.** When [checkpoint exports share a filesystem with writable sandbox disks](https://github.com/kuasar-sandbox/sandboxer/issues/179), a full volume can interrupt writes to both. Use separate filesystems or limit export space to leave room for active disks.
+    - **Choose storage for Manifest objects.** We recommend [S3-compatible storage](https://github.com/kuasar-sandbox/accelerator/blob/v0.4.0/docs/store.md#deploy-a-first-persistent-store) for production. On the [filesystem backend](https://github.com/kuasar-sandbox/accelerator/blob/v0.4.0/docs/store.md#fs-direct-final-write), if two uploads write the same key concurrently and one is cancelled, the object can be missing even after the other upload reports success.
+    - **Save Build IDs.** Record the template and Build IDs returned by `POST /v3/templates`. If the response is lost, [an automatic retry can register a second Build](https://github.com/kuasar-sandbox/orchestrator/issues/213). Untriggered registrations can consume quota until they expire after `builder.registration_ttl` (one hour by default).
+    - **Retry a failed resume.** An explicit timeout on a paused or resuming sandbox survives a conductor restart. A retry without an override keeps the [original absolute deadline](https://github.com/kuasar-sandbox/orchestrator/blob/v0.4.0/docs/sandbox-lifecycle.md?plain=1#L81), even if it has passed. After a downgrade, pass the intended timeout again.
 
     ## Component versions
 
