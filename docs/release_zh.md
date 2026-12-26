@@ -123,7 +123,9 @@ Daily 通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓�
 
 ## 3. 分支与版本线
 
-平台各分支独立维护 Stable 和 Daily 清单，聚合时可按精确标签复用已发布的完整组件。平台主干面向 0.4。平台、Sandboxer 和 Orchestrator 的新 0.3 正式版和预览版分别从各仓的 `release/v0.3.x` 构建。Accelerator、Connector 和 Runtime 的新 0.3 版本继续从 `main` 构建。0.1 和 0.2 系列使用各自的维护分支。Daily 调度不改变正式版的发布准入规则。
+平台各分支独立维护 Stable 和 Daily 清单，聚合时可按精确标签复用已发布的完整组件。主干 Daily 目标是 0.5.0，首个预览版以 0.4.0 正式版为基线。定时任务只扫描 `main`，仍可手动指定维护分支。
+
+平台、Accelerator、Sandboxer 和 Orchestrator 的 0.4 正式版和预览版从各仓的 `release/v0.4.x` 构建。0.3 系列中，平台、Sandboxer 和 Orchestrator 使用 `release/v0.3.x`。这两个系列的其余组件使用 `main`。0.1 和 0.2 系列使用各自的维护分支。
 
 vmlinux 单元的所有新内核（含 `vmlinux-v0.1.x`）均从 `guest-runtime/main` 发布。维护聚合固定使用清单中已发布的内核。维护线需要新内核时，先在 guest-runtime 主干完成该版本发布，再更新维护清单。runtime 使用通常的组件分支规则。
 
