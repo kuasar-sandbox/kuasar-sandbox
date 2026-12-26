@@ -2,8 +2,27 @@
 
 # Kuasar Sandbox
 
-Kuasar Sandbox 是面向 AI Agent、Serverless、代码执行和强化学习环境的 MicroVM 沙箱平台。
-每个沙箱拥有独立 Guest 内核，平台结合可复用模板、有状态暂停恢复、按需数据加载和节点资源治理。
+<img align="right" src="docs/assets/kuasar-sandbox-logo.svg" width="96" alt="Kuasar Sandbox 标志">
+
+**面向有状态 AI Agent 的自托管 MicroVM 沙箱。**
+
+Kuasar Sandbox 在拥有独立 Guest 内核的 MicroVM 中执行 Agent 生成的代码，
+支持通过现有 E2B Python SDK 管理沙箱生命周期、执行命令和访问文件。
+也适用于 Serverless、代码执行和强化学习环境。可部署在自己的 Linux 基础设施上。
+
+[**用 Docker 快速体验**](docs/quickstart_zh.md) · [**E2B SDK 示例**](docs/sandboxes_zh.md) · [Demo](test/demo/DEMO_zh.md) · [文档](docs/README_zh.md) · [版本发布](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
+
+**v0.4.0：** [无需等待整份远程 Checkpoint 复制结束即可开始恢复](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.4.0)。单节点部署的 Live Export 按需读取缺失的冻结状态，并在后台建立本地副本。目标端完成本地化前应保持源端可用，升级与源端退役要求见发布说明。
+
+- **在 Agent 的多轮任务间保留状态。** 等待期间暂停沙箱，之后恢复同一逻辑会话及保存的进程内存和磁盘状态；需要重新启动进程时也可选择仅保留磁盘。
+- **复用运行环境，避免每个实例从头初始化。** 构建可复用模板，从共享只读父层创建独立沙箱，按需加载快照和镜像数据。
+- **让计算与内存资源服务于实际工作。** 节点资源准入、内存回收和暂停恢复支持高密度、突发式 Agent 负载。[性能测量方法与实测案例](docs/performance_zh.md)说明结果的适用条件。
+- **掌控自己的基础设施。** 普通文件及 Bundle 可使用本地或共享文件系统；生产 Manifest Store 推荐 S3 兼容对象存储。管理网络身份及出入口。详见[部署](docs/deployment_zh.md)与[安全边界](docs/security_zh.md)。
+
+在具备 KVM 的 Linux 主机上，Docker 体验提供真实 MicroVM 和小型 shell 文件系统，
+无需源码构建或 Workbench。使用自有镜像或 E2B SDK 时，请按站点部署流程和 SDK 示例配置。
+
+如果这个项目对你有帮助，欢迎在此仓库点个 Star，关注后续进展。
 
 ## 用 Docker 运行沙箱
 
@@ -31,6 +50,16 @@ docker exec ks-dev node-infra-run -- /bin/sh -c 'printf "hello from guest\n"'
 4 CPU/6 GiB 是本地体验的预算。此 profile 不公开 API/data 端口，也不配置普通 Guest
 互联网出口。[快速开始](docs/quickstart_zh.md)说明主机检查、健康、停止重启和清理；
 自有镜像、SDK 客户端与网络策略按[站点部署](docs/deployment_zh.md#production-start)配置。
+
+## 用 E2B SDK 保留沙箱状态
+
+在[部署节点并配置 SDK 访问](docs/deployment_zh.md#production-start)后，即可使用现有 E2B Python SDK。
+[沙箱使用示例](docs/sandboxes_zh.md)演示从模板创建沙箱、执行命令、写入文件、暂停、
+连接同一个沙箱 ID、校验保留状态并清理资源。
+
+上述 Docker 本地体验不公开 E2B 服务。SDK 需要所部署节点的 API URL、域名、凭据、
+可信 TLS 设置及已发布的模板。[可运行的完整 E2B Demo](test/demo/DEMO_zh.md)
+提供匹配发布版本的验证流程，包含模板创建和迁移。
 
 ## 快速导航
 

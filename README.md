@@ -2,10 +2,40 @@
 
 # Kuasar Sandbox
 
-Kuasar Sandbox is a MicroVM sandbox platform for AI agents, serverless workloads,
-code execution and reinforcement-learning environments. Each sandbox has an
-independent Guest kernel. The platform combines reusable templates, stateful
-pause/resume, on-demand data loading and node resource governance.
+<img align="right" src="docs/assets/kuasar-sandbox-logo.svg" width="96" alt="Kuasar Sandbox logo">
+
+**Self-hosted MicroVM sandboxes for stateful AI agents.**
+
+Kuasar Sandbox runs agent-generated code in MicroVMs with independent Guest
+kernels, using the existing E2B Python SDK for sandbox lifecycle, commands and
+files. It also supports serverless tasks and reinforcement-learning
+environments. Deploy it on your own Linux infrastructure.
+
+[**Get started with Docker**](docs/quickstart.md) · [**E2B SDK examples**](docs/sandboxes.md) · [Demo](test/demo/DEMO.md) · [Docs](docs/README.md) · [Releases](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
+
+**v0.4.0:** [Start from a remote checkpoint before the entire copy arrives](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.4.0). Live Export on standalone nodes reads missing frozen state on demand and creates a local copy in the background. Keep the source available until intended consumers localize; follow the release notes for upgrade and source-retirement requirements.
+
+- **Keep an agent's state between turns.** Pause a sandbox during a long wait,
+  then resume the same logical session with saved process memory and disk state,
+  or choose disk-only state when a fresh process start is preferable.
+- **Reuse environments without initializing every instance from scratch.**
+  Build reusable templates, start independent sandboxes from shared read-only
+  parents, and load snapshot and image data on demand.
+- **Use compute and memory where they are needed.** Node resource admission,
+  memory reclamation and pause/resume help support dense, bursty agent workloads.
+  [Performance methodology and measured examples](docs/performance.md) explain
+  the conditions behind the results.
+- **Operate on your own infrastructure.** Use local or shared files for native files and Bundles,
+  S3-compatible object storage for production Manifest Store, and control
+  network identity, ingress and egress.
+  See [deployment](docs/deployment.md) and [security boundaries](docs/security.md).
+
+On Linux with KVM, the Docker trial supplies an actual MicroVM and a small
+shell filesystem; it does not require a source build or Workbench. For your
+own images and E2B SDK clients, follow the site deployment and SDK examples.
+
+If Kuasar Sandbox is useful to your work, consider starring this repository to
+follow its development.
 
 ## Run a sandbox with Docker
 
@@ -38,6 +68,18 @@ Guest Internet access are not enabled by the profile. Follow
 [Quick Start](docs/quickstart.md) for host checks, health, stop/restart and cleanup;
 use [site deployment](docs/deployment.md#production-start) for your own images,
 SDK clients and network policy.
+
+## Keep a sandbox's state with the E2B SDK
+
+Once your node is [deployed and configured for SDK access](docs/deployment.md#production-start),
+use the existing E2B Python SDK. The [SDK walkthrough](docs/sandboxes.md) shows
+how to create a sandbox from a template, execute commands, write files, pause,
+reconnect to the same sandbox ID and verify retained state before cleanup.
+
+The local Docker trial above does not expose an E2B service. SDK access uses
+the deployed node's API URL, domain, credentials, trusted TLS settings and a
+published template. See the [full, runnable E2B Demo](test/demo/DEMO.md) for a
+matching-release validation workflow including template creation and migration.
 
 ## Start here
 
