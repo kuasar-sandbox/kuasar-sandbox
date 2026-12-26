@@ -195,6 +195,39 @@ def status():
     return pid, gen, current.get('reload_error')
 
 
+def apply(config):
+    closed = RUN / 'cri-egress.closed'
+    before = None
+    if closed.exists():
+        # After fail-closed there is no old PID/generation to compare. Start
+        # from a stopped unit with the corrected complete file set. Never
+        # use a status file left behind by a previous Gateway as confirmation.
+        run('systemctl', 'stop', 'connector-egress.service')
+        publish(CONFIG, config)
+        run('systemctl', 'start', 'connector-egress.service')
+    else:
+        before = status()
+        if json.loads(CONFIG.read_bytes()) == config and not before[2]:
+            return
+        publish(CONFIG, config)
+        run('systemctl', 'reload', 'connector-egress.service')
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        try:
+            current = status()
+        except (FileNotFoundError, ValueError):
+            if before is not None:
+                raise
+        else:
+            if before and current[0] != before[0]:
+                raise ValueError('Egress restarted during reload')
+            if (not before or current[1] > before[1]) and not current[2]:
+                closed.unlink(missing_ok=True)
+                return
+        time.sleep(.15)
+    raise ValueError('Egress did not confirm reload')
+
+
 def reload_areas():
     with (RUN / 'cri-policy.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -207,26 +240,14 @@ def reload_areas():
             if not policies:
                 raise ValueError('removing the last Area requires a new Pod')
             config = render(policies, uplink())
-            before = status()
-            if json.loads(CONFIG.read_bytes()) != config or before[2]:
-                publish(CONFIG, config)
-                run('systemctl', 'reload', 'connector-egress.service')
-                deadline = time.monotonic() + 4
-                while True:
-                    current = status()
-                    if current[0] != before[0]:
-                        raise ValueError('Egress restarted during reload')
-                    if current[1] > before[1] and not current[2]:
-                        break
-                    if time.monotonic() > deadline:
-                        raise ValueError('Egress did not confirm reload')
-                    time.sleep(.15)
+            apply(config)
             for file in GATEWAY.glob('cri-*.yaml'):
                 if file.name not in config['area_files']:
                     file.unlink()
         except Exception:
             # A failed tightening must not leave the previous allow rules active.
             run('systemctl', 'stop', 'connector-egress.service')
+            (RUN / 'cri-egress.closed').touch()
             raise
         # A failure outside the egress path should affect Worker readiness,
         # without shutting down an already confirmed policy.

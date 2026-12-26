@@ -96,6 +96,12 @@ class CRITest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'restarted'):
                 cri.reload_areas()
         self.calls.assert_called_with('systemctl', 'stop', 'connector-egress.service')
+        self.assertTrue((self.home / 'cri-egress.closed').exists())
+        with mock.patch.object(cri, 'uplink', return_value='net2'), mock.patch.object(
+                cri, 'status', side_effect=[FileNotFoundError(), (8, 1, None)]):
+            cri.reload_areas()
+        self.calls.assert_any_call('systemctl', 'start', 'connector-egress.service')
+        self.assertFalse((self.home / 'cri-egress.closed').exists())
 
 
 if __name__ == '__main__':

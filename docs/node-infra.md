@@ -17,6 +17,43 @@ owners.
 | Run the first Guest command | Docker commands below | Dedicated empty volume; the profile initializes native inputs. |
 | Run with your own site configuration | [Direct Docker development](#direct-docker-development) | Native configuration, credentials, durable paths and resource budgets. |
 | Manage a host service with stop/recovery hooks | [Install and operate](#install-and-operate) | Matching deployment archive and rootful Podman/Quadlet. |
+| Operate a Worker Pod | [Kubernetes Worker contract](#kubernetes-worker-contract) | Pilot operator and a compatible node-infra image. |
+
+## Kubernetes Worker contract
+
+Pilot runs one privileged system container per Worker Pod. Use a build that
+includes the CRI entry point and Conductor maintenance API. Pilot sets
+`NODE_INFRA_CRI=1`, supplies the normal site files, installs
+`/opt/pilot/pilot-ctl` and projects its identity, service-account token,
+private management credentials and `/opt/pilot/net/areas.json`. The image
+starts `/sbin/init` as PID 1. This mode requires separate PID, network and
+mount namespaces, writable root, private tmpfs at `/run`, delegated cgroup v2
+with CPU and memory limits, KVM, TUN and BPF support. Only run this privileged
+workload on trusted nodes with an admission policy protecting the Pod spec
+and its inputs. The operator owns replacement with `restartPolicy: Never`.
+
+Before starting the switch or Conductor, `node-infra-cri.service` locks the
+root directory of the dedicated PVC mounted at `/var/lib/node-infra`. The
+helper verifies startup authorization and records WorkerSet UID, ordinal and
+Pod UID in `.pilot-identity` using an atomic replacement and fsync. A busy
+lock, an unrecognized nonempty volume, an identity mismatch or an attempt to
+reuse the recorded Pod UID blocks startup. The system manager retains the
+lock through network cleanup. Storage must support directory flock and fsync.
+Independently fence a lost node before recovery. The lock alone cannot prove
+that the old VM or its storage client is gone.
+
+With Areas enabled, the image identifies the CNI uplink by the Pod IPv4
+address and uses the native shared Pool path. The local pair and a private
+owner namespace live only for this Pod. The primary namespace retains the
+CNI device and its default route. Reserve `198.18.0.1` for the local Geneve
+endpoint. Use Connector-compatible CNIs and verify the actual traffic path
+and teardown after a hard stop. Pilot requests policy changes through
+`pilot-ctl manage`. The CRI helper serializes reloads and checks the current
+Gateway PID, generation and native health. A failed policy update stops
+ordinary egress. Adding or removing the entire egress path requires Pod
+replacement. Inspect `journalctl -u node-infra-cri -u node-infra-network
+-u connector-egress -u node-infra-manage` and the native
+`/usr/libexec/node-infra/node-infra-runtime health` probe before recovery.
 
 ## Run your first Guest with Docker
 
