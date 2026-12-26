@@ -1,0 +1,13 @@
+[Unit]
+Description=Worker maintenance interface
+Requires=node-infra-cri.service
+After=node-infra-cri.service node-conductor.service
+PartOf=node-infra.target
+
+[Service]
+Type=exec
+Environment=PATH=/opt/node-infra/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/run/node-infra/cri.env
+ExecStart=/opt/pilot/pilot-ctl manage
+Restart=on-failure
+RestartSec=3

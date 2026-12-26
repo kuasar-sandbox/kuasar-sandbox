@@ -1,0 +1,20 @@
+[Unit]
+Description=Authorize the Worker and hold its data volume
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/node-infra
+After=local-fs.target
+Before=node-infra-network.service shutdown.target
+Conflicts=shutdown.target
+PartOf=node-infra.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+FileDescriptorStoreMax=1
+FileDescriptorStorePreserve=no
+NotifyAccess=all
+Environment=PATH=/opt/node-infra/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+EnvironmentFile=/run/node-infra/cri.env
+ExecStart=/usr/libexec/node-infra/cri prepare
+StandardError=journal+console
+TimeoutStartSec=300

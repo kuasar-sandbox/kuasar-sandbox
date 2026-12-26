@@ -4,6 +4,16 @@ set -euo pipefail
 export PATH=/opt/node-infra/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
 
+# Network control runs in the private owner, while the Pod's primary
+# namespace is reserved for the Gateway, Conductor and Proxy listeners.
+owner=/run/node-infra/cri-owner
+if [[ -e $owner && ! /proc/self/ns/net -ef $owner ]]; then
+    case "${1:-}" in
+        prepare|connector|egress|ready|cleanup)
+            exec /usr/bin/nsenter --net="$owner" "$0" "$@" ;;
+    esac
+fi
+
 config_list() {
     local directory="$1" base="$2" path joined
     [[ -f "$directory/$base" ]] || { echo "Missing native config: $directory/$base" >&2; return 1; }
