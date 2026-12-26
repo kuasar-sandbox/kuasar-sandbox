@@ -248,6 +248,9 @@ class FixedInputs(unittest.TestCase):
                 ('connector', 'v0.3.0', 'release/v0.3.x'),
                 ('sandboxer', 'v0.3.2', 'main'),
                 ('orchestrator', 'v0.3.2', 'main'),
+                ('accelerator', 'v0.4.1', 'main'),
+                ('sandboxer', 'v0.4.1', 'main'),
+                ('orchestrator', 'v0.4.1', 'main'),
                 ('vmlinux', 'vmlinux-v0.1.7', 'release/v0.1.x'),
             ):
                 with self.subTest(unit=unit, suffix=suffix), self.assertRaisesRegex(ValueError, 'must be published from'):
@@ -261,14 +264,18 @@ class FixedInputs(unittest.TestCase):
             ):
                 subject.tag_sources.selection.validate_publication_source(version + suffix, source_ref, unit=unit)
 
-    def test_only_cut_units_move_their_03_releases_to_maintenance(self):
+    def test_only_cut_units_move_their_releases_to_maintenance(self):
+        self.check_publication_owners('0.3', {'sandboxer', 'orchestrator'})
+        self.check_publication_owners('0.4', {'accelerator', 'sandboxer', 'orchestrator'})
+
+    def check_publication_owners(self, line, cut):
         validate = subject.tag_sources.selection.validate_publication_source
-        maintenance = 'release/v0.3.x'
+        maintenance = f'release/v{line}.x'
         for unit in ('sandboxer', 'orchestrator', 'accelerator', 'connector', 'runtime', 'vmlinux'):
-            core = (unit + '-' if unit in ('runtime', 'vmlinux') else '') + 'v0.3.2'
+            core = (unit + '-' if unit in ('runtime', 'vmlinux') else '') + f'v{line}.2'
             for suffix in ('', '-preview.20261218.1'):
-                with self.subTest(unit=unit, suffix=suffix):
-                    owner = maintenance if unit in ('sandboxer', 'orchestrator') else 'main'
+                with self.subTest(line=line, unit=unit, suffix=suffix):
+                    owner = maintenance if unit in cut else 'main'
                     validate(core + suffix, owner, unit=unit)
                     with self.assertRaisesRegex(ValueError, 'must be published from'):
                         validate(core + suffix, 'main' if owner == maintenance else maintenance, unit=unit)

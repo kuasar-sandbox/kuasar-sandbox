@@ -1,41 +1,40 @@
-version: release-v0.4.0
+version: release-v0.5.0
 delivery: node-infra-v2
-previous_version: release-v0.3.1
-preview_version: preview.20261225
-previous_preview_version: preview.20261224
+previous_version: release-v0.4.0
+preview_version: preview.20261226
 components:
-  accelerator: v0.4.0-preview.20261216
-  connector: v0.3.0-preview.20261225
-  sandboxer: v0.4.0-preview.20261225
-  orchestrator: v0.4.0-preview.20261225
-  runtime: runtime-v0.3.1-preview.20261216
-  vmlinux: vmlinux-v0.1.7
-component_next_versions:
   accelerator: v0.4.0
   connector: v0.3.0
   sandboxer: v0.4.0
   orchestrator: v0.4.0
   runtime: runtime-v0.3.1
+  vmlinux: vmlinux-v0.1.7
+component_next_versions:
+  accelerator: v0.5.0
+  connector: v0.3.0
+  sandboxer: v0.5.0
+  orchestrator: v0.5.0
+  runtime: runtime-v0.3.1
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.4.0-preview.20261225
+    # Kuasar Sandbox release-v0.5.0-preview.20261226
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.4.0-preview.20261224`.
+    Previous aggregate selection: `release-v0.4.0`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261225/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.4.0-preview.20261216` |
-    | `connector` | `v0.3.0-preview.20261225` |
-    | `sandboxer` | `v0.4.0-preview.20261225` |
-    | `orchestrator` | `v0.4.0-preview.20261225` |
-    | `runtime` | `runtime-v0.3.1-preview.20261216` |
+    | `accelerator` | `v0.4.0` |
+    | `connector` | `v0.3.0` |
+    | `sandboxer` | `v0.4.0` |
+    | `orchestrator` | `v0.4.0` |
+    | `runtime` | `runtime-v0.3.1` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,37 +43,23 @@ notes:
 
     ### accelerator
 
-    Selected version unchanged: `v0.4.0-preview.20261216`.
+    Selected version unchanged: `v0.4.0`.
 
     ### connector
 
-    Selected version: `v0.3.0-preview.20261223.3` → `v0.3.0-preview.20261225`.
-
-    - fix(vswitch): validate managed Transit before takeover and check forwarding readiness ([#154](https://github.com/kuasar-sandbox/connector/pull/154), [commit 3aa56b0136a2](https://github.com/kuasar-sandbox/connector/commit/3aa56b0136a28cf0d9ef043d3259ddc4d66fccc5)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/connector/compare/de624cf45b01e46294b8381a30b53c36006c08ec...3aa56b0136a28cf0d9ef043d3259ddc4d66fccc5)
+    Selected version unchanged: `v0.3.0`.
 
     ### sandboxer
 
-    Selected version: `v0.4.0-preview.20261223.3` → `v0.4.0-preview.20261225`.
-
-    The version changed without additional repository commits.
-
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/ac62279a183c5d00e5be8513cbdc0b3d2d5fde15...ac62279a183c5d00e5be8513cbdc0b3d2d5fde15)
+    Selected version unchanged: `v0.4.0`.
 
     ### orchestrator
 
-    Selected version: `v0.4.0-preview.20261223.3` → `v0.4.0-preview.20261225`.
-
-    - fix: recover systemd connections and tighten admission and telemetry checks ([#678](https://github.com/kuasar-sandbox/orchestrator/pull/678), [commit c5f8c89f1ba2](https://github.com/kuasar-sandbox/orchestrator/commit/c5f8c89f1ba2ec970f92674bf90398f20a0417cc)).
-    - fix: retain explicit resume deadlines across conductor restarts ([#679](https://github.com/kuasar-sandbox/orchestrator/pull/679), [commit 6b8546b316e1](https://github.com/kuasar-sandbox/orchestrator/commit/6b8546b316e1acb6904101f4478bd0773efddd7a)).
-    - fix(orch): allow MMDS secret updates during export and reject deleting sandboxes ([#681](https://github.com/kuasar-sandbox/orchestrator/pull/681), [commit b9905162e75b](https://github.com/kuasar-sandbox/orchestrator/commit/b9905162e75beca0ebce16c906caad96ce9e7853)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/6b12c4313bd884d503712e2a16c183e36846914d...b9905162e75beca0ebce16c906caad96ce9e7853)
+    Selected version unchanged: `v0.4.0`.
 
     ### runtime
 
-    Selected version unchanged: `runtime-v0.3.1-preview.20261216`.
+    Selected version unchanged: `runtime-v0.3.1`.
 
     ### vmlinux
 
@@ -86,7 +71,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261225/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0-preview.20261225/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 

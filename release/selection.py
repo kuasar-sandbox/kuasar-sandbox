@@ -253,13 +253,22 @@ def require_stable(value: object, field: str, source: str) -> str:
 
 # New producers on the active 0.x lines. A later cut updates this ownership
 # without changing how historical releases or accepted stages are consumed.
-PUBLICATION_BRANCHES = {"0.1": "release/v0.1.x", "0.2": "release/v0.2.x", "0.3": "main"}
+PUBLICATION_BRANCHES = {
+    "0.1": "release/v0.1.x",
+    "0.2": "release/v0.2.x",
+    "0.3": "main",
+    "0.4": "main",
+}
 # A unit moves both Stable and Preview to its maintenance line at cutover.
 # Other units can still release the same minor version from main.
 UNIT_PUBLICATION_BRANCHES = {
     ("0.3", "platform"): "release/v0.3.x",
     ("0.3", "sandboxer"): "release/v0.3.x",
     ("0.3", "orchestrator"): "release/v0.3.x",
+    ("0.4", "platform"): "release/v0.4.x",
+    ("0.4", "accelerator"): "release/v0.4.x",
+    ("0.4", "sandboxer"): "release/v0.4.x",
+    ("0.4", "orchestrator"): "release/v0.4.x",
 }
 
 

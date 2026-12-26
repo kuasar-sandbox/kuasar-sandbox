@@ -342,17 +342,18 @@ class PreviewCoordinatorTest(unittest.TestCase):
                 converge.assert_not_called()
 
     def test_new_mainline_uses_complete_predecessor_without_bootstrap_preview(self):
-        self.next_line('main', 'release-v0.4.0')
+        self.next_line('main', 'release-v0.5.0')
 
     def test_new_maintenance_line_uses_complete_predecessor_without_bootstrap_preview(self):
         self.next_line('release/v0.2.x', 'release-v0.2.1')
         self.next_line('release/v0.3.x', 'release-v0.3.2')
+        self.next_line('release/v0.4.x', 'release-v0.4.1')
 
     def test_accepted_publication_is_recovered_before_reporting_unchanged(self):
-        self.next_line('main', 'release-v0.4.0', recover=True)
+        self.next_line('main', 'release-v0.5.0', recover=True)
 
     def test_changed_component_still_selects_a_new_preview(self):
-        self.next_line('main', 'release-v0.4.0', component_changed=True)
+        self.next_line('main', 'release-v0.5.0', component_changed=True)
 
     def test_formal_coordinator_polls_after_pending_api_convergence(self) -> None:
         plans: dict[str, coordinator.Plan] = {}
@@ -728,7 +729,7 @@ class PreviewCoordinatorTest(unittest.TestCase):
 
     @mock.patch.object(coordinator, "branch_sha", return_value="d" * 40)
     def test_aggregate_history_does_not_spend_current_invocation_budget(self, live_head):
-        version, sha = "release-v0.4.0-preview.20260831", "d" * 40
+        version, sha = "release-v1.2.4-preview.20260831", "d" * 40
         failed = dict(id=20, status="completed", conclusion="failure", run_attempt=99,
                       display_title=coordinator.aggregate_run_title(version, sha))
         with mock.patch.object(coordinator, "platform_release", return_value=coordinator.ReleaseStatus(None, None, False)), \
@@ -1082,7 +1083,8 @@ components:
         for suffix in ("", "-preview.20261113"):
             for core, owner, other in (("0.1.15", "release/v0.1.x", "main"),
                                        ("0.2.1", "release/v0.2.x", "main"),
-                                       ("0.3.2", "release/v0.3.x", "main")):
+                                       ("0.3.2", "release/v0.3.x", "main"),
+                                       ("0.4.1", "release/v0.4.x", "main")):
                 command = [sys.executable, str(coordinator.CONTROL_ROOT / "release/selection.py"),
                            "--validate-publication-source", "release-v" + core + suffix]
                 with self.subTest(core=core, suffix=suffix):
@@ -2342,22 +2344,27 @@ class StableComponentPreparationTest(unittest.TestCase):
         self.assertFalse(any(row[1] == 'runtime' for row in self.events))
 
     def test_final_aggregate_freeze_uses_prepared_component_sources(self):
-        self.check_stable_freeze('main', 'release-v0.4.0')
+        self.check_stable_freeze('main', 'release-v0.5.0')
 
     def test_maintenance_stable_admits_new_units_and_reuses_existing_tags(self):
         self.check_stable_freeze('release/v0.3.x', 'release-v0.3.2')
+        self.check_stable_freeze('release/v0.4.x', 'release-v0.4.1')
 
     def check_stable_freeze(self, ref, version):
         repository = selection_fixtures.Repository()
         self.addCleanup(repository.close)
         tags = {unit.name: ('vmlinux-v0.1.7' if unit.name == 'vmlinux' else
-                             'runtime-v0.4.0' if unit.name == 'runtime' else 'v0.4.0')
+                             'runtime-v0.4.0' if unit.name == 'runtime' else 'v0.5.0')
                 for unit in coordinator.UNITS}
         fixed = set()
-        if ref != 'main':
+        if ref == 'release/v0.3.x':
             tags.update(accelerator='v0.3.0', connector='v0.2.0', runtime='runtime-v0.3.0',
                         sandboxer='v0.3.2', orchestrator='v0.3.2')
             fixed = {'accelerator', 'connector', 'runtime', 'vmlinux'}
+        elif ref == 'release/v0.4.x':
+            tags.update(accelerator='v0.4.1', connector='v0.3.0', runtime='runtime-v0.3.1',
+                        sandboxer='v0.4.1', orchestrator='v0.4.1')
+            fixed = {'connector', 'runtime', 'vmlinux'}
         components = '\n'.join(f'  {name}: {tag}' for name, tag in tags.items())
         manifest = (f'delivery: node-infra-v2\nversion: {version}\ncomponents:\n' + components +
                     '\nnotes:\n  mode: fixed\n  body: |\n    # Reviewed release\n')
