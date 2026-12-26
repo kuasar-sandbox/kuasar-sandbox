@@ -11,7 +11,7 @@ kernels, using the existing E2B Python SDK for sandbox lifecycle, commands and
 files. It also supports serverless tasks and reinforcement-learning
 environments. Deploy it on your own Linux infrastructure.
 
-[**Get started with Docker**](docs/quickstart.md) · [**E2B SDK examples**](docs/sandboxes.md) · [Demo](test/demo/DEMO.md) · [Docs](docs/README.md) · [Releases](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
+[**Get started with Docker**](docs/quickstart.md) · [**E2B SDK examples**](docs/sandboxes.md) · [**Watch the 32-second demo**](#see-the-workflow) · [Docs](docs/README.md) · [Releases](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
 
 **v0.4.0:** [Start from a remote checkpoint before the entire copy arrives](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.4.0). Live Export on standalone nodes reads missing frozen state on demand and creates a local copy in the background. Keep the source available until intended consumers localize; follow the release notes for upgrade and source-retirement requirements.
 
@@ -68,6 +68,19 @@ Guest Internet access are not enabled by the profile. Follow
 [Quick Start](docs/quickstart.md) for host checks, health, stop/restart and cleanup;
 use [site deployment](docs/deployment.md#production-start) for your own images,
 SDK clients and network policy.
+
+## See the workflow
+
+Pause an agent's sandbox while it waits for more input, then continue its work
+instead of starting again.
+
+<img src="docs/assets/kuasar-agent-workflow-v0.4.0-stable-en.gif" width="768" alt="Illustrated replay: process four synthetic orders, pause, reconnect to the same sandbox with Python memory and files intact, complete eight orders, and delete the sandbox.">
+
+[Download the MP4 (32 seconds)](docs/assets/kuasar-agent-workflow-v0.4.0-stable-en.mp4?raw=true) · [Run the Workbench E2B demo](test/demo/DEMO.md)
+
+Illustrated replay of an actual v0.4.0 Stable test on native Linux x86_64 KVM
+with E2B Python SDK 2.25.1. It uses a simulated agent task and synthetic data,
+not live model inference or a latency benchmark. The visuals are not a product UI.
 
 ## Keep a sandbox's state with the E2B SDK
 
