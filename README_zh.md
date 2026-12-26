@@ -10,7 +10,7 @@ Kuasar Sandbox 在拥有独立 Guest 内核的 MicroVM 中执行 Agent 生成的
 支持通过现有 E2B Python SDK 管理沙箱生命周期、执行命令和访问文件。
 也适用于 Serverless、代码执行和强化学习环境。可部署在自己的 Linux 基础设施上。
 
-[**用 Docker 快速体验**](docs/quickstart_zh.md) · [**E2B SDK 示例**](docs/sandboxes_zh.md) · [Demo](test/demo/DEMO_zh.md) · [文档](docs/README_zh.md) · [版本发布](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
+[**用 Docker 快速体验**](docs/quickstart_zh.md) · [**E2B SDK 示例**](docs/sandboxes_zh.md) · [**观看 32 秒演示**](#查看工作流演示) · [文档](docs/README_zh.md) · [版本发布](https://github.com/kuasar-sandbox/kuasar-sandbox/releases)
 
 **v0.4.0：** [无需等待整份远程 Checkpoint 复制结束即可开始恢复](https://github.com/kuasar-sandbox/kuasar-sandbox/releases/tag/release-v0.4.0)。单节点部署的 Live Export 按需读取缺失的冻结状态，并在后台建立本地副本。目标端完成本地化前应保持源端可用，升级与源端退役要求见发布说明。
 
@@ -50,6 +50,17 @@ docker exec ks-dev node-infra-run -- /bin/sh -c 'printf "hello from guest\n"'
 4 CPU/6 GiB 是本地体验的预算。此 profile 不公开 API/data 端口，也不配置普通 Guest
 互联网出口。[快速开始](docs/quickstart_zh.md)说明主机检查、健康、停止重启和清理；
 自有镜像、SDK 客户端与网络策略按[站点部署](docs/deployment_zh.md#production-start)配置。
+
+## 查看工作流演示
+
+Agent 在等待下一批输入时暂停沙箱，恢复后继续原来的工作，无需重来。
+
+<img src="docs/assets/kuasar-agent-workflow-v0.4.0-stable-zh.gif" width="768" alt="真实 SDK 测试的动画回放：处理四笔模拟订单、暂停、恢复同一沙箱及 Python 内存与文件状态、完成八笔订单并删除沙箱。">
+
+[下载 MP4（32 秒）](docs/assets/kuasar-agent-workflow-v0.4.0-stable-zh.mp4?raw=true) · [运行 Workbench E2B 演示](test/demo/DEMO_zh.md)
+
+动画基于 v0.4.0 Stable 在原生 Linux x86_64 KVM 环境、E2B Python SDK 2.25.1 上的真实测试，
+使用模拟 Agent 任务和合成数据，不是实时模型推理或时延基准。动画界面并非实际产品 UI。
 
 ## 用 E2B SDK 保留沙箱状态
 
