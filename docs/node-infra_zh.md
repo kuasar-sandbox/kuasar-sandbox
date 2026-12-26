@@ -13,6 +13,33 @@
 | 执行第一个 Guest 命令 | 下方 Docker 命令 | 专用空卷；profile 初始化原生输入。 |
 | 使用自己的站点配置 | [直接使用 Docker 开发](#直接使用-docker-开发) | 原生配置、凭据、持久路径及资源预算。 |
 | 通过停止/恢复钩子管理宿主服务 | [安装与日常操作](#安装与日常操作) | 匹配的部署包与 rootful Podman/Quadlet。 |
+| 管理 Worker Pod | [Kubernetes Worker 运行约定](#kubernetes-worker-运行约定) | Pilot Operator 和兼容的 node-infra 镜像。 |
+
+## Kubernetes Worker 运行约定
+
+Pilot 为每个 Worker Pod 启动一个特权系统容器。镜像需要包含 CRI 入口和 Conductor
+维护接口。Pilot 设置 `NODE_INFRA_CRI=1`，挂载站点配置，安装
+`/opt/pilot/pilot-ctl`，投影身份、服务账号令牌、内部管理凭据和
+`/opt/pilot/net/areas.json`。镜像以 `/sbin/init` 作为 PID 1，要求独立的 PID、
+网络和挂载命名空间、可写根文件系统、私有的 `/run` tmpfs、可委派且设置 CPU
+和内存限制的 cgroup v2、KVM、TUN 及 BPF 支持。仅在受信任的节点部署，并用准入
+策略保护 Pod 及其输入。Operator 负责替换 Pod，重启策略为 `Never`。
+
+启动交换机和 Conductor 前，`node-infra-cri.service` 锁住独占 PVC 的根目录
+`/var/lib/node-infra`。启动许可通过后，以原子替换和 fsync 将 WorkerSet UID、
+序号和 Pod UID 写入 `.pilot-identity`。获取锁失败、未识别的非空卷、身份不匹配
+或重复使用上次记录的 Pod UID 均阻止启动。systemd 持锁至网络清理结束。
+存储需要支持目录 flock 和 fsync。节点失联时必须独立确认旧节点已隔离，
+目录锁无法确认旧虚机和存储客户端都已退出。
+
+启用 Area 时，镜像按 Pod IPv4 地址定位 CNI 网卡，使用原生共享 Pool。私有网络
+命名空间和本地 veth 对随 Pod 回收，主网络命名空间保留 CNI 网卡和默认路由。
+预留 `198.18.0.1` 作为本地 Geneve 入口。选择与 Connector 兼容的 CNI，验证
+实际业务流量和强制停止后的回收。Pilot 通过 `pilot-ctl manage` 请求更新策略，
+CRI 入口串行加载并核对网关进程、配置代次和原生健康状态。策略更新失败将关闭
+普通出站。启用或停用整条出站链路需要更换 Pod。恢复前检查
+`journalctl -u node-infra-cri -u node-infra-network -u connector-egress -u node-infra-manage`
+及 `/usr/libexec/node-infra/node-infra-runtime health` 探针。
 
 ## 用 Docker 运行第一个 Guest
 

@@ -38,7 +38,7 @@ RUN chmod 0755 /usr/libexec/node-infra/node-infra-runtime /usr/libexec/node-infr
     && mkdir -p /opt/node-infra/boot \
     && ln -s ../bin/vmlinux /opt/node-infra/boot/vmlinux \
     && ln -s ../bin/sandbox-runtime.bundle /opt/node-infra/boot/sandbox-runtime.bundle \
-    && python3 -I -c 'import runpy; runpy.run_path("/usr/libexec/node-infra/quickstart"); runpy.run_path("/opt/node-infra/bin/node-infra-run")' \
+    && python3 -I -c 'import runpy; runpy.run_path("/usr/libexec/node-infra/quickstart"); runpy.run_path("/usr/libexec/node-infra/cri"); runpy.run_path("/opt/node-infra/bin/node-infra-run")' \
     && test -x /opt/node-infra/bin/node-ctl \
     && test -x /opt/node-infra/bin/connector-ctl \
     && test -f /opt/node-infra/bin/vmlinux \

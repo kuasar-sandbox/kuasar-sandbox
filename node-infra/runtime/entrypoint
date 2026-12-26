@@ -5,7 +5,17 @@ fail() { echo "node-infra entrypoint: $*" >&2; exit 1; }
 [[ $$ == 1 && $EUID == 0 ]] || fail 'requires root and private PID namespace (PID 1)'
 [[ ${1:-} == /sbin/init || ( $# == 1 && ${1:-} == quickstart ) ]] ||
     fail 'use /sbin/init or quickstart; diagnostic helpers use --entrypoint'
-if [[ -f /run/.containerenv ]]; then
+if [[ ${NODE_INFRA_CRI:-0} == 1 ]]; then
+    [[ $1 == /sbin/init && $# == 1 ]] || fail 'CRI mode requires the native site configuration'
+    # A CRI runtime may expose the Pod's or the host's cgroup namespace.
+    # Re-root a new cgroup mount at the current container before starting PID 1.
+    if [[ $(cat /proc/self/cgroup) != '0::/' ]]; then
+        [[ ${NODE_INFRA_CGROUP_REENTER:-0} != 1 ]] || fail 'cannot isolate the cgroup root'
+        export NODE_INFRA_CGROUP_REENTER=1
+        exec unshare --cgroup -- "$0" "$@"
+    fi
+    export container=containerd
+elif [[ -f /run/.containerenv ]]; then
     export container=podman
 elif [[ -f /.dockerenv ]]; then
     export container=docker
@@ -20,12 +30,16 @@ mkdir -p /run/node-infra/recovery /run/netns /sys/fs/bpf
 chmod 0700 /run/node-infra /run/node-infra/recovery
 [[ $(cat /proc/self/cgroup) == '0::/' ]] || fail 'requires cgroup v2 with a private cgroup namespace'
 [[ $(stat -f -c %T /sys/fs/cgroup) == cgroup2fs ]] || fail 'cgroup v2 mount missing'
-if [[ ! -w /sys/fs/cgroup/cgroup.procs ]]; then
+if [[ ${NODE_INFRA_CRI:-0} == 1 || ! -w /sys/fs/cgroup/cgroup.procs ]]; then
     # A new mount is rooted in our cgroup namespace, never the host tree.
-    mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup
+    # Stacking the same superblock in place returns EBUSY on containerd.
+    root=$(mktemp -d /run/node-infra/cgroup.XXXXXX)
+    mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 "$root"
+    mount --move "$root" /sys/fs/cgroup
+    rmdir "$root"
 fi
 [[ -w /sys/fs/cgroup/cgroup.procs ]] || fail 'container cgroup is not delegated'
-if ! mountpoint -q /sys/fs/bpf; then
+if [[ ${NODE_INFRA_CRI:-0} == 1 ]] || ! mountpoint -q /sys/fs/bpf; then
     mount -t bpf -o nosuid,nodev,noexec node-infra /sys/fs/bpf
 fi
 [[ $(stat -f -c %t /sys/fs/bpf) == cafe4a11 ]] || fail '/sys/fs/bpf is not bpffs'
@@ -34,7 +48,9 @@ fi
 mount --bind /proc/sys /proc/sys
 mount -o remount,bind,ro /proc/sys
 mount -o remount,bind,ro /sys
-if [[ $1 == quickstart ]]; then
+if [[ ${NODE_INFRA_CRI:-0} == 1 ]]; then
+    /usr/libexec/node-infra/cri enable
+elif [[ $1 == quickstart ]]; then
     touch /run/node-infra/quickstart.enabled
     /usr/libexec/node-infra/quickstart enable
     set -- /sbin/init

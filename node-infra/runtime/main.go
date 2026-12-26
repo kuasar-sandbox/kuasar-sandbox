@@ -143,6 +143,11 @@ func run(args []string) error {
 	if command == "drain" {
 		return drain(*timeout)
 	}
+	if command == "health" || command == "check" {
+		if err := enterPodOwner(args); err != nil {
+			return err
+		}
+	}
 	if command == "health" {
 		return health()
 	}
@@ -662,7 +667,7 @@ func prepare(explicit string, retained bool, expected, expectedTransit, expected
 	}
 	// A container-local /run cannot retain shared ownership records or namespace
 	// handles after a hard stop. Require preparation by the external owner.
-	if (r.Shared != nil || sharedEgress(r)) && !retained {
+	if (r.Shared != nil || sharedEgress(r)) && !retained && !podLocalPair(r) {
 		return errors.New("shared networking requires host preparation with retained recovery handles")
 	}
 	// The host mounts a private bpffs; mounting an unrecorded replacement here
