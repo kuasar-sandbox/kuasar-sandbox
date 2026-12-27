@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply and acknowledge one projected Pilot Area configuration
+ConditionPathExists=/run/node-infra/cri-owner
+PartOf=node-infra.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/run/node-infra/cri.env
+ExecStart=/usr/libexec/node-infra/cri reload-apply
+ExecStopPost=/usr/libexec/node-infra/cri reload-cleanup
+TimeoutStartSec=20s
+TimeoutStopSec=15s

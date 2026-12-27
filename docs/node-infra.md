@@ -55,6 +55,19 @@ replacement. Inspect `journalctl -u node-infra-cri -u node-infra-network
 -u connector-egress -u node-infra-manage` and the native
 `/usr/libexec/node-infra/node-infra-runtime health` probe before recovery.
 
+A CRI startup checks the node-ctl maintenance protocol before authorizing
+a writer. A failed CRI or network preparation asks container PID 1 to exit
+with status 78. Inspect the previous logs and correct the configuration.
+Always wait for Pilot to confirm execution termination and volume release.
+
+The system manager owns each transaction in `node-infra-cri-reload.service`.
+An interrupted client can retry. The gateway must advance its configuration
+generation or start from a confirmed stop. A matching file alone cannot
+acknowledge the request. A timeout or failed transaction stops egress.
+Check the unit journal and compare `/run/node-infra/cri-areas.applied`
+with the SHA-256 of the projected `/opt/pilot/net/areas.json`. These files
+belong to the running Pod. Never transplant them to another instance.
+
 ## Run your first Guest with Docker
 
 Use a native Linux host meeting the [host requirements](#prerequisites-and-release-inputs).
