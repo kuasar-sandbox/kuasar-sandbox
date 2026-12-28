@@ -44,7 +44,11 @@ python3 -B release/kubernetes.py --receipt "$RECEIPT" --piloter ../piloter \
 本地候选制品。首次安装按解包后的 `piloter/README.md` 和
 `piloter/docs/quickstart_zh.md` 操作，在所有可选节点导入两份归档。升级前备份
 站点文件、密钥、绑定记录和卷，在维护窗口显式指定配套 Worker 摘要和 helper 镜像，
-滚动完成后核对运行中的两份镜像。保留上一组制品、站点文件和凭据供回退。
+核对各 WorkerSet 的有效修订。ACL 热更新产生新修订并保留 Pod。同镜像的普通排空
+默认自动执行，可设为手动，保留数据。Worker 镜像摘要变化时，逐台人工排空、封闭并
+确认退役。每个新代都需准备新卷、绑定、密钥和初始化输入。已发放启动许可后回退
+镜像也遵循同一规则。确认初始化和就绪后再继续下一台。滚动完成后核对运行中的
+两份镜像。保留上一组制品、站点文件和凭据供回退。
 恢复步骤见包内 `piloter/docs/recovery.md`，禁止删除卷身份标记来强行接管。
 
 ### 双节点候选验收
@@ -60,22 +64,29 @@ python3 -B release/kubernetes.py --receipt "$RECEIPT" --piloter ../piloter \
 `LAB_CONTEXT`、`PRIMARY`、`SECONDARY`、`STORAGE_CLASS`、
 `PROBE_URL`（`http://IPv4:port/path`）和新的结果目录 `RESULTS`。
 StorageClass 需采用 WaitForFirstConsumer。主节点预留一台、第二节点预留两台
-Worker 的资源，每台 4 核、9 GiB 内存和 32 GiB 存储卷。安装 `e2b==2.25.1`，
+Worker 的资源，每台 4 核、9 GiB 内存和 32 GiB 存储卷。除历次保留卷外，本次需为
+4 份卷预留空间，含镜像回退测试时需预留 8 份。安装 `e2b==2.25.1`，
 按快速入门准备 `$INPUTS/seed` 私有目录。来宾系统需提供 root、Bash、head 和 timeout。
 
 ```sh
 python3 -B test/kubernetes/acceptance.py --context "$LAB_CONTEXT" \
   --artifacts "$INPUTS" --piloter candidate/piloter --namespace research \
   --primary "$PRIMARY" --secondary "$SECONDARY" --storage-class "$STORAGE_CLASS" \
-  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS"
+  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS" --retire-test-data
 ```
 
 测试检查已安装的镜像摘要、SDK 操作、真实流量、出站中断恢复、主副本切换、
-有序替换和节点恢复。默认修改再还原 Pod 注解。验证实际镜像回退时，预先导入
-上一版兼容镜像并在安装时批准其摘要，追加 `--previous-image REPOSITORY@sha256:DIGEST`。
-以退出码为零且 `events.jsonl` 最后一项为 `retired` 判定通过。测试结束后保留
-两个零副本测试组和原卷，可用相同输入再次运行。如中途失败，先检查事件并处理
-阻塞的退役操作。禁止上传私有输入目录。
+有序替换和节点恢复。修改再还原 Pod 注解时分别验证自动和手动排空。通过未满足的
+就绪条件使新 Pod 在获发启动许可后仍未就绪，再验证单台回退、原数据绑定和同伴
+持续可用。验证实际镜像回退时，预先导入上一版兼容镜像并在安装时批准其摘要，追加
+`--previous-image REPOSITORY@sha256:DIGEST`。两次换版均在新 Pod 上导入测试
+Bundle 并通过业务探测后才确认初始化。回到原摘要时使用第三代数据。
+
+`--retire-test-data` 仅授权脚本对**本轮新建的可丢弃测试数据**逐个操作确认。
+测试验证非空组删除被拒绝、缩容后扩回使用全新 Worker 和存储，随后按序号降序
+退役，缩零后删除组，核对各代 PVC 仍绑定原 PV。回收存储须独立授权。
+以退出码为零且 `events.jsonl` 最后一项为 `retired` 判定通过。如中途失败，
+先检查事件并处理阻塞的操作。禁止上传私有输入目录。
 
 ### 运行与存储
 

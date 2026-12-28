@@ -53,9 +53,15 @@ For a first installation follow the extracted `piloter/README.md` and
 `piloter/docs/quickstart.md`. Import both archives on each eligible node.
 For an upgrade back up the site files, keys, bindings and volumes. Explicitly
 select the matched Worker digest and helper image in a maintenance window.
-Check both running images after rollout. Retain the previous pair, site files
-and credentials for rollback. Never remove volume identity markers to force
-recovery. See the extracted `piloter/docs/recovery.md`.
+Review each WorkerSet's effective revision. An ACL reload changes the revision
+while preserving the Pod. An ordinary same-image drain can be automatic
+(default) or manual and preserves the data. A Worker image digest change
+requires manual drain, seal and retirement per ordinal. Prepare a fresh
+volume, binding, key and bootstrap inputs for every new generation, including
+rollback to a previous digest after startup was authorized. Confirm bootstrap
+and readiness before moving on. Check both running images after rollout.
+Retain the previous pair, site files and credentials for rollback. Never remove
+volume identity markers to force recovery. See the extracted `piloter/docs/recovery.md`.
 
 ### Qualify the candidate on two disposable nodes
 
@@ -73,6 +79,8 @@ Workers. Set `LAB_CONTEXT`, `PRIMARY`, `SECONDARY`, `STORAGE_CLASS`,
 `PROBE_URL` (`http://IPv4:port/path`) and a fresh `RESULTS` directory.
 Use a WaitForFirstConsumer StorageClass. Reserve one Worker on the primary
 and two on the secondary, each with 4 CPUs, 9 GiB memory and a 32 GiB claim.
+Allow space for four claims overall, or eight with the image rollback test,
+in addition to any retained volumes from earlier runs.
 Install `e2b==2.25.1` and place the quick start's private seed under
 `$INPUTS/seed`. Use a guest with root, Bash, head and timeout.
 
@@ -80,18 +88,29 @@ Install `e2b==2.25.1` and place the quick start's private seed under
 python3 -B test/kubernetes/acceptance.py --context "$LAB_CONTEXT" \
   --artifacts "$INPUTS" --piloter candidate/piloter --namespace research \
   --primary "$PRIMARY" --secondary "$SECONDARY" --storage-class "$STORAGE_CLASS" \
-  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS"
+  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS" --retire-test-data
 ```
 
 The suite checks the installed digests, SDK operations, actual traffic,
 interrupted policy recovery, leader transfer, ordered replacement and node
-recovery. By default it changes and reverts a Pod annotation. For a real
-image rollback, pre-import and approve a compatible previous digest in the
-installer, then add `--previous-image REPOSITORY@sha256:DIGEST`.
-Require exit code zero and the final `retired` event in `events.jsonl`.
-A completed run leaves two zero-replica test sets and their original volumes
-for another run with the same inputs. If interrupted, inspect events and
-resolve any blocked retirement before retrying. Never upload the private seed.
+recovery. It changes and reverts a Pod annotation using automatic and manual
+drain. An unsatisfied readiness gate then keeps a replacement out of service
+after startup authorization. The suite rolls back that Worker, checks the
+original data binding and confirms that the peer continued serving.
+For a real image rollback, pre-import and approve a compatible previous
+digest in the installer, then add `--previous-image REPOSITORY@sha256:DIGEST`.
+The suite imports the test Bundle and probes the new Pod before confirming
+bootstrap in both directions. Returning to the first digest uses a third
+data generation.
+
+`--retire-test-data` authorizes scripted, operation-specific approvals **only
+for disposable data created by this run**. The suite checks that deleting
+a nonempty set is denied, scales down and back up with a new Worker and fresh
+storage, then retires the Workers in descending order and deletes the empty
+sets. It verifies that every PVC remains bound to its original PV. Retained
+data requires separate cleanup authorization. Require exit code zero and a
+final `retired` event in `events.jsonl`. After an interruption inspect the
+events and resolve blocked operations before retrying. Never upload the private seed.
 
 ### Runtime and storage
 
