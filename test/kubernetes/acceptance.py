@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from urllib.parse import urlsplit
 
 
@@ -84,7 +85,11 @@ class Suite:
                 re.fullmatch(r"/[a-zA-Z0-9_./-]*", self.target.path), "expected http://IPv4:port/path")
         self.host = str(ipaddress.IPv4Address(self.target.hostname))
         self.port = self.target.port or 80
-        self.names = ["pilot-a-0", "pilot-b-0", "pilot-b-1"]
+        prefix = "lab-" + uuid.uuid4().hex[:8]
+        self.groups = [prefix + "-a", prefix + "-b"]
+        self.names = [self.groups[0] + "-0", self.groups[1] + "-0", self.groups[1] + "-1"]
+        self.owners = {}
+        self.history = []
         self.report = args.output / "events.jsonl"
         args.output.mkdir(exist_ok=True, parents=True)
         self.report.touch(exist_ok=False)
@@ -111,13 +116,22 @@ class Suite:
         return self.k("exec", name, "-c", "worker", "--", "sh", "-ec", cmd, timeout=timeout).strip()
 
     def workers(self):
-        return {w["metadata"]["name"]: w for w in self.get("workers")["items"]}
+        result = {}
+        for worker in self.get("workers")["items"]:
+            name = worker["metadata"]["name"]
+            require(name in self.names, "unexpected Worker in lab namespace")
+            group = name.rsplit("-", 1)[0]
+            require(any(r.get("controller") and r["uid"] == self.owners.get(group)
+                        for r in worker["metadata"]["ownerReferences"]), name + " changed ownership")
+            result[name] = worker
+        return result
 
     def settled(self, group):
         obj = self.get("workerset/" + group)
         status = obj.get("status", {})
-        return ready(obj) and status.get("observedGeneration") == obj["metadata"]["generation"] and (
-            status.get("currentRevision") == status.get("updateRevision"))
+        return (ready(obj) and status.get("observedGeneration") == obj["metadata"]["generation"]
+                and status.get("currentRevision") and status["currentRevision"] == status.get("updateRevision")
+                and not status.get("activeWorker"))
 
     def check_candidate(self):
         args = self.args
@@ -153,10 +167,9 @@ class Suite:
         pilot, worker = self.check_candidate()
         require(not self.workers() and not self.get("pods")["items"], "use an empty Pilot namespace")
         existing = {s["metadata"]["name"]: s for s in self.get("workersets")["items"]}
-        # Reuse only stopped groups created by a previous invocation. Never delete
-        # storage, adopt a live group or force removal of a lifecycle guard.
+        # Never adopt an existing group, even if it belongs to an older run.
         for group, obj in existing.items():
-            require(group in ("pilot-a", "pilot-b") and obj["spec"].get("replicas") == 0 and
+            require(group not in self.groups and obj["spec"].get("replicas") == 0 and
                     LAB.items() <= obj["metadata"].get("labels", {}).items() and
                     not obj["metadata"].get("deletionTimestamp"), "unexpected WorkerSet in lab namespace")
         require(args.primary != args.secondary, "two distinct Nodes are required")
@@ -164,7 +177,7 @@ class Suite:
         require(self.get("storageclass/" + args.storage_class).get("volumeBindingMode") ==
                 "WaitForFirstConsumer", "wait for scheduling before provisioning storage")
         plans = []
-        for group, node, count in (("pilot-a", args.primary, 1), ("pilot-b", args.secondary, 2)):
+        for group, node, count in ((self.groups[0], args.primary, 1), (self.groups[1], args.secondary, 2)):
             host = self.get("node/" + node)
             require(ready(host), "Node unavailable: " + node)
             label = host["metadata"]["labels"]["kubernetes.io/hostname"]
@@ -173,12 +186,10 @@ class Suite:
             plans.append(manifest)
         for manifest in plans:
             group = manifest["metadata"]["name"]
-            if group in existing:
-                self.patch("workerset/" + group, {"spec": manifest["spec"]})
-            else:
-                self.k("create", "-f", "-", data=json.dumps(manifest))
-        self.record("created", primary=args.primary, secondary=args.secondary)
-        wait("three available Workers", lambda: all(self.settled(g) for g in ("pilot-a", "pilot-b")))
+            created = json.loads(self.k("create", "-f", "-", "-ojson", data=json.dumps(manifest)))
+            self.owners[group] = created["metadata"]["uid"]
+            self.record("created", group=group, uid=self.owners[group])
+        wait("three available Workers", lambda: all(self.settled(g) for g in self.groups))
         workers = self.workers()
         volumes = set()
         for name, node in zip(self.names, [args.primary, args.secondary, args.secondary]):
@@ -187,6 +198,7 @@ class Suite:
             init = self.get("pod/" + name)["spec"]["initContainers"]
             helper = next(c["image"] for c in init if c["name"] == "pilot-install")
             require(pinned(helper) == pilot and pinned(self.image(name)) == worker, "unexpected Pod images")
+            self.remember(workers[name])
             volumes.add(status["dataVolumeUID"])
             self.record("worker", name=name, node=node, pod=status["podRef"]["uid"],
                         volume=status["dataVolumeUID"], image=self.image(name))
@@ -195,11 +207,13 @@ class Suite:
     def image(self, name):
         return next(c["image"] for c in self.get("pod/" + name)["spec"]["containers"] if c["name"] == "worker")
 
-    def sdk(self):
+    def sdk(self, name=None, operation=None):
+        names = [name] if name else self.names
+        options = ["--bootstrap-operation", operation] if operation else []
         subprocess.run([sys.executable, self.args.piloter / "hack/quickstart.py",
-                        "--seed-dir", self.seed, "--existing", *self.names,
+                        "--seed-dir", self.seed, "--existing", *names, *options,
                         "--namespace", self.args.namespace, "--user", "root"], check=True, timeout=600)
-        self.record("sdk", workers=self.names)
+        self.record("sdk", workers=names)
 
     def traffic(self, name, expected):
         from e2b import Sandbox
@@ -235,20 +249,29 @@ class Suite:
 
     def apply_policy(self, allow):
         before = self.workers()
-        for group in ("pilot-a", "pilot-b"):
-            self.patch("workerset/" + group, {"spec": {"egress": policy(self.host, self.port, allow)}})
+        target = policy(self.host, self.port, allow)
+        changed = {}
+        for group in self.groups:
+            obj = self.get("workerset/" + group)
+            changed[group] = obj["spec"]["egress"] != target
+            self.patch("workerset/" + group, {"spec": {"egress": target}})
 
         def observed():
-            workers = self.workers()
-            for group in ("pilot-a", "pilot-b"):
-                obj = self.get("workerset/" + group)
-                if obj["status"]["observedGeneration"] != obj["metadata"]["generation"]:
+            for group in self.groups:
+                if not self.settled(group):
                     return False
+                obj = self.get("workerset/" + group)
+                workers = self.workers()
                 for name in self.names:
                     if not name.startswith(group):
                         continue
                     worker = workers[name]
                     require(worker["status"]["podRef"] == before[name]["status"]["podRef"], "Area changed Pod")
+                    revision = worker["status"]["currentRevision"]
+                    require((revision != before[name]["status"]["currentRevision"]) == changed[group],
+                            name + " Area revision mismatch")
+                    require(revision == obj["status"]["currentRevision"] and not worker["status"].get("update")
+                            and self.identity(worker) == self.identity(before[name]), name + " incomplete reload")
                     if not (ready(worker, "EgressReady") and worker["status"].get("egress", {}).get(
                             "appliedAreasRevision") == obj["status"]["areasRevision"]):
                         return False
@@ -261,7 +284,7 @@ class Suite:
         # Inject a failure between policy publication and acknowledgment.
         # The controller issues a real tighten request, PID 1 closes the old
         # gateway and the next reconcile must apply the new policy unaided.
-        name = "pilot-a-0"
+        name = self.names[0]
         obj = self.get("worker/" + name)
         before = obj["status"]["podRef"]
         previous = require(obj["status"].get("egress", {}).get("appliedAreasRevision"),
@@ -275,7 +298,7 @@ printf '%s\n' '[Service]' 'ExecReload=' \
 systemctl daemon-reload
 """)
         try:
-            self.patch("workerset/pilot-a", {"spec": {"egress": policy(self.host, self.port, False)}})
+            self.patch("workerset/" + self.groups[0], {"spec": {"egress": policy(self.host, self.port, False)}})
             self.shell(name, r"""
 # ConfigMap projection may take a full kubelet sync before reload begins.
 for i in $(seq 1 1800); do test ! -e /run/acceptance-handoff || break; sleep .1; done
@@ -299,8 +322,10 @@ exit 1
             worker = self.get("worker/" + name)
             require(worker["status"]["podRef"] == before, "interrupted reload replaced Pod")
             applied = worker["status"].get("egress", {}).get("appliedAreasRevision")
-            return ready(worker, "EgressReady") and ready(worker) and applied and applied != previous and (
-                applied == self.get("workerset/pilot-a")["status"].get("areasRevision"))
+            return (self.settled(self.groups[0]) and ready(worker, "EgressReady") and ready(worker)
+                    and applied and applied != previous
+                    and worker["status"]["currentRevision"] != obj["status"]["currentRevision"]
+                    and applied == self.get("workerset/" + self.groups[0])["status"].get("areasRevision"))
 
         wait("automatic Egress recovery", recovered, 120)
         self.shell(name, "systemctl is-active --quiet connector-egress; "
@@ -331,7 +356,7 @@ exit 1
         self.k("delete", "pod/" + name, "--wait=false", ns="pilot-system")
         # A valid, disposable API request still has to pass admission.
         def elected():
-            self.k("annotate", "worker/pilot-a-0", "acceptance=true", "--dry-run=server")
+            self.k("annotate", "worker/" + self.names[0], "acceptance=true", "--dry-run=server")
             return leader() != previous
         wait("operator election", elected, 90)
         self.k("rollout", "status", "deployment/pilot-operator", "--timeout=90s",
@@ -343,45 +368,226 @@ exit 1
         return {key: worker["status"][key] for key in
                 ("dataClaimUID", "dataVolumeUID", "dataBindingUID", "dataKeyUID", "nodeUID")}
 
+    def remember(self, worker):
+        status = worker["status"]
+        identity = self.identity(worker)
+        for key in ("dataClaimUID", "dataVolumeUID", "dataBindingUID", "dataKeyUID"):
+            require(identity[key] and all(i[key] != identity[key] for i in self.history),
+                    "reused data identity: " + key)
+        name = worker["metadata"]["name"]
+        self.history.append(dict(identity, claim=status["dataClaimName"]))
+        self.record("generation", name=name, worker=worker["metadata"]["uid"],
+                    generation=status["activeDataGeneration"], **identity)
+
+    def denied(self, reason, *args):
+        result = subprocess.run([*self.kube, *args, "--dry-run=server"],
+                                capture_output=True, text=True, timeout=30)
+        require(result.returncode and "denied the request" in result.stderr
+                and re.search(reason, result.stderr, re.I), "expected admission refusal for " + args[0])
+
+    def action(self, original, phase, operation, action):
+        # Automate the operator's approval only for disposable data from this run.
+        name = original["metadata"]["name"]
+        group = name.rsplit("-", 1)[0]
+        obj = self.get("workerset/" + group)
+        parent = obj["metadata"]
+        require(self.args.retire_test_data and self.owners[group] == parent["uid"]
+                and LAB.items() <= parent["labels"].items(), "untrusted test group")
+        require(obj["status"].get("activeWorker") == name
+                and obj["status"].get("activeOperationID") == operation, "operation slot changed")
+        worker = self.workers()[name]
+        meta = worker["metadata"]
+        update = worker["status"]["update"]
+        require(meta["uid"] == original["metadata"]["uid"] and operation
+                and update["operationID"] == operation and update["phase"] == phase
+                and worker["status"].get("podRef") == original["status"].get("podRef"),
+                "operation changed before confirmation")
+        self.k("annotate", "worker/" + name, "pilot.kuasar-sandbox.io/action=" + action + ":" + operation,
+               "--resource-version=" + meta["resourceVersion"], "--overwrite")
+        self.record("action", name=name, action=action, operation=operation, phase=phase)
+
+    def transition(self, original, *, shrink=False, image=None):
+        name = original["metadata"]["name"]
+        group = name.rsplit("-", 1)[0]
+        steps = [("WaitingForDrain", "drain")]
+        if image or shrink:
+            steps = [("WaitingForRetirement", "drain"), ("Drained", "seal"), ("Sealed", "retire")]
+        if image:
+            steps.append(("WaitingForBootstrap", "bootstrap"))
+        operation = None
+
+        def observed():
+            workers = self.workers()
+            for peer, obj in workers.items():
+                if peer != name and peer.rsplit("-", 1)[0] == group:
+                    require(ready(obj, "Available") and not obj["status"].get("update"),
+                            peer + " unavailable or updating before confirmation")
+            worker = workers[name]
+            status = worker["status"]
+            update = status.get("update")
+            require(worker["metadata"]["uid"] == original["metadata"]["uid"], name + " replaced mid-operation")
+            if not update:
+                return False
+            require(not operation or update["operationID"] == operation, "operation changed")
+            if update["phase"] != phase:
+                return False
+            require(bool(update.get("shrink")) == shrink, "unexpected scale operation")
+            if action == "drain":
+                require(ready(worker, "Available") and status["podRef"] == original["status"]["podRef"]
+                        and status["currentRevision"] == original["status"]["currentRevision"],
+                        name + " disrupted before manual drain")
+            return worker
+
+        for phase, action in steps:
+            worker = wait(name + " " + phase, observed, 300)
+            status = worker["status"]
+            operation = status["update"]["operationID"]
+            if action == "drain":
+                self.denied("operation ID", "annotate", "worker/" + name, "--overwrite",
+                            "pilot.kuasar-sandbox.io/action=drain:stale-" + operation)
+            if action == "bootstrap":
+                uid = status["podRef"]["uid"]
+                require(not ready(worker, "Available") and status["authorizedPodUID"] == uid
+                        and uid != original["status"]["podRef"]["uid"] and self.image(name) == image
+                        and status["dataImageDigest"] == pinned(image)
+                        and status["activeDataGeneration"] != original["status"]["activeDataGeneration"],
+                        name + " unsafe bootstrap")
+                for role in ("api", "proxy"):
+                    selector = self.get("service/" + name + "-" + role)["spec"]["selector"]
+                    require(selector.get("pilot.kuasar-sandbox.io/pod-uid") == "pending",
+                            name + " published before bootstrap")
+                self.remember(worker)
+                self.sdk(name, operation)
+                self.traffic(name, False)
+            self.action(worker, phase, operation, action)
+
     def rollout(self):
-        group = "workerset/pilot-b"
-        original = self.image("pilot-b-0")
-        previous = self.args.previous_image
-        require(previous != original, "--previous-image must differ from the candidate")
-        updates = ({"image": previous}, {"image": original}) if previous else tuple(
-            {"template": {"metadata": {"annotations": {"acceptance-revision": revision}}}}
-            for revision in ("second", None))
-        for update in updates:
+        group = self.groups[1]
+        resource = "workerset/" + group
+        pair = self.names[1:]
+        original = self.image(pair[0])
+        # Same-image replacement must keep the binding with either drain policy.
+        updates = [({"template": {"metadata": {"annotations": {"acceptance-revision": value}}}}, manual)
+                   for value, manual in (("second", False), (None, True))]
+        if self.args.previous_image:
+            updates.extend([({"image": self.args.previous_image}, False), ({"image": original}, False)])
+
+        for update, manual in updates:
+            policy = "Manual" if manual else "Automatic"
+            if self.get(resource)["spec"].get("updateStrategy", {}).get("drainPolicy", "Automatic") != policy:
+                self.patch(resource, {"spec": {"updateStrategy": {"drainPolicy": policy}}})
+                wait("drain policy", lambda: self.settled(group))
+            image = update.get("image")
             before = self.workers()
             order = []
-            self.patch(group, {"spec": update})
+            self.patch(resource, {"spec": update})
 
-            def ordered():
+            def changed():
                 workers = self.workers()
-                pair = self.names[1:]
+                worker = workers[name]
+                status = worker["status"]
                 require(any(ready(workers[n], "Available") for n in pair), "both Workers unavailable")
-                for n in pair:
-                    status = workers[n]["status"]
-                    if n not in order and status.get("podRef") and status["podRef"] != before[n]["status"]["podRef"]:
-                        require(n == pair[1 - len(order)], "ordinal replacement out of order")
-                        if order:
-                            require(ready(workers[order[0]], "Available"), "second replacement before readiness")
-                        order.append(n)
-                return len(order) == 2 and self.settled("pilot-b")
+                if (ready(worker, "Available") and not status.get("update")
+                        and status.get("podRef") and status["podRef"] != before[name]["status"]["podRef"]
+                        and status["currentRevision"] != before[name]["status"]["currentRevision"]):
+                    require(worker["metadata"]["uid"] == before[name]["metadata"]["uid"],
+                            name + " Worker UID changed")
+                    return True
+                other = pair[0] if name == pair[1] else pair[1]
+                require(ready(workers[other], "Available") and not workers[other]["status"].get("update"),
+                        "concurrent replacement")
+                if not order:
+                    require(workers[other]["status"]["podRef"] == before[other]["status"]["podRef"],
+                            "replacement out of order")
+                return False
 
-            wait("ordered rollout", ordered, 450)
+            for name in reversed(pair):
+                if image or manual:
+                    self.transition(before[name], image=image)
+                wait(name + " replacement", changed, 450)
+                order.append(name)
+            wait("ordered rollout", lambda: self.settled(group))
+            revision = self.get(resource)["status"]["currentRevision"]
             current = self.workers()
-            for name in self.names:
-                require(self.identity(current[name]) == self.identity(before[name]), name + " lost its binding")
-            for name in self.names[1:]:
-                require(self.image(name) == update.get("image", original), name + " image differs")
-            self.record("rollout", order=order, revision=self.get(group)["status"]["currentRevision"],
-                        image=self.image("pilot-b-0"))
-            self.traffic("pilot-b-0", False)
+            for name in pair:
+                status = current[name]["status"]
+                require(status["currentRevision"] == revision and self.image(name) == (image or original),
+                        name + " did not commit the new revision")
+                if image:
+                    require(status["nodeUID"] == before[name]["status"]["nodeUID"]
+                            and any(i["dataClaimUID"] == status["dataClaimUID"] for i in self.history[-2:]),
+                            name + " lost bootstrapped identity")
+                else:
+                    require(self.identity(current[name]) == self.identity(before[name]), name + " lost binding")
+            self.record("rollout", order=order, revision=revision, image=image or original, drain=policy)
+            self.traffic(pair[0], False)
+        if manual:
+            self.patch(resource, {"spec": {"updateStrategy": {"drainPolicy": "Automatic"}}})
+            wait("restore automatic drain", lambda: self.settled(group))
+
+    def rollback_unready(self):
+        group = self.groups[1]
+        peer, name = self.names[1:]
+        before = self.workers()
+        revision = before[name]["status"]["currentRevision"]
+        resource = "workerset/" + group
+
+        def gate(value):
+            self.patch(resource, {"spec": {"template": {"spec": {"readinessGates": value}}}})
+
+        def inspect():
+            workers = self.workers()
+            other = workers[peer]
+            require(ready(other, "Available") and not other["status"].get("update")
+                    and other["status"]["podRef"] == before[peer]["status"]["podRef"]
+                    and other["status"]["currentRevision"] == revision, "failed rollout disrupted peer")
+            worker = workers[name]
+            require(worker["metadata"]["uid"] == before[name]["metadata"]["uid"], "Worker UID changed")
+            return worker
+
+        # No controller sets this readiness condition. The replacement can
+        # obtain a startup permit and run, but never becomes PodReady.
+        gate([{"conditionType": "acceptance.example.invalid/approved"}])
+
+        def failed():
+            worker = inspect()
+            status = worker["status"]
+            if not status.get("update", {}).get("targetGranted"):
+                return False
+            pod = self.get("pod/" + name)
+            if not ready(pod, "ContainersReady"):
+                return False
+            uid = pod["metadata"]["uid"]
+            require(uid != before[name]["status"]["podRef"]["uid"] and status["authorizedPodUID"] == uid
+                    and self.identity(worker) == self.identity(before[name])
+                    and not ready(pod) and not ready(worker, "Available")
+                    and status["currentRevision"] == revision and worker["spec"]["revisionName"] != revision,
+                    "unready target reported success")
+            return uid
+
+        blocked = wait("authorized unready replacement", failed, 450)
+        self.record("rollout_blocked", name=name, pod=blocked, revision=revision)
+        gate(None)
+
+        def restored():
+            worker = inspect()
+            status = worker["status"]
+            if not ready(worker, "Available") or status.get("update") or not self.settled(group):
+                return False
+            uid = status["podRef"]["uid"]
+            require(uid != blocked and status["authorizedPodUID"] == uid
+                    and self.identity(worker) == self.identity(before[name])
+                    and status["currentRevision"] == worker["spec"]["revisionName"] == revision,
+                    "rollback did not restore original revision")
+            return uid
+
+        replacement = wait("same-image rollback", restored, 450)
+        self.traffic(name, False)
+        self.record("rollout_restored", name=name, pod=replacement, revision=revision)
 
     def outage(self):
         args = self.args
-        name = "pilot-b-0"
+        name = self.names[1]
         before = self.workers()
         pod = before[name]["status"]["podRef"]["uid"]
         require(self.args.node_hook.is_file(), "a lab-specific node power hook is required")
@@ -409,7 +615,7 @@ exit 1
             wait("Node unavailable", lambda: not ready(self.get("node/" + args.secondary)), 120)
             maintenance("true")
             wait("unavailable Workers fenced", fenced, 75)
-            self.traffic("pilot-a-0", False)
+            self.traffic(self.names[0], False)
             require(fenced(), "unavailable Node lost protection")
             self.record("node_unavailable", node=args.secondary, pod=pod, state="RecoveryBlocked")
         finally:
@@ -418,7 +624,7 @@ exit 1
         wait("verified Worker stop", lambda: condition(self.get("worker/" + name), "Ready").get("reason")
              == "Maintenance" and not self.get("pod/" + name), 240)
         maintenance(None)
-        wait("Worker recovered", lambda: self.settled("pilot-b"))
+        wait("Worker recovered", lambda: self.settled(self.groups[1]))
         current = self.workers()
         for n in self.names[1:]:
             require(self.identity(before[n]) == self.identity(current[n]), n + " lost data identity")
@@ -429,13 +635,41 @@ exit 1
         self.record("node_recovered", node=args.secondary, old=pod, new=new, **self.identity(current[name]))
 
     def retire(self):
-        claims = [worker["status"]["dataClaimName"] for worker in self.workers().values()]
-        for group in ("pilot-a", "pilot-b"):
-            self.patch("workerset/" + group, {"spec": {"replicas": 0}})
-        wait("retirement", lambda: not self.workers() and not self.get("pods")["items"], 300)
-        for claim in claims:
-            require(self.get("pvc/" + claim)["status"]["phase"] == "Bound", "retained claim missing")
-        self.record("retired", retained_claims=len(claims))
+        for group in reversed(self.groups):
+            resource = "workerset/" + group
+            self.denied("scale to zero", "delete", resource, "--wait=false")
+            self.record("delete_blocked", group=group)
+
+            def shrink(count):
+                members = sorted((n for n in self.workers() if n.startswith(group + "-")), reverse=True)
+                self.k("scale", resource, "--replicas=" + str(count))
+                for name in members[:len(members) - count]:
+                    self.transition(self.workers()[name], shrink=True)
+                    wait(name + " retirement", lambda: name not in self.workers() and not self.get("pod/" + name))
+
+            if group == self.groups[1]:
+                name = self.names[-1]
+                before = self.workers()[name]
+                shrink(1)
+                wait("one remaining", lambda: self.settled(group))
+                self.k("scale", resource, "--replicas=2")
+                wait("replacement after scale up", lambda: self.settled(group))
+                worker = self.workers()[name]
+                require(worker["metadata"]["uid"] != before["metadata"]["uid"], "Worker was reused")
+                self.remember(worker)
+                self.sdk()
+            shrink(0)
+            wait("scale to zero", lambda: condition(self.get(resource), "Ready").get("reason") == "ScaledToZero")
+            self.k("delete", resource, "--wait=true", "--timeout=90s", timeout=100)
+            self.record("deleted", group=group)
+
+        require(not self.workers() and not self.get("pods")["items"], "Workers left after retirement")
+        for identity in self.history:
+            claim = self.get("pvc/" + identity["claim"])
+            require(claim["status"]["phase"] == "Bound" and claim["metadata"]["uid"] == identity["dataClaimUID"]
+                    and self.get("pv/" + claim["spec"]["volumeName"])["metadata"]["uid"] == identity["dataVolumeUID"],
+                    "retained claim missing or rebound")
+        self.record("retired", retained_claims=len(self.history))
 
     def run(self):
         self.provision()
@@ -443,6 +677,7 @@ exit 1
         self.egress()
         self.failover()
         self.rollout()
+        self.rollback_unready()
         self.outage()
         self.retire()
 
@@ -460,6 +695,8 @@ def cli():
     p.add_argument("--probe-url", required=True)
     p.add_argument("--node-hook", type=Path, required=True)
     p.add_argument("--previous-image")
+    p.add_argument("--retire-test-data", required=True, action="store_true",
+                   help="authorize drain, seal, retirement and reinitialization of this run's test data")
     return p.parse_args()
 
 
