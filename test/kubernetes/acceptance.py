@@ -107,8 +107,8 @@ class Suite:
     def patch(self, obj, data):
         return self.k("patch", obj, "--type=merge", "-p", json.dumps(data))
 
-    def shell(self, name, cmd):
-        return self.k("exec", name, "-c", "worker", "--", "sh", "-ec", cmd).strip()
+    def shell(self, name, cmd, timeout=60):
+        return self.k("exec", name, "-c", "worker", "--", "sh", "-ec", cmd, timeout=timeout).strip()
 
     def workers(self):
         return {w["metadata"]["name"]: w for w in self.get("workers")["items"]}
@@ -277,7 +277,8 @@ systemctl daemon-reload
         try:
             self.patch("workerset/pilot-a", {"spec": {"egress": policy(self.host, self.port, False)}})
             self.shell(name, r"""
-for i in $(seq 1 400); do test ! -e /run/acceptance-handoff || break; sleep .1; done
+# ConfigMap projection may take a full kubelet sync before reload begins.
+for i in $(seq 1 1800); do test ! -e /run/acceptance-handoff || break; sleep .1; done
 test -e /run/acceptance-handoff
 test -e /run/node-infra/cri-egress.pending
 systemctl kill --kill-whom=main --signal=KILL node-infra-cri-reload
@@ -289,7 +290,7 @@ for i in $(seq 1 100); do
   sleep .1
 done
 exit 1
-""")
+""", timeout=220)
             self.record("reload_interrupted", name=name, gateway="closed")
         finally:
             self.shell(name, f"rm -f {dropin} /run/acceptance-handoff; systemctl daemon-reload")
