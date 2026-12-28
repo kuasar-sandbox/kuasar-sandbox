@@ -11,7 +11,9 @@ Run the actual Deep Agents `execute` tool through the existing E2B adapter into 
 
 ## Reproduce
 
-1. On a native Linux x86_64 KVM host, follow the **v0.4.0** [release Workbench demo](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/test/demo/DEMO.md#1-releaseworkbench-workflow-recommended). Acquire and prepare the exact release with `DOWNLOAD_WORKBENCH=1`. Keep `WB`, `STATE`, and `NAME` from the guide in the host terminal. Use a new Workbench (4 CPUs / 12 GiB, bridge networking).
+1. On a native Linux x86_64 KVM host, follow the **v0.4.0** [release Workbench demo](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/test/demo/DEMO.md#1-releaseworkbench-workflow-recommended). Before running the linked installation blocks, set `export RELEASE_VERSION=release-v0.4.0 DOWNLOAD_WORKBENCH=1` in the same host Bash shell. Do not select the latest Stable implicitly. Keep `WB`, `STATE`, and `NAME` from the guide in the host terminal. Use a new Workbench (4 CPUs / 12 GiB, bridge networking).
+The examples live in the main repository; the runtime and Workbench inputs must come from the pinned release. Initial artifact and wheel downloads need Internet access, and even the Quick Demo checks real Guest egress. Offline wheel installation does not make the entire procedure offline.
+
 2. From this example's directory, on Linux x86_64 with CPython 3.12.3, download the pinned wheels (only public package downloads), then copy the example and wheelhouse to that same instance. Do not copy credentials or use a shared working directory.
 
 ```bash
