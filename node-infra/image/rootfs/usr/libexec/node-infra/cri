@@ -59,6 +59,10 @@ def require_env():
 
 def enable():
     require_env()
+    usage = subprocess.run(['/opt/node-infra/bin/node-ctl', 'maintenance'], timeout=10,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if 'maintenance status|drain|seal|resume' not in usage.stdout:
+        raise ValueError('node-ctl lacks the Worker maintenance protocol')
     mounts = [Path(line.split()[4]) for line in Path('/proc/self/mountinfo').read_text().splitlines()]
     if any(DATA in p.parents for p in mounts):
         raise ValueError('nested data mounts are not permitted')
@@ -77,7 +81,7 @@ def enable():
         SYSTEM.parent.mkdir()
         SYSTEM.parent.chmod(0o755)
     for service, fragment in (
-        ('node-infra-network', '[Unit]\nRequires=node-infra-cri.service\nAfter=node-infra-cri.service\n'),
+        ('node-infra-network', '[Unit]\nRequires=node-infra-cri.service\nAfter=node-infra-cri.service\nFailureAction=exit\nFailureActionExitStatus=78\n'),
         ('node-infra.target', '[Unit]\nWants=node-infra-manage.service\n'),
     ):
         directory = SYSTEM / ((service if service.endswith('.target') else service + '.service') + '.d')
@@ -195,10 +199,21 @@ def status():
     return pid, gen, current.get('reload_error')
 
 
+def receipt(config, observation):
+    # Area file names already include a digest of their normalized content.
+    return {'sha256': hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest(),
+            'pid': observation[0], 'generation': observation[1]}
+
+
 def apply(config):
     closed = RUN / 'cri-egress.closed'
     before = None
-    if closed.exists():
+    confirmed = RUN / 'cri-egress.applied'
+    pending = RUN / 'cri-egress.pending'
+    if closed.exists() or pending.exists():
+        # An interrupted handoff can leave the new file beside an old
+        # process. A fresh start is the only unambiguous baseline then.
+        closed.touch()
         # After fail-closed there is no old PID/generation to compare. Start
         # from a stopped unit with the corrected complete file set. Never
         # use a status file left behind by a previous Gateway as confirmation.
@@ -207,8 +222,13 @@ def apply(config):
         run('systemctl', 'start', 'connector-egress.service')
     else:
         before = status()
-        if json.loads(CONFIG.read_bytes()) == config and not before[2]:
-            return
+        same = json.loads(CONFIG.read_bytes()) == config
+        if same and not before[2] and confirmed.exists():
+            if json.loads(confirmed.read_bytes()) == receipt(config, before):
+                return
+        # Publish intent before the external config. A retry must prove
+        # success with a later generation, even if gateway.yaml matches.
+        pending.touch()
         publish(CONFIG, config)
         run('systemctl', 'reload', 'connector-egress.service')
     deadline = time.monotonic() + 4
@@ -222,6 +242,10 @@ def apply(config):
             if before and current[0] != before[0]:
                 raise ValueError('Egress restarted during reload')
             if (not before or current[1] > before[1]) and not current[2]:
+                if json.loads(CONFIG.read_bytes()) != config:
+                    raise ValueError('configuration changed during reload')
+                publish(confirmed, receipt(config, current))
+                pending.unlink(missing_ok=True)
                 closed.unlink(missing_ok=True)
                 return
         time.sleep(.15)
@@ -236,24 +260,53 @@ def reload_areas():
                 raise ValueError('changing Egress topology requires a new Pod')
             return
         try:
-            policies = areas()
+            snapshot = AREA_FILE.read_bytes()
+            policies = json.loads(snapshot)['areas']
             if not policies:
                 raise ValueError('removing the last Area requires a new Pod')
             config = render(policies, uplink())
             apply(config)
+            if AREA_FILE.read_bytes() != snapshot:
+                raise ValueError('Area projection changed during reload')
+            publish(RUN / 'cri-areas.applied', hashlib.sha256(snapshot).hexdigest())
             for file in GATEWAY.glob('cri-*.yaml'):
                 if file.name not in config['area_files']:
                     file.unlink()
         except Exception:
             # A failed tightening must not leave the previous allow rules active.
-            run('systemctl', 'stop', 'connector-egress.service')
-            (RUN / 'cri-egress.closed').touch()
+            close_egress()
             raise
-        # A failure outside the egress path should affect Worker readiness,
-        # without shutting down an already confirmed policy.
-        run(RUNTIME, 'health')
+
+
+def close_egress():
+    (RUN / 'cri-egress.closed').touch()
+    (RUN / 'cri-areas.applied').unlink(missing_ok=True)
+    run('systemctl', 'stop', 'connector-egress.service')
+
+
+def cleanup_reload():
+    # ExecStopPost also runs on timeout or signal termination, when
+    # Python exception handling inside the reload process cannot run.
+    if os.environ.get('SERVICE_RESULT') != 'success':
+        close_egress()
+
+
+def reload_request():
+    # PID 1 owns the transaction independently of the management client.
+    if not OWNER.exists():
+        if areas():
+            raise ValueError('changing Egress topology requires a new Pod')
+        return
+    expected = hashlib.sha256(AREA_FILE.read_bytes()).hexdigest()
+    run('systemctl', 'start', 'node-infra-cri-reload.service')
+    if (RUN / 'cri-egress.closed').exists() or json.loads(
+            (RUN / 'cri-areas.applied').read_bytes()) != expected:
+        raise ValueError('Area revision not confirmed')
+    # An unrelated failing probe must not close a confirmed gateway.
+    run(RUNTIME, 'health')
 
 
 if __name__ == '__main__':
     os.umask(0o077)
-    {'enable': enable, 'prepare': prepare, 'reload': reload_areas}[sys.argv[1]]()
+    {'enable': enable, 'prepare': prepare, 'reload': reload_request,
+     'reload-apply': reload_areas, 'reload-cleanup': cleanup_reload}[sys.argv[1]]()
