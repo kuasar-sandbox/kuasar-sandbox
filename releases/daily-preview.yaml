@@ -1,13 +1,13 @@
 version: release-v0.5.0
 delivery: node-infra-v2
 previous_version: release-v0.4.0
-preview_version: preview.20261226
+preview_version: preview.20261228
 components:
   accelerator: v0.4.0
-  connector: v0.3.0
-  sandboxer: v0.4.0
-  orchestrator: v0.4.0
-  runtime: runtime-v0.3.1
+  connector: v0.3.1-preview.20261228
+  sandboxer: v0.5.0-preview.20261228
+  orchestrator: v0.5.0-preview.20261228
+  runtime: runtime-v0.3.2-preview.20261228
   vmlinux: vmlinux-v0.1.7
 component_next_versions:
   accelerator: v0.5.0
@@ -18,23 +18,23 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.5.0-preview.20261226
+    # Kuasar Sandbox release-v0.5.0-preview.20261228
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
     Previous aggregate selection: `release-v0.4.0`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261228/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
     | `accelerator` | `v0.4.0` |
-    | `connector` | `v0.3.0` |
-    | `sandboxer` | `v0.4.0` |
-    | `orchestrator` | `v0.4.0` |
-    | `runtime` | `runtime-v0.3.1` |
+    | `connector` | `v0.3.1-preview.20261228` |
+    | `sandboxer` | `v0.5.0-preview.20261228` |
+    | `orchestrator` | `v0.5.0-preview.20261228` |
+    | `runtime` | `runtime-v0.3.2-preview.20261228` |
     | `vmlinux` | `vmlinux-v0.1.7` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -47,19 +47,46 @@ notes:
 
     ### connector
 
-    Selected version unchanged: `v0.3.0`.
+    Selected version: `v0.3.0` → `v0.3.1-preview.20261228`.
+
+    - tapfd: negotiate single-queue Ethernet framing for raw consumers ([#156](https://github.com/kuasar-sandbox/connector/pull/156), [commit 034f3425d8f5](https://github.com/kuasar-sandbox/connector/commit/034f3425d8f5ce5675afc85f9bf99237bc39ce4f)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/connector/compare/03dfc965f38b80615c35c1ace37f7ceb1a16a122...034f3425d8f5ce5675afc85f9bf99237bc39ce4f)
 
     ### sandboxer
 
-    Selected version unchanged: `v0.4.0`.
+    Selected version: `v0.4.0` → `v0.5.0-preview.20261228`.
+
+    - snapshot: bind V1 execution state to its executor ([#609](https://github.com/kuasar-sandbox/sandboxer/pull/609), [commit ba97b12c7cf1](https://github.com/kuasar-sandbox/sandboxer/commit/ba97b12c7cf1f1a98c7cd739abfd1e9798c002e1)).
+    - feat: run and checkpoint Linux sandboxes on the gVisor executor ([#610](https://github.com/kuasar-sandbox/sandboxer/pull/610), [commit 3f3988bc58f4](https://github.com/kuasar-sandbox/sandboxer/commit/3f3988bc58f408b4f60cbeccaecb364e6a0f66a4)).
+    - fix: report disk-only checkpoints as unavailable on gVisor ([#611](https://github.com/kuasar-sandbox/sandboxer/pull/611), [commit 6f1db1574e65](https://github.com/kuasar-sandbox/sandboxer/commit/6f1db1574e6516d5065e648e1e3075f4ceaf94ac)).
+    - gvisor: bind an Ethernet TAP across launch and local snapshot restore ([#613](https://github.com/kuasar-sandbox/sandboxer/pull/613), [commit b678926e5b40](https://github.com/kuasar-sandbox/sandboxer/commit/b678926e5b40c61716536a3921feb83d87d02329)).
+    - release: align internal Go module versions ([#614](https://github.com/kuasar-sandbox/sandboxer/pull/614), [commit 9056671466cb](https://github.com/kuasar-sandbox/sandboxer/commit/9056671466cb7fc08a1783f9b7b10494ac2a8d6e)).
+    - gvisor: support static data disks, guest forwarding and managed disk retention ([#616](https://github.com/kuasar-sandbox/sandboxer/pull/616), [commit 6d2f5c29b4f4](https://github.com/kuasar-sandbox/sandboxer/commit/6d2f5c29b4f43d10131bed59a448c5a3ba66a5da)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/fd7427784a995b570ddf3c92182a42ede0e33e57...6d2f5c29b4f43d10131bed59a448c5a3ba66a5da)
 
     ### orchestrator
 
-    Selected version unchanged: `v0.4.0`.
+    Selected version: `v0.4.0` → `v0.5.0-preview.20261228`.
+
+    - test(orch): capture checkpoint cleanup arguments before RunDir removal ([#687](https://github.com/kuasar-sandbox/orchestrator/pull/687), [commit 485c26dee32e](https://github.com/kuasar-sandbox/orchestrator/commit/485c26dee32ec6d6efa631716c8900c1dae28dde)).
+    - feat(node): persist standalone maintenance and expose node-ctl drain and seal ([#689](https://github.com/kuasar-sandbox/orchestrator/pull/689), [commit 7e51583fa3e4](https://github.com/kuasar-sandbox/orchestrator/commit/7e51583fa3e43a58f77800ee32644c72d597509b)).
+    - release: align internal Go module versions ([#690](https://github.com/kuasar-sandbox/orchestrator/pull/690), [commit d356f9d08bc2](https://github.com/kuasar-sandbox/orchestrator/commit/d356f9d08bc2841ea8cc9e822dfa63e0a60dc01e)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/88dc5e7ba42d5677068849ce2964e9214d4b289f...d356f9d08bc2841ea8cc9e822dfa63e0a60dc01e)
 
     ### runtime
 
-    Selected version unchanged: `runtime-v0.3.1`.
+    Selected version: `runtime-v0.3.1` → `runtime-v0.3.2-preview.20261228`.
+
+    The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
+
+    - feat: boot sandbox-init from the Sentry runtime bundle ([#170](https://github.com/kuasar-sandbox/guest-runtime/pull/170), [commit 601a3ee71721](https://github.com/kuasar-sandbox/guest-runtime/commit/601a3ee71721dadc8fcb17c55b6d9bfefda470d8)).
+    - sandbox-init: preserve Sentry netstack on launch and restore ([#171](https://github.com/kuasar-sandbox/guest-runtime/pull/171), [commit 8f98cfe643cc](https://github.com/kuasar-sandbox/guest-runtime/commit/8f98cfe643cc0a8c081327f4576b744129431839)).
+    - sandbox-init: project and synchronize static Sentry data disks ([#172](https://github.com/kuasar-sandbox/guest-runtime/pull/172), [commit da163453c214](https://github.com/kuasar-sandbox/guest-runtime/commit/da163453c2149e7acb0cd755a4bfd052a7a476fc)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/4ea54b71b18800613b582bb38286e30767a96ff4...da163453c2149e7acb0cd755a4bfd052a7a476fc)
 
     ### vmlinux
 
@@ -71,7 +98,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261226/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261228/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261228/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
