@@ -17,6 +17,68 @@
 
 ## Kubernetes Worker 运行约定
 
+[Piloter](https://github.com/kuasar-sandbox/piloter) 提供可选的 Kubernetes
+部署方式，当前处于**候选验证阶段**。每个 Worker 独立管理 API、Proxy、模板和数据。
+调用方应随沙箱 ID 保存所属 Worker 的地址。同一节点可运行多个 Worker，已有沙箱
+不会在副本间迁移。首轮验证范围为可信 Linux amd64 节点、K3s 1.34.3、containerd
+2.1.5、IPv4 和独立的本地文件系统卷。其他 CSI 和网络组合需要单独验证。
+常规 v0.4.0 发行包缺少所需的维护接口。
+
+### 配套候选制品
+
+在可信 Linux amd64 源码工作区准备原生构建记录 `node-infra-x86_64.json`
+及同目录的 OCI 归档。可在六仓工作区执行
+`make node-infra-image TARGET_ARCH=x86_64` 生成两者。选择已检视、工作树干净、
+具备配套 CRI 协议和安装、导入、恢复工具的 Piloter 提交。构建需要 Go 1.25 及以上、
+Make、Git 和 Python 3.11 及以上。在主仓设置 `RECEIPT`、`PILOT_SHA`（完整提交）、
+`PILOT_VERSION` 和 `CA_BUNDLE`（公开 PEM 根证书）后执行下列命令。
+
+```sh
+python3 -B release/kubernetes.py --receipt "$RECEIPT" --piloter ../piloter \
+  --revision "$PILOT_SHA" --version "$PILOT_VERSION" --ca "$CA_BUNDLE" --output candidate
+(cd candidate && sha256sum -c SHA256SUMS && tar xzf piloter-linux-amd64.tar.gz)
+```
+
+工具保留原生 node-infra 归档的全部字节，检查镜像内的组件记录和 CRI 接口，将
+两份镜像摘要写入 `compatibility.json`。随验收结果保留原始校验和。命令只生成
+本地候选制品。首次安装按解包后的 `piloter/README.md` 和
+`piloter/docs/quickstart_zh.md` 操作，在所有可选节点导入两份归档。升级前备份
+站点文件、密钥、绑定记录和卷，在维护窗口显式指定配套 Worker 摘要和 helper 镜像，
+滚动完成后核对运行中的两份镜像。保留上一组制品、站点文件和凭据供回退。
+恢复步骤见包内 `piloter/docs/recovery.md`，禁止删除卷身份标记来强行接管。
+
+### 双节点候选验收
+
+主仓源码 CI 通过 `make test-release-tools` 离线检查打包和验收前置条件。
+可信实验环境的作业需独立运行下列实机测试，使用同一批候选制品。
+**测试会中断出站、删除一个 Operator Pod 并使第二台节点离线。**
+集群控制面、测试进程和返回 HTTP 200 的探测服务均需独立于第二台节点。
+使用独立 kubeconfig 和实验环境专用可执行文件 `POWER_HOOK`，仅对指定的第二台
+节点处理 `stop NODE` 和 `start NODE`，应支持重试启动并保留独立的恢复手段。
+
+从配套包安装双副本 Operator 和 `pilot-site`，保留空的工作命名空间。设置
+`LAB_CONTEXT`、`PRIMARY`、`SECONDARY`、`STORAGE_CLASS`、
+`PROBE_URL`（`http://IPv4:port/path`）和新的结果目录 `RESULTS`。
+StorageClass 需采用 WaitForFirstConsumer。主节点预留一台、第二节点预留两台
+Worker 的资源，每台 4 核、9 GiB 内存和 32 GiB 存储卷。安装 `e2b==2.25.1`，
+按快速入门准备 `$INPUTS/seed` 私有目录。来宾系统需提供 root、Bash、head 和 timeout。
+
+```sh
+python3 -B test/kubernetes/acceptance.py --context "$LAB_CONTEXT" \
+  --artifacts "$INPUTS" --piloter candidate/piloter --namespace research \
+  --primary "$PRIMARY" --secondary "$SECONDARY" --storage-class "$STORAGE_CLASS" \
+  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS"
+```
+
+测试检查已安装的镜像摘要、SDK 操作、真实流量、出站中断恢复、主副本切换、
+有序替换和节点恢复。默认修改再还原 Pod 注解。验证实际镜像回退时，预先导入
+上一版兼容镜像并在安装时批准其摘要，追加 `--previous-image REPOSITORY@sha256:DIGEST`。
+以退出码为零且 `events.jsonl` 最后一项为 `retired` 判定通过。测试结束后保留
+两个零副本测试组和原卷，可用相同输入再次运行。如中途失败，先检查事件并处理
+阻塞的退役操作。禁止上传私有输入目录。
+
+### 运行与存储
+
 Pilot 为每个 Worker Pod 启动一个特权系统容器。镜像需要包含 CRI 入口和 Conductor
 维护接口。Pilot 设置 `NODE_INFRA_CRI=1`，挂载站点配置，安装
 `/opt/pilot/pilot-ctl`，投影身份、服务账号令牌、内部管理凭据和

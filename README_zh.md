@@ -82,6 +82,7 @@ Agent 在等待下一批输入时暂停沙箱，恢复后继续原来的工作�
 | 执行工作并管理保留状态 | [沙箱使用](docs/sandboxes_zh.md) |
 | 理解能力和对象 | [概念](docs/concepts_zh.md)、[架构与功能树](docs/architecture_zh.md) |
 | 部署和运行平台 | [部署](docs/deployment_zh.md)、[运维](docs/operations_zh.md)、[安全边界](docs/security_zh.md) |
+| 部署独立 Kubernetes Worker | [Piloter 候选制品与验收](docs/node-infra_zh.md#kubernetes-worker-运行约定) |
 | 更换版本或评估容量 | [升级](docs/upgrading_zh.md)、[性能](docs/performance_zh.md) |
 
 ## 能力与组件职责

@@ -104,6 +104,7 @@ matching-release validation workflow including template creation and migration.
 | Execute work and manage retained state | [Sandboxes](docs/sandboxes.md) |
 | Understand capabilities and objects | [Concepts](docs/concepts.md), [architecture and feature tree](docs/architecture.md) |
 | Deploy and operate the platform | [Deployment](docs/deployment.md), [operations](docs/operations.md), [security boundaries](docs/security.md) |
+| Deploy independent Kubernetes Workers | [Piloter candidate and qualification](docs/node-infra.md#kubernetes-worker-contract) |
 | Change versions or assess capacity | [Upgrades](docs/upgrading.md), [performance](docs/performance.md) |
 
 ## Capabilities and component responsibilities

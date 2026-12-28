@@ -21,6 +21,80 @@ owners.
 
 ## Kubernetes Worker contract
 
+Use [Piloter](https://github.com/kuasar-sandbox/piloter) for an optional,
+**candidate-only** deployment on trusted Linux amd64 nodes. Each Worker has
+its own API, Proxy, templates and data. Keep its address with its sandbox IDs.
+Two replicas can share a Kubernetes node. They do not migrate a live sandbox.
+The initial test scope is K3s 1.34.3, containerd 2.1.5, IPv4 and dedicated
+local filesystem volumes. Validate other CSI drivers and network paths
+separately. The regular v0.4.0 release predates the required maintenance API.
+
+### Prepare one matched candidate
+
+From a trusted Linux amd64 source workspace, use the native
+`node-infra-x86_64.json` build record and the OCI archive next to it.
+`make node-infra-image TARGET_ARCH=x86_64` produces both from the six
+source repositories. Select a reviewed, clean Piloter checkout with the
+matching CRI protocol, installer, import and recovery tools. The command
+below builds that checkout with Go 1.25+, Make, Git and Python 3.11+.
+Set `RECEIPT`, `PILOT_SHA` (full commit), `PILOT_VERSION` and
+`CA_BUNDLE` (public PEM roots) before running it in the platform repository.
+
+```sh
+python3 -B release/kubernetes.py --receipt "$RECEIPT" --piloter ../piloter \
+  --revision "$PILOT_SHA" --version "$PILOT_VERSION" --ca "$CA_BUNDLE" --output candidate
+(cd candidate && sha256sum -c SHA256SUMS && tar xzf piloter-linux-amd64.tar.gz)
+```
+
+The tool copies the original node-infra bytes, checks the embedded component
+record and CRI hooks, then records both image digests in `compatibility.json`.
+Keep the exact checksums with the acceptance results. No release is published.
+For a first installation follow the extracted `piloter/README.md` and
+`piloter/docs/quickstart.md`. Import both archives on each eligible node.
+For an upgrade back up the site files, keys, bindings and volumes. Explicitly
+select the matched Worker digest and helper image in a maintenance window.
+Check both running images after rollout. Retain the previous pair, site files
+and credentials for rollback. Never remove volume identity markers to force
+recovery. See the extracted `piloter/docs/recovery.md`.
+
+### Qualify the candidate on two disposable nodes
+
+Platform source CI runs the offline packaging and preflight tests through
+`make test-release-tools`. A trusted lab job must run the following separate
+test on the actual candidate. **This test interrupts egress, deletes an
+operator Pod and takes the secondary node offline.** Keep the cluster's
+control plane, the job and the HTTP 200 probe outside the secondary node.
+Use a dedicated kubeconfig and a lab-specific executable `POWER_HOOK` that
+accepts `stop NODE` and `start NODE`, targets only the named secondary and
+can safely retry start. Keep an independent way to restore the node.
+
+Install both replicas and `pilot-site` from the paired package, without any
+Workers. Set `LAB_CONTEXT`, `PRIMARY`, `SECONDARY`, `STORAGE_CLASS`,
+`PROBE_URL` (`http://IPv4:port/path`) and a fresh `RESULTS` directory.
+Use a WaitForFirstConsumer StorageClass. Reserve one Worker on the primary
+and two on the secondary, each with 4 CPUs, 9 GiB memory and a 32 GiB claim.
+Install `e2b==2.25.1` and place the quick start's private seed under
+`$INPUTS/seed`. Use a guest with root, Bash, head and timeout.
+
+```sh
+python3 -B test/kubernetes/acceptance.py --context "$LAB_CONTEXT" \
+  --artifacts "$INPUTS" --piloter candidate/piloter --namespace research \
+  --primary "$PRIMARY" --secondary "$SECONDARY" --storage-class "$STORAGE_CLASS" \
+  --probe-url "$PROBE_URL" --node-hook "$POWER_HOOK" --output "$RESULTS"
+```
+
+The suite checks the installed digests, SDK operations, actual traffic,
+interrupted policy recovery, leader transfer, ordered replacement and node
+recovery. By default it changes and reverts a Pod annotation. For a real
+image rollback, pre-import and approve a compatible previous digest in the
+installer, then add `--previous-image REPOSITORY@sha256:DIGEST`.
+Require exit code zero and the final `retired` event in `events.jsonl`.
+A completed run leaves two zero-replica test sets and their original volumes
+for another run with the same inputs. If interrupted, inspect events and
+resolve any blocked retirement before retrying. Never upload the private seed.
+
+### Runtime and storage
+
 Pilot runs one privileged system container per Worker Pod. Use a build that
 includes the CRI entry point and Conductor maintenance API. Pilot sets
 `NODE_INFRA_CRI=1`, supplies the normal site files, installs
