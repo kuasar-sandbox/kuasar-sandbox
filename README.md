@@ -94,6 +94,10 @@ the deployed node's API URL, domain, credentials, trusted TLS settings and a
 published template. See the [full, runnable E2B Demo](test/demo/DEMO.md) for a
 matching-release validation workflow including template creation and migration.
 
+Try the [agent framework examples](examples/README.md) with v0.4.0 Stable:
+Deep Agents executes a real framework tool after reconnect, and LangGraph
+continues a paused workflow from a new application client process.
+
 ## Start here
 
 | Goal | Guide |
