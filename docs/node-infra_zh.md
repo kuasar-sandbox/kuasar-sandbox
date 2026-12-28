@@ -41,6 +41,16 @@ CRI 入口串行加载并核对网关进程、配置代次和原生健康状态�
 `journalctl -u node-infra-cri -u node-infra-network -u connector-egress -u node-infra-manage`
 及 `/usr/libexec/node-infra/node-infra-runtime health` 探针。
 
+CRI 在允许写入前检查 node-ctl 维护协议。CRI 或网络准备失败时，系统请求容器内
+PID 1 以状态码 78 退出。先查看退出容器的日志并修正配置，再等待 Pilot 确认旧执行
+已经终止且卷已释放。
+
+`node-infra-cri-reload.service` 负责完成一次策略更新，调用方断线后可以重试。
+网关必须推进配置代次，或在确认停止后重新启动。仅有配置文件一致无法确认应用成功。
+超时或更新失败会停止出站。可检查该单元日志，对比
+`/run/node-infra/cri-areas.applied` 和投射文件 `/opt/pilot/net/areas.json`
+的 SHA-256。这些状态仅属于当前 Pod，禁止跨实例复制。
+
 ## 用 Docker 运行第一个 Guest
 
 使用满足[主机要求](#前置条件与发布输入)的原生 Linux 主机。从

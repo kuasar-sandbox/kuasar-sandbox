@@ -103,6 +103,65 @@ class CRITest(unittest.TestCase):
         self.calls.assert_any_call('systemctl', 'start', 'connector-egress.service')
         self.assertFalse((self.home / 'cri-egress.closed').exists())
 
+    def test_matching_files_do_not_prove_reload(self):
+        config = {'area_files': ['cri-a.yaml']}
+        cri.publish(cri.CONFIG, config)
+        with mock.patch.object(cri, 'status', side_effect=[(8, 2, None), (8, 3, None)]):
+            cri.apply(config)
+        self.calls.assert_called_once_with('systemctl', 'reload', 'connector-egress.service')
+        self.calls.reset_mock()
+        with mock.patch.object(cri, 'status', return_value=(8, 3, None)):
+            cri.apply(config)
+        self.calls.assert_not_called()
+        with mock.patch.object(cri, 'status', side_effect=[(9, 3, None), (9, 4, None)]):
+            cri.apply(config)
+        self.calls.assert_called_once_with('systemctl', 'reload', 'connector-egress.service')
+
+    def test_interrupted_and_failed_transactions(self):
+        config = {'area_files': []}
+        cri.publish(cri.CONFIG, {})
+        self.calls.side_effect = KeyboardInterrupt()
+        with mock.patch.object(cri, 'status', return_value=(8, 2, None)), self.assertRaises(KeyboardInterrupt):
+            cri.apply(config)
+        self.assertTrue((self.home / 'cri-egress.pending').exists())
+        self.calls.side_effect = None
+        self.calls.reset_mock()
+        with mock.patch.object(cri, 'status', return_value=(9, 1, None)):
+            cri.apply(config)
+        self.assertEqual(self.calls.call_args_list, [
+            mock.call('systemctl', op, 'connector-egress.service') for op in ['stop', 'start']])
+        self.assertFalse((self.home / 'cri-egress.pending').exists())
+        self.calls.reset_mock()
+        with mock.patch.dict(os.environ, SERVICE_RESULT='success'):
+            cri.cleanup_reload()
+        self.calls.assert_not_called()
+        with mock.patch.dict(os.environ, SERVICE_RESULT='timeout'):
+            cri.cleanup_reload()
+        self.calls.assert_called_once_with('systemctl', 'stop', 'connector-egress.service')
+        self.assertTrue((self.home / 'cri-egress.closed').exists())
+
+    def test_fail_closed_on_stale_generation_and_wrong_projection(self):
+        cri.OWNER.touch()
+        cri.CONFIG.write_text('{}')
+        cri.AREA_FILE.write_text('{"areas":[{"vni":1}]}')
+        with mock.patch.object(cri, 'uplink', return_value='net2'), mock.patch.object(
+                cri, 'status', return_value=(8, 3, None)), mock.patch.object(
+                cri.time, 'monotonic', side_effect=[0, 5]), self.assertRaisesRegex(ValueError, 'not confirm'):
+            cri.reload_areas()
+        self.calls.assert_any_call('systemctl', 'stop', 'connector-egress.service')
+        (self.home / 'cri-egress.closed').unlink()
+        cri.publish(self.home / 'cri-areas.applied', 'unrelated')
+        with self.assertRaisesRegex(ValueError, 'revision not confirmed'):
+            cri.reload_request()
+        self.calls.assert_called_with('systemctl', 'start', 'node-infra-cri-reload.service')
+
+    def test_prepare_failure_exits_container(self):
+        unit = SCRIPT.parents[2] / 'lib/systemd/system/node-infra-cri.service'
+        self.assertIn('FailureAction=exit\nFailureActionExitStatus=78', unit.read_text())
+        with mock.patch.object(cri.subprocess, 'run', return_value=mock.Mock(stdout='usage: node-ctl')):
+            with self.assertRaisesRegex(ValueError, 'maintenance protocol'):
+                cri.enable()
+
 
 if __name__ == '__main__':
     unittest.main()

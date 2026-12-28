@@ -1,6 +1,10 @@
 [Unit]
 Description=Authorize the Worker and hold its data volume
 DefaultDependencies=no
+# A failed prepare must yield an observable container exit. Writers have
+# not started yet. Never leave an unmanageable, permanently Starting Pod.
+FailureAction=exit
+FailureActionExitStatus=78
 RequiresMountsFor=/var/lib/node-infra
 After=local-fs.target
 Before=node-infra-network.service shutdown.target
