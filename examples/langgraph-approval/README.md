@@ -21,7 +21,9 @@ Both cases passed using the exact Python source and dependency lock supplied her
 
 ## Reproduce the isolated Workbench test
 
-Follow the [v0.4.0 release Workbench demo procedure](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/test/demo/DEMO.md#1-releaseworkbench-workflow-recommended) to acquire and prepare exact v0.4.0 artifacts and start a fresh Workbench. The verified run used 4 CPUs, 12 GiB RAM and bridge networking. Keep the variables `WB`, `STATE`, and `NAME` referring to this dedicated instance.
+Follow the [v0.4.0 release Workbench demo procedure](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.4.0/test/demo/DEMO.md#1-releaseworkbench-workflow-recommended) to acquire and prepare exact v0.4.0 artifacts and start a fresh Workbench. Before running the linked installation blocks, set `export RELEASE_VERSION=release-v0.4.0 DOWNLOAD_WORKBENCH=1` in the same host Bash shell. Do not select the latest Stable implicitly. The verified run used 4 CPUs, 12 GiB RAM and bridge networking. Keep the variables `WB`, `STATE`, and `NAME` referring to this dedicated instance.
+
+The examples live in the main repository; the runtime and Workbench inputs must come from the pinned release. Initial artifact and wheel downloads need Internet access, and even the Quick Demo checks real Guest egress. Offline wheel installation does not make the entire procedure offline.
 
 1. Download the pinned dependencies on Linux x86_64 with Python 3.12, then transfer only these source files and wheelhouse into the new Workbench:
 
