@@ -66,20 +66,22 @@ def prepare(module, owner, sources, selection, version, environment):
                        cwd=module, env=env, check=True)
         replacements[path, core] = directory.resolve()
     if preview:
-        # Discover the modules of the packages actually imported by the
-        # consumer (including its tests) inside the bound workspace. -e allows
-        # Go to report imports before those implicit requirements are recorded.
-        imports = subprocess.check_output(
-            [go, 'list', '-e', '-f', '{{range .Imports}}{{println .}}{{end}}'
-             '{{range .TestImports}}{{println .}}{{end}}{{range .XTestImports}}{{println .}}{{end}}', './...'],
-            cwd=module, env=env, text=True).split()
-        if imports:
-            rows = subprocess.check_output(
-                [go, 'list', '-e', '-find', '-f', '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}',
-                 *sorted(set(imports))], cwd=module, env=env, text=True).split()
-            if rows:
-                subprocess.run([go, 'mod', 'edit', *('-require=' + pin for pin in sorted(set(rows)))],
-                               cwd=module, env=env, check=True)
+        # Workspace mode cannot update the consumer's requirements. Resolve the
+        # complete imported package graph (including transitive imports) in the
+        # disposable consumer module with exactly the same versioned replacements.
+        # Then remove those temporary go.mod replacements; actual builds retain
+        # only the verified relative go.work bindings for reproducible metadata.
+        mod_env = dict(env, GOWORK='off')
+        replace_args = [f'-replace={path}@{core}=./.selected-go-sources/{path.rsplit("/", 1)[1]}'
+                        for path, core in sorted(replacements)]
+        if replace_args:
+            subprocess.run([go, 'mod', 'edit', *replace_args], cwd=module, env=mod_env, check=True)
+        subprocess.run([go, 'list', '-buildvcs=false', '-mod=mod', '-deps', '-test', './...'], cwd=module,
+                       env=mod_env, stdout=subprocess.DEVNULL, check=True)
+        if replace_args:
+            subprocess.run([go, 'mod', 'edit', *[f'-dropreplace={path}@{core}'
+                                               for path, core in sorted(replacements)]],
+                           cwd=module, env=mod_env, check=True)
     else:
         subprocess.run([go, 'list', '-mod=mod', '-deps', '-test', './...'], cwd=module, env=env,
                        stdout=subprocess.DEVNULL, check=True)
