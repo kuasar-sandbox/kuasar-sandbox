@@ -176,6 +176,74 @@ class ReleaseConsumer(unittest.TestCase):
         self.assertNotIn('replace', (self.module / 'go.mod').read_text())
         self.assertIn('/connector v0.2.0 => ', Path(env['GOWORK']).read_text())
 
+    def test_preview_consumer_discovers_dependency_of_selected_transitive_sdk(self):
+        # An upstream Preview can add a new imported third-party module without
+        # the consumer SDK's own go.mod already having that indirect requirement.
+        # The temporary release consumer still needs the complete package graph.
+        tag = 'v0.2.0-preview.20261112'
+        core = 'v0.2.0'
+        prefix = consumer.go_module_policy.PREFIX
+        external = 'example.test/new-transitive'
+        selection = {'connector': {'version': tag, 'sha': self.sha}}
+        def sdk(name, requirements, source):
+            directory = self.sources / name
+            directory.mkdir()
+            (directory / 'go.mod').write_text(f'module {prefix}{name}\n\ngo 1.22\n' + requirements)
+            (directory / (name + '.go')).write_text(source)
+            subprocess.run(['git','init','-q','--template='], cwd=directory, check=True)
+            subprocess.run(['git','add','.'], cwd=directory, check=True)
+            subprocess.run(['git','-c','user.name=test','-c','user.email=test@example.com',
+                            '-c','commit.gpgsign=false','commit','-qm','candidate'], cwd=directory, check=True)
+            sha = subprocess.check_output(['git','rev-parse','HEAD'], cwd=directory, text=True).strip()
+            selection[name] = {'version': tag, 'sha': sha}
+        sdk('accelerator', '', 'package accelerator\n')
+        sdk('sandboxer', f'require {external} v1.0.0\n',
+            f'package sandboxer\nimport "{external}"\nconst Word = ext.Word\n')
+        sdk('orchestrator', f'require {prefix}sandboxer {core}\n',
+            f'package orchestrator\nimport "{prefix}sandboxer"\nconst Word = sandboxer.Word\n')
+        versions = self.proxy / external / '@v'
+        versions.mkdir(parents=True)
+        mod = f'module {external}\ngo 1.22\n'
+        (versions / 'v1.0.0.info').write_text('{"Version":"v1.0.0","Time":"2026-01-01T00:00:00Z"}')
+        (versions / 'v1.0.0.mod').write_text(mod)
+        with zipfile.ZipFile(versions / 'v1.0.0.zip', 'w') as archive:
+            archive.writestr(external + '@v1.0.0/go.mod', mod)
+            archive.writestr(external + '@v1.0.0/external.go', 'package ext\nconst Word = "new transitive"\n')
+        (self.module / 'main.go').write_text(f'package main\nimport ("fmt"; "{prefix}orchestrator")\n'
+                                            'func main(){fmt.Print(orchestrator.Word)}\n')
+        env = consumer.prepare(self.module, 'orchestrator', self.sources, selection,
+                               'release-' + tag, self.env)
+        self.assertEqual(subprocess.check_output(['go','run','.'], cwd=self.module, env=env, text=True),
+                         'new transitive')
+        mod = (self.module / 'go.mod').read_text()
+        self.assertIn(external + ' v1.0.0', mod)
+        self.assertNotIn('replace', mod)
+        self.assertNotIn('preview', mod)
+        self.assertIn('/sandboxer v0.2.0 => ', Path(env['GOWORK']).read_text())
+
+        # A mixed Preview selection must still use a selected Stable dependency
+        # from the public module proxy, not the locally admitted SDK checkout.
+        stable_path = prefix + 'sandboxer'
+        stable_versions = self.proxy / stable_path / '@v'
+        stable_versions.mkdir(parents=True)
+        stable_mod = f'module {stable_path}\ngo 1.22\nrequire {external} v1.0.0\n'
+        (stable_versions / (core + '.info')).write_text('{"Version":"v0.2.0","Time":"2026-01-01T00:00:00Z"}')
+        (stable_versions / (core + '.mod')).write_text(stable_mod)
+        with zipfile.ZipFile(stable_versions / (core + '.zip'), 'w') as archive:
+            archive.writestr(stable_path + '@' + core + '/go.mod', stable_mod)
+            archive.writestr(stable_path + '@' + core + '/sandboxer.go',
+                             f'package sandboxer\nimport "{external}"\nconst Word = "published " + ext.Word\n')
+        mixed = self.root / 'mixed-client'
+        mixed.mkdir()
+        shutil.copyfile(self.module / 'main.go', mixed / 'main.go')
+        selection['sandboxer']['version'] = core
+        env = consumer.prepare(mixed, 'orchestrator', self.sources, selection,
+                               'release-' + tag, self.env)
+        self.assertEqual(subprocess.check_output(['go','run','.'], cwd=mixed, env=env, text=True),
+                         'published new transitive')
+        self.assertNotIn('/sandboxer v0.2.0 => ', Path(env['GOWORK']).read_text())
+        self.assertNotIn('replace', (mixed / 'go.mod').read_text())
+
     def test_historical_platform_recipe_redirects_only_the_two_selected_go_builds(self):
         platform = self.sources / 'platform'
         output = self.root / 'output'
