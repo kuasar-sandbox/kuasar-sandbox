@@ -230,6 +230,30 @@ def reviews_resolved(c, repo, number):
         cursor = ['-f', 'after=' + page['endCursor']]
 
 
+def alignment_pr_body(unit, version, dependencies):
+    """Describe the current bound selection without weakening qualification."""
+    _, preview = policy.tag_version(unit, version)
+    lines = [f'Automatically generated {"Preview" if preview else "Stable"} Go dependency alignment for `{version}`.',
+             '', '### Selected upstream sources', '']
+    for name, row in sorted(dependencies.items()):
+        core, upstream_preview = policy.tag_version(name, row['tag'])
+        channel = 'Preview' if upstream_preview else 'Stable'
+        lines.append(f'- `{name}`: `{row["tag"]}` ({channel}; Go requirement `{core}`), commit `{row["sha"]}`.')
+    if not dependencies:
+        lines.append('- No internal upstream module selection.')
+    lines += ['', '### Module and checksum contract', '']
+    if preview:
+        lines += ['Preview builds use a Go workspace bound to the exact selected source commits.',
+                  'For a selected Preview dependency, the Go requirement uses its release core, which may be unpublished.',
+                  'Missing public go.sum entries for such a Preview selection are expected; do not require checksums for an unpublished Stable module.',
+                  'Selected, published Stable dependencies still require authentic checksums.']
+    else:
+        lines += ['Stable preparation requires published Stable dependencies and authentic public module checksums.',
+                  'The candidate must pass readonly Go compilation; the Preview checksum exception does not apply.']
+    lines += ['', 'The release controller validates the exact selection, normal PR CI, mergeability and resolved review threads before merging.']
+    return '\n'.join(lines) + '\n'
+
+
 def ensure_pr(c, plan, base, files, version, dependencies, confirm, *, return_merged=False):
     repo, ref = plan.unit.repository, plan.source_ref
     endpoint = 'repos/' + repo
@@ -272,16 +296,19 @@ def ensure_pr(c, plan, base, files, version, dependencies, confirm, *, return_me
         else:
             writer(endpoint + '/git/refs', 'POST', {'ref': 'refs/heads/' + branch, 'sha': new['sha']})
         old = new['sha']
+    body = alignment_pr_body(plan.unit.name, version, dependencies)
     if not pr:
         created = writer(endpoint + '/pulls', 'POST', {
-            'head': branch, 'base': ref, 'title': TITLE,
-            'body': 'Align the internal Go dependencies with the maintained platform selection. '
-                    'The release controller rechecks the selected commits and normal PR checks before merging.'})
+            'head': branch, 'base': ref, 'title': TITLE, 'body': body})
         raise c.Pending(f'opened {created["html_url"]}')
     pr = c.api(endpoint + '/pulls/' + str(pr['number']))
     if (pr['user']['login'] != bot or pr['head']['sha'] != old or pr['base']['sha'] != base
             or pr['head']['ref'] != branch or pr['base']['ref'] != ref or pr['state'] != 'open'):
         raise c.Pending(f'{repo}: rescan changed PR or branch')
+    if pr.get('body') != body:
+        # The exclusively owned alignment branch can be reused for a new selection.
+        # Keep reviewer context synchronized even when the core versions are unchanged.
+        writer(endpoint + '/pulls/' + str(pr['number']), 'PATCH', {'body': body})
     trusted = exact_combination(c, plan, pr, version, dependencies)
     normal_ci(c, repo, pr)
     if (pr.get('mergeable_state') != 'clean' or pr.get('mergeable') is not True

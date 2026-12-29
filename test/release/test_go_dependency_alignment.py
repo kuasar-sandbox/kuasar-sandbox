@@ -36,10 +36,28 @@ def plan(unit, selected, sha, *, action='reuse'):
 def pr(bot='app[bot]'):
     return {'number': 4, 'state': 'open', 'html_url': 'pr/4', 'user': {'login': bot},
             'base': {'ref': 'main', 'sha': BASE, 'repo': {'full_name': 'kuasar-sandbox/sandboxer'}}, 'head': {'sha': HEAD, 'ref': 'automation/align-go/main',
-            'repo': {'full_name': 'kuasar-sandbox/sandboxer'}}, 'mergeable_state': 'clean', 'mergeable': True}
+            'repo': {'full_name': 'kuasar-sandbox/sandboxer'}}, 'mergeable_state': 'clean', 'mergeable': True,
+            'body': alignment.alignment_pr_body('sandboxer', PRE, {})}
 
 
 class AlignmentTests(unittest.TestCase):
+    def test_alignment_pr_body_distinguishes_preview_and_stable(self):
+        dependencies = {'accelerator': {'tag': PRE, 'sha': HEAD},
+                        'connector': {'tag': CORE, 'sha': BASE}}
+        preview = alignment.alignment_pr_body('sandboxer', PRE, dependencies)
+        self.assertIn('Preview Go dependency alignment', preview)
+        self.assertIn('`accelerator`: `' + PRE + '` (Preview; Go requirement `' + CORE + '`), commit `' + HEAD + '`', preview)
+        self.assertIn('`connector`: `' + CORE + '` (Stable; Go requirement `' + CORE + '`), commit `' + BASE + '`', preview)
+        self.assertIn('Missing public go.sum entries', preview)
+        self.assertIn('Selected, published Stable dependencies still require authentic checksums', preview)
+        stable = alignment.alignment_pr_body('runtime', 'runtime-' + CORE,
+                                             {'connector': dependencies['connector']})
+        self.assertIn('Stable Go dependency alignment', stable)
+        self.assertIn('readonly Go compilation', stable)
+        self.assertNotIn('Missing public go.sum entries', stable)
+        self.assertNotEqual(preview, alignment.alignment_pr_body('sandboxer', PRE, {
+            **dependencies, 'accelerator': {'tag': PRE, 'sha': TRUSTED}}))
+
     def test_stable_runtime_checksums_use_the_guest_module_and_core(self):
         runtime = alignment.policy.PREFIX + 'guest-runtime'
         managed = {runtime: CORE, ACC: CORE, CON: OLD}
@@ -216,6 +234,7 @@ class AlignmentTests(unittest.TestCase):
                 return {}
             if path.endswith('/pulls'):
                 self.assertEqual(payload['base'], 'main')
+                self.assertEqual(payload['body'], alignment.alignment_pr_body('sandboxer', PRE, {}))
                 return {'html_url': 'pr/4'}
             self.fail(path)
         with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='test', GO_ALIGNMENT_BOT='app[bot]'),
@@ -230,6 +249,7 @@ class AlignmentTests(unittest.TestCase):
 
     def test_exact_native_checks_and_reviews_precede_protected_squash(self):
         p = pr()
+        p['body'] = 'old alignment selection'
         owncommit = {'author': p['user'], 'commit': {'message': alignment.TITLE, 'tree': {'sha': 'tree'}},
                      'parents': [{'sha': BASE}]}
         def api(path):
@@ -253,6 +273,10 @@ class AlignmentTests(unittest.TestCase):
             return {'go.mod': ('100755', newblob if sha == HEAD else 'previous')}
         def write(path, method, payload):
             if path.endswith('/merge'): return {'merged': True, 'sha': 'd' * 40}
+            if path.endswith('/pulls/4') and method == 'PATCH':
+                self.assertEqual(payload, {'body': alignment.alignment_pr_body('sandboxer', PRE, {})})
+                p['body'] = payload['body']
+                return p
             self.fail('unchanged PR must have no other writes: ' + path)
         confirm = Mock()
         with (patch.dict(os.environ, GO_ALIGNMENT_TOKEN='test', GO_ALIGNMENT_BOT='app[bot]'),
@@ -265,13 +289,16 @@ class AlignmentTests(unittest.TestCase):
             v = plan('sandboxer', OLD, BASE)
             with self.assertRaisesRegex(coordinator.Pending, 'reviews'):
                 alignment.ensure_pr(coordinator, v, BASE, {'go.mod': 'new'}, PRE, {}, confirm)
-            self.assertTrue(all(not a.args[0].endswith('/merge') for a in writer.call_args_list))
+            self.assertEqual(writer.call_count, 1)
+            self.assertEqual(writer.call_args.args[1], 'PATCH')
             reviews.return_value = True
             with self.assertRaisesRegex(coordinator.Pending, 'rescan actual component'):
                 alignment.ensure_pr(coordinator, v, BASE, {'go.mod': 'new'}, PRE, {}, confirm)
+            self.assertEqual(writer.call_count, 2)
             self.assertEqual(writer.call_args.args[1:], ('PUT', {'sha': HEAD, 'merge_method': 'squash'}))
             confirm.assert_called_once()
             p['head']['ref'] = 'automation/align-go-stable/main/' + CORE
+            p['body'] = alignment.alignment_pr_body('sandboxer', CORE, {})
             self.assertEqual(alignment.ensure_pr(coordinator, v, BASE, {'go.mod': 'new'}, CORE,
                                                 {}, confirm, return_merged=True), 'd' * 40)
 
