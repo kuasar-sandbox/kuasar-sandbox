@@ -1,5 +1,5 @@
 {
-  "go_version": "1.26.8",
+  "go_version": "1.27.5",
   "rust_version": "1.98.1",
   "erofs_readers": {
     "url": "https://codeload.github.com/erofs/erofs-utils/tar.gz/refs/tags/v1.9.1",
@@ -8,8 +8,8 @@
   "archives": {
     "x86_64": {
       "go": {
-        "url": "https://go.dev/dl/go1.26.8.linux-amd64.tar.gz",
-        "sha256": "d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b"
+        "url": "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz",
+        "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
       },
       "rustc": {
         "url": "https://static.rust-lang.org/dist/2026-09-03/rustc-1.98.1-x86_64-unknown-linux-gnu.tar.xz",
@@ -26,8 +26,8 @@
     },
     "aarch64": {
       "go": {
-        "url": "https://go.dev/dl/go1.26.8.linux-arm64.tar.gz",
-        "sha256": "211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0"
+        "url": "https://go.dev/dl/go1.27.5.linux-arm64.tar.gz",
+        "sha256": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
       },
       "rustc": {
         "url": "https://static.rust-lang.org/dist/2026-09-03/rustc-1.98.1-aarch64-unknown-linux-gnu.tar.xz",

@@ -10,6 +10,14 @@ import tarfile
 import tempfile
 
 
+def verify_go(expected):
+    version = subprocess.check_output(['/usr/local/go/bin/go', 'env', 'GOVERSION'],
+                                      text=True).strip()
+    if version != 'go' + expected:
+        raise ValueError(f'expected Go {expected}, installed {version}')
+    print(version)
+
+
 def install():
     pins = json.loads(Path('/usr/share/workbench/toolchains.json').read_text())
     for tool, record in [*pins['archives'][platform.machine()].items(), ('erofs-readers', pins['erofs_readers'])]:
@@ -47,7 +55,7 @@ def install():
             else:
                 subprocess.run(['sh', str(directories[0] / 'install.sh'), '--prefix=/usr/local/rust',
                                 '--disable-ldconfig'], check=True)
-    subprocess.run(['/usr/local/go/bin/go', 'version'], check=True)
+    verify_go(pins['go_version'])
     subprocess.run(['/usr/local/rust/bin/rustc', '--version'], check=True)
     subprocess.run(['/usr/local/rust/bin/cargo', '--version'], check=True)
 
