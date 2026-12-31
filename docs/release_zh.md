@@ -47,6 +47,14 @@ daily-preview.yaml/version >= release.yaml/version
 
 新聚合选择声明 `delivery: node-infra-v2`；`node-infra-v1` 和 `workbench-v1` 保留用于读取此前已选择的聚合。省略 `delivery` 表示历史读取契约，不能用于新聚合组装。
 
+### 原生 Sentry 选配
+
+两份清单都支持一对顶层字段。将 `sentry_tag` 设为 guest-runtime 已发布的
+`sentry-vX.Y.Z`，将 `sentry_sha256` 设为对应 x86_64 归档的 64 位小写十六进制摘要。
+默认省略两项。扩展保留在独立 Release。Daily 保留显式选择，每次聚合都验证与所选
+Sandboxer 和 Runtime 的组合。升级或移除时通过清单变更提交评审。原有六个双架构
+组件和聚合资产集合保持不变。
+
 ### 2.1 Stable 清单
 
 首个 Stable 可省略 `previous_version`;提供时必须指向更早的 Stable。
@@ -115,9 +123,9 @@ Tag 尚不完整,Daily 同样在任何清单或组件变更前延后,不在残�
 
 组件的 `go.mod` 按主仓实际选版声明依赖。选择正式 tag 时使用该正式版本，选择 `vX.Y.Z-preview.DATE[.N]` 时声明 `vX.Y.Z`。已复用的组件继续使用实际选中的 tag。规则覆盖选版内 Go 模块的直接和间接引用。内核和打包时嵌入的二进制继续按各自的发布单元选择。
 
-Daily 在冻结清单前通过消费仓的正常 PR 对齐声明，依据实际合并提交重算下游选版。Preview 的构建及 consumer 测试使用临时工作区，把选中的预览依赖映射到确切源码。Stable 构建使用 `GOWORK=off`，按公开正式版本解析并校验模块图。正式组件 tag 就绪后，聚合工作流还会在独立 Go 项目中编译 telemetry 消费样例并按版本安装 `node-ctl`。既有组件资产和可恢复的已验阶段按原有身份复用。
+Daily 在冻结清单前通过消费仓的正常 PR 对齐声明，依据实际合并提交重算下游选版。Preview 的构建及 consumer 测试使用临时工作区，把选中的预览依赖映射到确切源码。Stable 构建使用 `GOWORK=off` 解析公开依赖。拆分后的 Sandboxer CLI 使用仅含该 CLI 与同一提交 SDK 的工作区，公开模块不采用本地替换。正式组件 tag 就绪后，聚合工作流还会在独立 Go 项目中编译 telemetry 消费样例并按版本安装 `node-ctl`。既有组件资产和可恢复的已验阶段按原有身份复用。
 
-首次 Stable 发布时，`make release` 按依赖顺序准备消费者。所选上游完成正式发布后（新 Runtime 还须具有根 Go 模块 Tag），仅解析实际交付的 Go CLI 在 Linux x86_64、aarch64 上的依赖图，将必要的公开校验和及间接依赖版本调整一次性放进 `automation/align-go-stable/<source-ref>/<unit-tag>` PR。准备阶段只列举依赖，不编译产品、不执行全量 `go mod tidy`，并在 `GOWORK=off` 下确认只读解析成功。后续精确依赖编译、正常必需 PR CI、评审和分支保护仍须通过；修改 `go.mod` 的 PR 不进入仅补校验和的快速通道。合入后，组件发布器接收实际 squash 提交的 SHA，不为未发布版本预造校验和。活动中的组件发布、已有 Tag 或 Release，以及实际保留的已验收发布阶段，继续使用原源码和依赖选择；没有发布状态或已验收保留阶段的历史失败，不阻止准备修正后的源码。
+首次 Stable 发布时，`make release` 按依赖顺序准备消费者。所选上游完成正式发布后（新 Runtime 还须具有根 Go 模块 Tag），仅解析实际交付的 Go CLI 在 Linux x86_64、aarch64 上的依赖图，将必要的公开校验和及间接依赖版本调整一次性放进 `automation/align-go-stable/<source-ref>/<unit-tag>` PR。准备阶段只列举依赖，不编译产品、不执行全量 `go mod tidy`，并确认 SDK 和命令的只读解析成功。拆分后的 CLI 即使只增加 SDK 校验和也会进入完整 CI。后续精确依赖编译、正常必需 PR CI、评审和分支保护仍须通过；修改 `go.mod` 的 PR 不进入仅补校验和的快速通道。合入后，组件发布器接收实际 squash 提交的 SHA，不为未发布版本预造校验和。活动中的组件发布、已有 Tag 或 Release，以及实际保留的已验收发布阶段，继续使用原源码和依赖选择；没有发布状态或已验收保留阶段的历史失败，不阻止准备修正后的源码。
 
 Daily 通过现有 CI GitHub App 创建依赖对齐 PR。用于写入组件仓的令牌限定在 sandboxer、orchestrator 和 guest-runtime，需要 Contents 和 Pull requests 两项读写权限。扩大 App 权限后，组织所有者还需在安装记录中批准；Daily 自动提供此身份。本地 `make release` 可直接使用当前已认证的 `gh` 用户，并在启动任何组件前检查该用户对所有已知需要补校验和的消费仓具有写权限。Stable 专属分支、提交和 PR 必须属于该账号。已有 App 配置仍可通过 `GO_ALIGNMENT_TOKEN` 和 `GO_ALIGNMENT_BOT` 提供；其权限读取使用 writer token，不要求 installation token 不支持的用户 API。输入已对齐时无需对齐 writer。执行 `make release` 前，用已获仓库授权的账号登录 `gh` 即可走用户路径，不需要 App 私钥或新增服务。
 

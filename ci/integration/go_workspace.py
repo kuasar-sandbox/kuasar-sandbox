@@ -16,11 +16,36 @@ import go_module_policy as policy
 DEPENDENCIES = {'sandboxer': ('accelerator', 'connector', 'guest-runtime'),
                 'orchestrator': ('sandboxer', 'accelerator', 'connector', 'guest-runtime'),
                 'guest-runtime': ('accelerator',), 'accelerator': (), 'connector': ()}
+BUILD_MODULES = {'sandboxer': 'cmd/sandbox-ctl', 'guest-runtime': 'sentry'}
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def build_modules(root, owners):
+    """Only direct owners bring build tools into their workspace, never SDK consumers."""
+    result = []
+    for owner, child in BUILD_MODULES.items():
+        if owner not in owners:
+            continue
+        path = root / owner
+        for part in Path(child, 'go.mod').parts:
+            path /= part
+            require(not path.is_symlink(), 'linked build module input: ' + str(path))
+        if path.exists():  # Earlier releases have no build modules.
+            require(path.is_file(), 'invalid build module input: ' + str(path))
+            result.append(owner + '/' + child)
+    return result
+
+
+def module_path(directory):
+    for owner, child in BUILD_MODULES.items():
+        name = owner + '/' + child
+        if directory.as_posix().endswith('/' + name):
+            return policy.PREFIX + name
+    return policy.PREFIX + directory.name
 
 
 def closure(owners, *, root=None, roots=None, go='go'):
@@ -67,12 +92,16 @@ def verify(path, modules, go, env, replacements=None):
         require(module.is_dir() and not module.is_symlink() and (module / 'go.mod').is_file()
                 and not (module / 'go.mod').is_symlink(), 'missing or linked local Go module: ' + str(module))
         doc = go_json(go, ['-C', str(module), 'mod', 'edit', '-json'], env)
-        require(doc.get('Module', {}).get('Path') == 'github.com/kuasar-sandbox/' + module.name,
+        require(doc.get('Module', {}).get('Path') == module_path(module),
                 'local Go module path differs from selected owner: ' + module.name)
+        if module_path(module) not in policy.MODULES:
+            require(not doc.get('Replace') and not doc.get('Exclude') and
+                    not any(row['Path'] in policy.MODULES for row in doc.get('Require') or []),
+                    'build module must inherit the selected SDK without overriding dependencies')
 
 
     output = subprocess.check_output([go, 'list', '-m', '-json',
-        *('github.com/kuasar-sandbox/' + module.name for module in modules)],
+        *map(module_path, modules)],
         cwd=modules[0], env={**env, 'GOWORK': str(path)}, text=True)
     rows = []
     decoder = json.JSONDecoder()
@@ -81,13 +110,14 @@ def verify(path, modules, go, env, replacements=None):
         rows.append(row)
         output = output.lstrip()[end:]
     require(len(rows) == len(modules) and all(row.get('Main') is True and
-            row.get('Path') == 'github.com/kuasar-sandbox/' + module.name and
+            row.get('Path') == module_path(module) and
             Path(row.get('Dir', '')).resolve() == module for row, module in zip(rows, modules)),
             'Go resolves a selected module outside the local workspace')
 
 
 def configure(root, owners, environment=None, *, adapt_requirements=False):
     env = dict(os.environ if environment is None else environment)
+    owners = list(owners)
     names = closure(owners, root=root, go=shutil.which('go', path=env.get('PATH')) or 'go')
     replacements = {}
     if adapt_requirements:
@@ -104,7 +134,7 @@ def configure(root, owners, environment=None, *, adapt_requirements=False):
                 dep = module.removeprefix(policy.PREFIX)
                 if dep in names:
                     replacements[module, version] = (root / dep).resolve()
-    return make_workspace(root, names, env, replacements)
+    return make_workspace(root, names + build_modules(root, owners), env, replacements)
 
 
 def make_workspace(root, names, env, replacements, *, scope='', go=None):
@@ -117,7 +147,7 @@ def make_workspace(root, names, env, replacements, *, scope='', go=None):
     for module in modules:
         require((module / 'go.mod').is_file() and not module.is_symlink(),
                 'missing local Go module: ' + module.name)
-    directory = root / '.ci' / 'go-workspaces' / '-'.join(names)
+    directory = root / '.ci' / 'go-workspaces' / '-'.join(names).replace('/', '-')
     if replacements or scope:
         key = [scope, sorted((mod, version, str(path)) for (mod, version), path in replacements.items())]
         directory /= hashlib.sha256(json.dumps(key).encode()).hexdigest()
@@ -258,13 +288,17 @@ def configure_bound_release(root, owner, version, dependencies, environment=None
         require(module['Module']['Path'] == policy.PREFIX + name, 'unexpected Go module path: ' + name)
         changes = policy.declaration_changes(file.read_text(), expected, go=go)
         require(not changes, f'{name}/go.mod differs from aggregate selection: {changes}')
-    if preview:
+    # A split CLI consumes its own checkout's SDK even in Stable. There are
+    # still no local replacements for published dependencies. Sentry ships
+    # independently and must not change the Runtime release graph.
+    tools = build_modules(root, [owner]) if owner == 'sandboxer' else []
+    if preview or tools:
         # The temporary workspace has no go.mod of its own. Start with the
         # owner's selected toolchain so Go need not discover it again online.
         goroot = subprocess.check_output([go, 'env', 'GOROOT'], cwd=root / owner,
                                          env={**env, 'GOWORK': 'off'}, text=True).strip()
         go = str(Path(goroot) / 'bin/go')
-        env = make_workspace(root, [owner], env, replacements, scope=version, go=go)
+        env = make_workspace(root, [owner, *tools], env, replacements, scope=version, go=go)
     else:
         env['GOWORK'] = 'off'
     validate_build_list(root / owner, expected, replacements, env, go)
@@ -312,6 +346,7 @@ def helper_launcher(root, owner, environment, *, source_checks=False):
     env = dict(environment)
     path = Path(env['GOWORK'])
     modules = [str(root.resolve() / name) for name in closure([owner], root=root, go=shutil.which('go', path=env.get('PATH')) or 'go')]
+    modules.extend(str(root.resolve() / name) for name in build_modules(root, [owner]))
     go = str(Path(shutil.which('go', path=environment.get('PATH'))).resolve())
     env['KUASAR_CONSUMER_GO'] = go
     document = go_json(go, ['work', 'edit', '-json', str(path)], env)

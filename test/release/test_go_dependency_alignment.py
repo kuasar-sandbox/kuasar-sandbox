@@ -431,6 +431,27 @@ class StablePreparationTests(unittest.TestCase):
             alignment.preflight_stable(coordinator, self.plans, ['runtime'])
 
 class StableGraphTests(unittest.TestCase):
+    def test_split_cli_uses_same_commit_sdk_without_writing_either_module(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            host = base / 'sandboxer'
+            sdk = host / 'pkg/sandbox'
+            cli = host / 'cmd/sandbox-ctl'
+            sdk.mkdir(parents=True)
+            cli.mkdir(parents=True)
+            module = 'github.com/kuasar-sandbox/sandboxer'
+            (host / 'go.mod').write_text(f'module {module}\n\ngo 1.22\n')
+            (sdk / 'sdk.go').write_text('package sandbox\n')
+            (cli / 'go.mod').write_text(f'module {module}/cmd/sandbox-ctl\n\ngo 1.22\n')
+            (cli / 'main.go').write_text(f'package main\nimport _ "{module}/pkg/sandbox"\nfunc main() {{}}\n')
+            files = lambda: {p: p.read_bytes() for p in host.rglob('*') if p.is_file()}
+            original = files()
+            env = alignment.checksums_lane.public_environment(base)
+            env.update(GOPROXY='off', GOSUMDB='off')
+            with patch.object(alignment.checksums_lane, 'public_environment', return_value=env):
+                alignment.complete_stable_graph(host, 'sandboxer', {})
+            self.assertEqual(files(), original)
+
     def test_minimal_cli_graph_updates_indirect_version_and_is_readonly_afterward(self):
         # A real Go file proxy reproduces the v0.2.0 indirect dependency failure,
         # without compiling products or downloading real external dependencies.

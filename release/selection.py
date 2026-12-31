@@ -315,6 +315,17 @@ def component_next_versions(config: dict[str, object], source: str) -> dict[str,
     return targets
 
 
+def sentry(config: dict[str, object], source: str) -> tuple[str, str] | None:
+    """Optional independently published amd64 extension, outside the dual-arch units."""
+    if 'sentry_tag' not in config and 'sentry_sha256' not in config:
+        return None
+    tag, digest = str(config.get('sentry_tag')), str(config.get('sentry_sha256'))
+    if (not tag.startswith('sentry-') or not COMPONENT_RE.fullmatch(tag[7:]) or '-preview.' in tag
+            or not re.fullmatch('[0-9a-f]{64}', digest) or delivery(config, source) not in MODERN_DELIVERIES):
+        raise ManifestError(f'expected a stable sentry_tag and sentry_sha256 for modern delivery in {source}')
+    return tag, digest
+
+
 def validate_components(
     config: dict[str, object], source: str, preview: bool
 ) -> dict[str, str]:
@@ -361,7 +372,7 @@ def parse_historical_manifest(
 def _parse_manifest(text: str, source: str, preview: bool, *, historical: bool):
     config = read_simple_yaml(text, source)
     required = {"version", "components"}
-    optional = {"previous_version", "delivery", "notes"}
+    optional = {"previous_version", "delivery", "notes", "sentry_tag", "sentry_sha256"}
     if historical:
         optional.add("test_revisions")
     elif "test_revisions" in config:
@@ -375,6 +386,7 @@ def _parse_manifest(text: str, source: str, preview: bool, *, historical: bool):
         expected = ", ".join(sorted(required | optional))
         raise ManifestError(f"top-level keys in {source} must be: {expected}")
     delivery(config, source)
+    sentry(config, source)
     component_next_versions(config, source)
 
     version = require_stable(config.get("version"), "version", source)
@@ -545,16 +557,20 @@ def main() -> None:
     if len(sys.argv) not in (3, 4):
         fail(
             "usage: selection.py <platform-root> "
-            "<release-version> [--previous|--commit|--new|--delivery] | --validate-current"
+            "<release-version> [--previous|--commit|--new|--delivery|--sentry] | --validate-current"
         )
-    if len(sys.argv) == 4 and sys.argv[3] not in ("--previous", "--commit", "--new", "--delivery"):
+    if len(sys.argv) == 4 and sys.argv[3] not in ("--previous", "--commit", "--new", "--delivery", "--sentry"):
         fail(
             "usage: selection.py <platform-root> "
-            "<release-version> [--previous|--commit|--new|--delivery]"
+            "<release-version> [--previous|--commit|--new|--delivery|--sentry]"
         )
-    if len(sys.argv) == 4 and sys.argv[3] == '--delivery':
+    if len(sys.argv) == 4 and sys.argv[3] in ('--delivery', '--sentry'):
         try:
-            print(delivery(resolve_config(pathlib.Path(sys.argv[1]), sys.argv[2]), sys.argv[2]))
+            config = resolve_config(pathlib.Path(sys.argv[1]), sys.argv[2])
+            if sys.argv[3] == '--delivery':
+                print(delivery(config, sys.argv[2]))
+            elif pin := sentry(config, sys.argv[2]):
+                print(*pin, sep='\t')
         except ManifestError as error:
             fail(str(error))
         return

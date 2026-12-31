@@ -101,6 +101,12 @@ package_archive() {
     "$ROOT/test/e2e/assemble.sh" "$stage" "$PLATFORM_SOURCE_ROOT" \
     "$sources/accelerator" "$sources/connector" "$sources/runtime" \
     "$sources/sandboxer" "$sources/orchestrator"
+  local pin
+  pin="$(python3 -B "$ROOT/release/selection.py" "$PLATFORM_SOURCE_ROOT" "$version" --sentry)"
+  if [ -n "$pin" ]; then
+    install -m 0644 "$PLATFORM_SOURCE_ROOT/release/sentry.py" "$stage/guide/check-sentry.py"
+    printf '%s\n' "$pin" > "$stage/guide/sentry.tsv"
+  fi
   archive="$(platform_archive "$version")"
   tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" \
     --pax-option=delete=atime,delete=ctime -czf "$output/assets/$archive" -C "$stage" .

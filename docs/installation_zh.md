@@ -44,6 +44,17 @@ GitHub 登录或编译器；源码工作区入口是 `python3 node-infra/deploy/
 
 在原生 Linux 的同一 Bash 会话中依次执行下方三个命令块，需要 Python 3.9+、curl、GNU tar 和 sha256sum。只有可选的 Workbench 导入需要 Docker，不需要 GitHub 登录、源码检出或编译器。运行时主机条件仍以所选组件部署指南为准。将 `RELEASE_VERSION` 设为显式聚合 tag，留空则只解析一次 Stable。需要 Demo/开发/验证时，在第一块命令前显式设置 `DOWNLOAD_WORKBENCH=1`；默认只下载原生产品和指南。
 
+### 原生 Linux x86_64 可选安装 Sentry
+
+仅在聚合清单已选定 Sentry 版本时，于第一个命令块前设置 `DOWNLOAD_SENTRY=1`。
+安装器从 guest-runtime 额外下载一个归档，核对清单固定的 SHA-256、三个文件及 Runtime 能力，
+再执行 `sandbox-ctl gvisor --check`。全部通过后才移入新目录。父目录须允许 Sentry 的运行身份
+逐级访问。KVM 无需安装此扩展。该扩展仅适用于 x86_64 原生部署，独立于 node-infra 镜像。
+
+每次升级都使用新目录。只要内存快照还引用旧构建，就保留对应的完整安装目录和下载文件。
+验证失败时继续使用原目录。回退时将整个运行路径切回旧目录，重新设置 `RELEASE`，
+执行 `"$RELEASE/bin/sandbox-ctl" gvisor --check` 后再重试恢复。禁止单独替换助手或 Runtime Bundle。
+
 ## 选版并下载本机架构的输入
 
 先检查 Release 的完整资产集合，再只下载本机架构及共享 platform 包。Workbench 为可选项，按验证指南操作时设 `DOWNLOAD_WORKBENCH=1`。下载固定 GitHub 资产 ID，并校验 GitHub 原生大小和 SHA-256 digest；摘要缺失或校验失败立即停止。历史正文机器块和 SHA256SUMS 均被忽略。
@@ -64,7 +75,8 @@ RELEASE_VERSION="${RELEASE_VERSION:-}"
 ARCH="$(uname -m)"
 case "$ARCH" in x86_64|aarch64) ;; *) echo "unsupported native architecture: $ARCH" >&2; exit 1 ;; esac
 DOWNLOAD_WORKBENCH="${DOWNLOAD_WORKBENCH:-0}"
-export ARCH DOWNLOAD_WORKBENCH
+DOWNLOAD_SENTRY="${DOWNLOAD_SENTRY:-0}"
+export ARCH DOWNLOAD_WORKBENCH DOWNLOAD_SENTRY
 ASSETS_TSV="$(mktemp)"
 trap 'rm -f -- "$ASSETS_TSV"' EXIT
 RELEASE_VERSION="$(python3 -I - "$RELEASE_VERSION" "$ASSETS_TSV" <<'PY'
@@ -74,8 +86,8 @@ requested, output = sys.argv[1:]
 api = 'https://api.github.com/repos/kuasar-sandbox/kuasar-sandbox'
 version_re = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-preview\.[0-9]{8}(?:\.[1-9][0-9]*)?)?'
 assert not requested or re.fullmatch('release-v' + version_re, requested), 'invalid aggregate version'
-def read(path):
-    request = Request(api + path, headers={'Accept': 'application/vnd.github+json',
+def read(path, repository=api):
+    request = Request(repository + path, headers={'Accept': 'application/vnd.github+json',
                                           'X-GitHub-Api-Version': '2022-11-28'})
     with urlopen(request, timeout=60) as response:
         return json.load(response)
@@ -99,7 +111,7 @@ for raw in text.splitlines():
         key, separator, value = line.partition(':')
         assert separator, 'invalid manifest'
         section = key
-        if key in ('version', 'preview_version', 'delivery'):
+        if key in ('version', 'preview_version', 'delivery', 'sentry_tag', 'sentry_sha256'):
             assert key not in fields, 'duplicate manifest field'
             fields[key] = value.strip()
     elif section == 'components':
@@ -152,6 +164,21 @@ selected = {platform_name} | names(arch)
 if workbench == '1':
     selected.add(f'workbench-{arch}-{tag.removeprefix("release-")}.tar.gz')
 assert selected <= actual, 'selected native architecture is unavailable'
+sentry = os.environ.get('DOWNLOAD_SENTRY', '0')
+assert sentry in ('0', '1')
+guest = 'https://api.github.com/repos/kuasar-sandbox/guest-runtime'
+if sentry == '1':
+    pin, sha = fields.get('sentry_tag', ''), fields.get('sentry_sha256', '')
+    assert arch == 'x86_64' and modern, 'native Linux x86_64 required for Sentry'
+    assert re.fullmatch('sentry-v' + version_re, pin) and '-preview.' not in pin
+    assert re.fullmatch('[0-9a-f]{64}', sha), 'selected aggregate has no pinned Sentry'
+    extension = read('/releases/tags/' + pin, guest)
+    assert extension['tag_name'] == pin and extension['draft'] is False and extension['prerelease'] is False
+    name = 'gvisor-sentry-x86_64-' + pin.removeprefix('sentry-') + '.tar.gz'
+    item, = [asset for asset in extension['assets'] if asset['name'] == name]
+    assert item['digest'] == 'sha256:' + sha, 'Sentry archive differs from aggregate pin'
+    assets.append(item)
+    selected.add(name)
 with open(output, 'w', encoding='utf-8') as stream:
     for asset in sorted(assets, key=lambda a: a['name']):
         name, size, digest, aid = (asset.get(k) for k in ('name', 'size', 'digest', 'id'))
@@ -160,7 +187,8 @@ with open(output, 'w', encoding='utf-8') as stream:
         assert type(size) is int and size > 0
         assert re.fullmatch(r'sha256:[0-9a-f]{64}', digest or ''), ('missing asset digest', name)
         if name in selected:
-            stream.write(f'{name}\t{size}\t{digest}\t{api}/releases/assets/{aid}\n')
+            repository = guest if name.startswith('gvisor-sentry-') else api
+            stream.write(f'{name}\t{size}\t{digest}\t{repository}/releases/assets/{aid}\n')
 print(tag)
 PY
 )"
@@ -262,6 +290,14 @@ if [ "$DOWNLOAD_WORKBENCH" = 1 ]; then
         echo 'selected Release predates the prepared Demo guide; use its bundled instructions' >&2
         exit 1
     }
+fi
+if [ "${DOWNLOAD_SENTRY:-0}" = 1 ]; then
+    IFS=$'\t' read -r tag sha <"$STAGE_DIR/guide/sentry.tsv"
+    test "sha256:$(sha256sum "$DOWNLOAD_DIR/gvisor-sentry-x86_64-${tag#sentry-}.tar.gz" | awk '{print $1}')" = "sha256:$sha"
+    python3 -I "$STAGE_DIR/guide/check-sentry.py" "$tag" --stage "$STAGE_DIR"
+    chmod 0755 "$STAGE_DIR"
+else
+    test ! -e "$STAGE_DIR/bin/gvisor-bin"
 fi
 mv "$STAGE_DIR" "$INSTALL_DIR"
 STAGE_DIR=""

@@ -387,16 +387,23 @@ def complete_stable_graph(root, unit, expected):
         if os.environ.get(name):
             env[name] = os.environ[name]
     env.update(GOTOOLCHAIN='local', GOOS='linux')
+    # Only the SDK owns the selected product dependencies. Prepare its sums
+    # with workspaces disabled. Qualify the split CLI read-only afterwards.
+    tools = go_workspace.build_modules(root.parent, [owner]) if owner == 'sandboxer' else []
+    sdk_packages = ['./pkg/sandbox'] if tools else packages
     before = (root / 'go.mod').read_text()
     document = json.loads(policy._edit('go', before, ['-json']))
     if any(not row['New'].get('Version') for row in document.get('Replace') or []):
         raise ValueError('Stable preparation cannot use local module replacements')
     for arch in ('amd64', 'arm64'):
         env['GOARCH'] = arch
-        subprocess.run(['go', 'list', '-mod=mod', '-deps', *packages], cwd=root,
+        subprocess.run(['go', 'list', '-mod=mod', '-deps', *sdk_packages], cwd=root,
                        env=env, check=True, stdout=subprocess.DEVNULL, timeout=300)
     validate(unit, (root / 'go.mod').read_text(), expected)
     go_workspace.validate_build_list(root, expected, {}, env, 'go')
+    if tools:
+        env = go_workspace.make_workspace(root.parent, [owner, *tools], env, {})
+        go_workspace.validate_build_list(root, expected, {}, env, 'go')
     for arch in ('amd64', 'arm64'):
         env['GOARCH'] = arch
         subprocess.run(['go', 'list', '-mod=readonly', '-deps', *packages], cwd=root,

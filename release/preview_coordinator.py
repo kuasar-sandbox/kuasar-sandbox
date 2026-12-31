@@ -1011,7 +1011,8 @@ def platform_changed_since(tag: str, components: dict[str, str],
         run(['git', 'show', f'{status.tag_sha}:{relative}'], cwd=PLATFORM_ROOT).stdout, relative)
     current = selection.read_simple_yaml(
         (PLATFORM_ROOT / 'releases/daily-preview.yaml').read_text(), 'releases/daily-preview.yaml')
-    if before['components'] != components or selection.delivery(before, relative) != selection.delivery(current, relative):
+    if (before['components'] != components or selection.delivery(before, relative) != selection.delivery(current, relative)
+            or selection.sentry(before, relative) != selection.sentry(current, relative)):
         return True
     paths = set(run(['git', 'diff', '--name-only', '-z', status.tag_sha, PLATFORM_SHA],
                     cwd=PLATFORM_ROOT).stdout.split('\0')) - {''}
@@ -1120,6 +1121,12 @@ def persist_manifest(content: str, aggregate: str, *, channel: str = 'daily-prev
     decoded = base64.b64decode(str(remote["content"]).replace("\n", "")).decode()
     if decoded != current:
         raise Pending(f"{channel}.yaml differs from the selected committed source; review and commit local edits")
+    if channel == 'daily-preview':
+        # Preserve only an explicitly reviewed pin on this channel. The
+        # assembly gate rechecks every new CLI/Runtime pair against it.
+        pin = selection.sentry(selection.read_simple_yaml(current, relative), relative)
+        if pin:
+            content += f'sentry_tag: {pin[0]}\nsentry_sha256: {pin[1]}\n'
     prepared = prepare_notes.prepare(current, content, relative, root, source_shas=source_shas)
     # Preserve comments and layout on exact semantic retries as well as prose.
     if selection.read_simple_yaml(current, relative) == selection.read_simple_yaml(prepared, relative):

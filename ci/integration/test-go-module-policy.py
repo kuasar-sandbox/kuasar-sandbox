@@ -25,6 +25,52 @@ class PolicyTests(unittest.TestCase):
             output.write('require '+policy.PREFIX+'guest-runtime v0.2.0\n')
         self.assertIn('guest-runtime', workspace.closure(['sandboxer'], root=self.root))
 
+    def test_build_modules_follow_direct_owner_only_and_cli_uses_same_checkout(self):
+        for owner in ('sandboxer', 'connector', 'orchestrator'):
+            path = self.root / owner
+            path.mkdir()
+            (path / 'go.mod').write_text(f'module {policy.PREFIX}{owner}\ngo 1.22\n')
+        host = self.root / 'sandboxer'
+        (host / 'lib.go').write_text('package sandboxer\nfunc Run() {}\n')
+        old = workspace.configure(self.root, ['sandboxer'], self.env)
+        for name in ('sandboxer/cmd/sandbox-ctl', 'guest-runtime/sentry'):
+            child = self.root / name
+            child.mkdir(parents=True)
+            (child / 'go.mod').write_text(f'module {policy.PREFIX}{name}\ngo 1.22\n')
+        cli = host / 'cmd/sandbox-ctl'
+        (cli / 'main.go').write_text('package main\nimport "' + policy.PREFIX +
+                                     'sandboxer"\nfunc main() { sandboxer.Run() }\n')
+        def uses(env):
+            doc = json.loads(subprocess.check_output(['go', 'work', 'edit', '-json', env['GOWORK']], env=self.env))
+            return {Path(row['DiskPath']) for row in doc['Use']}
+        later = workspace.helper_environment(self.root, 'sandboxer', self.env, source_checks=True)
+        self.assertNotEqual(old['GOWORK'], later['GOWORK'])
+        self.assertEqual(uses(later), uses(old) | {cli})
+        subprocess.run([later['KUASAR_E2E_GO'], '-C', str(cli), 'build', '-o', os.devnull, '.'],
+                       env=later, check=True)
+        other = workspace.configure(self.root, ['orchestrator'], self.env)
+        self.assertNotIn(cli, uses(other))
+        self.assertNotIn(self.app / 'sentry', uses(other))
+        guest = workspace.configure(self.root, ['guest-runtime'], self.env)
+        self.assertEqual(uses(guest), {self.dep, self.app, self.app / 'sentry'})
+        with patch.object(workspace, 'closure', return_value=['sandboxer']):
+            for tag in ('v0.1.0', 'v0.1.0-preview.20261231'):
+                bound = workspace.configure_bound_release(self.root, 'sandboxer', tag, {}, self.env)
+                self.assertEqual(uses(bound), {host, cli})
+                subprocess.run(['go', 'build', '-mod=readonly', '-o', os.devnull, './cmd/sandbox-ctl'],
+                               cwd=host, env=bound, check=True)
+        with (cli / 'go.mod').open('a') as stream:
+            stream.write('replace ' + policy.PREFIX + 'gvisor => ../..\n')
+        with self.assertRaisesRegex(ValueError, 'overriding dependencies'):
+            workspace.configure(self.root, ['sandboxer'], self.env)
+        (cli / 'go.mod').write_text('module example.com/unselected\ngo 1.22\n')
+        with self.assertRaisesRegex(ValueError, 'module path'):
+            workspace.configure(self.root, ['sandboxer'], self.env)
+        (cli / 'go.mod').unlink()
+        (cli / 'go.mod').symlink_to(host / 'go.mod')
+        with self.assertRaisesRegex(ValueError, 'linked build module'):
+            workspace.configure(self.root, ['sandboxer'], self.env)
+
     def test_owner_selection_distinguishes_runtime_from_kernel(self):
         runtime = {'version': 'runtime-v0.2.0', 'sha': 'a' * 40}
         kernel = {'version': 'vmlinux-v0.1.6', 'sha': 'b' * 40}

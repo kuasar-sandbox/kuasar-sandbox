@@ -45,7 +45,7 @@ def fixture(tag=TAG, delivery='workbench-v1', dual=True):
 
 
 class DownloadTests(unittest.TestCase):
-    def select(self, data=None, *, tag=TAG, requested=None, arch='x86_64', download=True, failure=None):
+    def select(self, data=None, *, tag=TAG, requested=None, arch='x86_64', download=True, sentry=False, failure=None):
         data = fixture(tag) if data is None else data
         requested = tag if requested is None else requested
         command = 'python3 -I - "$RELEASE_VERSION" "$ASSETS_TSV" <<\'PY\'\n'
@@ -64,6 +64,8 @@ def read(request, timeout):
     (root/'requests.json').write_text(json.dumps(urls))
     if fixture['failure'] == len(urls): raise TimeoutError('metadata unavailable')
     if url in (api+'/releases/latest',api+'/releases/tags/'+tag): value=data['release']
+    elif url=='https://api.github.com/repos/kuasar-sandbox/guest-runtime/releases/tags/sentry-v0.1.0':
+        value=data['sentry']
     elif url==api+'/commits/refs/tags/'+tag:
         value={'sha': data['commits'][urls.count(url)-1]}
     elif url==api+'/contents/releases/'+('daily-preview.yaml' if '-preview.' in tag else 'release.yaml')+'?ref='+tag:
@@ -75,7 +77,8 @@ sys.argv=['-',sys.argv[2],str(root/'assets.tsv')]
 exec(compile((root/'example.py').read_text(),'<documented selector>','exec'))
 """
             result=subprocess.run([sys.executable,'-I','-c',wrapper,str(root),requested],capture_output=True,text=True,
-                env=os.environ|{'ARCH':arch,'DOWNLOAD_WORKBENCH':str(int(download))},timeout=15)
+                env=os.environ|{'ARCH':arch,'DOWNLOAD_WORKBENCH':str(int(download)),
+                                'DOWNLOAD_SENTRY':str(int(sentry))},timeout=15)
             urls=json.loads((root/'requests.json').read_text()) if (root/'requests.json').exists() else []
             rows=(root/'assets.tsv').read_text().splitlines() if (root/'assets.tsv').exists() else []
             self.assertFalse(any('/actions/' in u or 'main' in u for u in urls))
@@ -96,6 +99,24 @@ exec(compile((root/'example.py').read_text(),'<documented selector>','exec'))
                     name,size,digest,url=row.split('\t')
                     self.assertEqual(size,'100'); self.assertEqual(digest,'sha256:'+'a'*64)
                     self.assertRegex(url,re.escape(API)+'/releases/assets/[1-9][0-9]*$')
+
+    def test_optional_sentry_uses_only_the_pinned_guest_release(self):
+        for tag in (TAG, TAG+'-preview.20261104.2'):
+            data = fixture(tag)
+            self.assertNotEqual(self.select(data, tag=tag, sentry=True)[0].returncode, 0)
+            data['manifest'] += 'sentry_tag: sentry-v0.1.0\nsentry_sha256: ' + 'b'*64 + '\n'
+            item = dict(id=42, name='gvisor-sentry-x86_64-v0.1.0.tar.gz', size=48,
+                        state='uploaded', digest='sha256:' + 'b'*64)
+            data['sentry'] = dict(tag_name='sentry-v0.1.0', draft=False, prerelease=False, assets=[item])
+            result, rows, urls = self.select(data, tag=tag)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(any('guest-runtime' in url for url in urls))
+            result, rows, _ = self.select(data, tag=tag, sentry=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(sum('/guest-runtime/releases/assets/42' in row for row in rows), 1)
+            self.assertNotEqual(self.select(data, tag=tag, sentry=True, arch='aarch64')[0].returncode, 0)
+            item['digest'] = 'sha256:' + 'a'*64
+            self.assertNotEqual(self.select(data, tag=tag, sentry=True)[0].returncode, 0)
 
     def test_latest_resolves_once_and_preview_uses_its_manifest(self):
         result,_,urls=self.select(requested='')
