@@ -77,6 +77,10 @@ def classify(repository, before, head, candidate, read_blob):
         return None
     try:
         old, proposed, merged = map(leaves, (before, head, candidate))
+        # The narrow lane certifies a GOWORK=off CLI build. Split CLIs require
+        # their same-commit SDK in the normal workspace and full CI.
+        if repository == 'kuasar-sandbox/sandboxer' and 'cmd/sandbox-ctl/go.mod' in old:
+            return None
         for current in (proposed, merged):
             changed = {path for path in old.keys() | current.keys() if old.get(path) != current.get(path)}
             require(changed == {'go.sum'}, 'candidate has changes beyond go.sum')

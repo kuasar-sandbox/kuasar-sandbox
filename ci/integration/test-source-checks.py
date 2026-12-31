@@ -177,6 +177,10 @@ class SourceChecksTests(unittest.TestCase):
                             ('accelerator-no-rocksdb-tests',
                              ['env', 'CGO_ENABLED=0', 'go', 'test', '-count=1', '-tags', 'no_rocksdb', './...'])],
             'guest-runtime': [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-sentry', ['bash', '-euc',
+                          'if [[ -f sentry/go.mod && $(uname -m) == x86_64 ]]; then '
+                          'GOWORK=off CGO_ENABLED=0 go -C sentry build -trimpath -mod=readonly -o /dev/null '
+                          'github.com/kuasar-sandbox/gvisor/runsc/cmd/sentry; fi']),
                          ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])],
         }
         for owner, commands in expected.items():
@@ -238,6 +242,10 @@ class SourceChecksTests(unittest.TestCase):
                 self.assertEqual([(name, command) for name, command, cwd in rows
                                   if cwd == self.sources / 'guest-runtime'],
                                  [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-sentry', ['bash', '-euc',
+                          'if [[ -f sentry/go.mod && $(uname -m) == x86_64 ]]; then '
+                          'GOWORK=off CGO_ENABLED=0 go -C sentry build -trimpath -mod=readonly -o /dev/null '
+                          'github.com/kuasar-sandbox/gvisor/runsc/cmd/sentry; fi']),
                          ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
         # Every selected Guest source uses the same filters. The selector does
         # no Go work for old revisions without explicit case marks.
@@ -247,6 +255,10 @@ class SourceChecksTests(unittest.TestCase):
                           SUBJECT.checks_for(self.plan, self.sources)
                           if cwd == self.sources / 'guest-runtime'],
                          [('guest-runtime-source-tests', ['bash', '-euc', 'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet']),
+                         ('guest-runtime-sentry', ['bash', '-euc',
+                          'if [[ -f sentry/go.mod && $(uname -m) == x86_64 ]]; then '
+                          'GOWORK=off CGO_ENABLED=0 go -C sentry build -trimpath -mod=readonly -o /dev/null '
+                          'github.com/kuasar-sandbox/gvisor/runsc/cmd/sentry; fi']),
                          ('guest-runtime-race-cases', ['python3', '-B', '/inputs/release/ci/integration/race_cases.py', '--allow-empty'])])
         select_plan(self.plan, ['connector'])
         self.assertFalse(any(cwd == self.sources / 'guest-runtime'
@@ -438,7 +450,7 @@ class SourceChecksTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in result["checks"]],
                          ["platform-contracts", "platform-privileged-perf-contracts", "connector-go-tests",
                           "connector-unit-race-vet", "sandboxer-unit-race-vet", "orchestrator-unit-race-vet",
-                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests", "guest-runtime-race-cases",
+                          "accelerator-source-tests", "accelerator-no-rocksdb-tests", "guest-runtime-source-tests", "guest-runtime-sentry", "guest-runtime-race-cases",
                           "uffd-source-benchmark"])
         self.assertEqual(commands[0][0], ["make", "test-ci-tools", "test-release-tools"])
         self.assertEqual(commands[1][0], ["sudo", "-n", "-E", "make", "test-perf-tools"])

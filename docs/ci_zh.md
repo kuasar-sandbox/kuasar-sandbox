@@ -220,7 +220,7 @@ helper 配方可用独立行 `# kuasar-helper-selection: positional-v1` 声明�
 首段只能是 `basic`、`storage`、`image`、`network`、`sandbox`、`snapshot`、`orchestrator`、`builder` 或 `telemetry`。
 内部 CI shard 按 suite 分组精确文件，plan 在执行前记录所选用例和架构排除项。
 
-Go 构建通过 `ci/integration/go_workspace.py` 统一生成并验证显式模块闭包：sandboxer 使用 sandboxer、accelerator、connector；orchestrator 在此基础上加入 orchestrator；runtime Go 构建只使用 guest-runtime、accelerator。未参与编译的源码不会因位于同一目录而进入工作区。生成器检查 module path、实际本地解析目录和完整 `use` 集合，拒绝额外 `replace`，不调用 `go work sync`，不改写 `go.mod`/`go.sum`。旧 tag helper/source 配方的局部 Go 入口保留这些选择；Envd、versitygw、标准库归档校验器继续隔离，vmlinux 不加入 Go workspace。
+Go 构建通过 `ci/integration/go_workspace.py` 选择源码声明的依赖。直接构建 Sandboxer 或 Guest Runtime 时，若存在 `cmd/sandbox-ctl` 或 `sentry` 嵌套模块，则分别加入对应工作区，缓存键包含其依赖锁。仅消费 SDK 的构建保持原模块范围。Linux/amd64 单独用 `GOWORK=off` 编译 Sentry。生成器检查 module path、实际本地解析目录和完整 `use` 集合，拒绝额外 `replace`，不调用 `go work sync`，不改写 `go.mod`/`go.sum`。旧 tag helper/source 配方的局部 Go 入口保留这些选择；Envd、versitygw、标准库归档校验器继续隔离，vmlinux 不加入 Go workspace。
 
 source/helper build 从已准入的 owner 声明派生完整 helper 清单和配方，并将契约绑定到输入计划。通用构建器使用固定依赖工作区执行各 owner 配方，拒绝缺失或额外输出。内部二进制名称、包路径和构建目标由组件维护。prepare 校验运行清单、架构、字节和安全权限，提供声明的环境变量别名与 `E2E_HELPERS_DIR`，不执行编译。包含静态无 libc cgroup probe 在内的用例必要能力仍单独检查，不作为完整允许清单。发布包携带两种架构的 helper 及一致的运行清单，不携带来源证明。公共 prepared workspace 仅保留运行字段，本次 CI 结果从当前 plan 获取测试修订。同一更早的 build 阶段按 `test/demo/requirements.lock`
 获取 Python 3.12 的完整 Demo SDK wheel 依赖闭包，固定全部版本及 wheel 摘要；发布包携带两种架构的 wheelhouse。prepare 消费这些二进制，

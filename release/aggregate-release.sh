@@ -62,6 +62,22 @@ fetch_components() {
     # Human release prose is already committed in the selected manifest.
     # Fetching assets must not regenerate a different publication description.
   done < "$output/selection.tsv"
+  # The optional amd64 extension keeps its independent public Release.
+  local pin digest
+  pin="$(python3 -B "$ROOT/release/selection.py" "$PLATFORM_SOURCE_ROOT" "$version" --sentry)"
+  if [ -n "$pin" ]; then
+    IFS=$'\t' read -r tag digest <<< "$pin"
+    repository="$(component_repository runtime)"
+    archive="gvisor-sentry-x86_64-${tag#sentry-}.tar.gz"
+    release_state="$(github_api "repos/$repository/releases/tags/$tag")"
+    asset="$(jq -ce --arg tag "$tag" --arg name "$archive" --arg digest "sha256:$digest" '
+      select(.tag_name == $tag and .draft == false and .prerelease == false)
+      | [.assets[] | select(.name == $name)] | select(length == 1) | .[0]
+      | select(.state == "uploaded" and .digest == $digest and (.id | type == "number" and . > 0))
+    ' <<< "$release_state")" || release_fail "missing or mismatched Sentry asset for $tag"
+    github_download_asset "$repository" "$(jq -er '.id' <<< "$asset")" "$output/$archive"
+    verify_github_asset "$output/$archive" "$asset"
+  fi
   python3 -B "$ROOT/release/go_dependency_alignment.py" "$output/selection.tsv" "$output/sources"
   python3 -B "$ROOT/release/tag_sources.py" inspect "$PLATFORM_SOURCE_ROOT" "$version" "$output/sources" \
     > "$output/source-records.json"
@@ -199,6 +215,18 @@ assemble_release() {
       fi
     done
   done < "$expected_selection"
+
+  local pin digest sandboxer runtime
+  pin="$(python3 -B "$ROOT/release/selection.py" "$PLATFORM_SOURCE_ROOT" "$version" --sentry)"
+  if [ -n "$pin" ]; then
+    IFS=$'\t' read -r tag digest <<< "$pin"
+    sandboxer="$(awk '$1=="sandboxer"{print $2}' "$expected_selection")"
+    runtime="$(awk '$1=="runtime"{print $2}' "$expected_selection")"
+    python3 -B "$ROOT/release/sentry.py" "$tag" --sha256 "$digest" --archives \
+      "$fetched/gvisor-sentry-x86_64-${tag#sentry-}.tar.gz" \
+      "$output/assets/$(component_archive sandboxer "$sandboxer")" \
+      "$output/assets/$(component_archive runtime "$runtime")"
+  fi
 
   local delivery source_sha
   delivery=$(release_delivery "$PLATFORM_SOURCE_ROOT" "$version")

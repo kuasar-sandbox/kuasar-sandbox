@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ci/integration'))
 import artifacts
 import image_pull
+import go_workspace
 
 REGISTRY = 'ghcr.io/kuasar-sandbox/workbench'
 PLATFORMS = {'x86_64': 'amd64', 'aarch64': 'arm64'}
@@ -199,10 +200,12 @@ def cache_key(args):
         for owner in sorted(workspace.iterdir()):
             if not owner.is_dir():
                 continue
-            for name in ('go.mod', 'go.sum', 'Cargo.lock'):
-                path = owner / name
-                if path.is_file():
-                    records[str(path.relative_to(args.sources))] = hashlib.sha256(path.read_bytes()).hexdigest()
+            modules = [owner, *(workspace / name for name in go_workspace.build_modules(workspace, [owner.name]))]
+            for module_root in modules:
+                for name in ('go.mod', 'go.sum', 'Cargo.lock'):
+                    path = module_root / name
+                    if path.is_file():
+                        records[str(path.relative_to(args.sources))] = hashlib.sha256(path.read_bytes()).hexdigest()
     print(hashlib.sha256(artifacts.canonical(records)).hexdigest())
 
 

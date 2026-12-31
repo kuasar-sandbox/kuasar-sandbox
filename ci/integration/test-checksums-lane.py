@@ -69,6 +69,11 @@ class ClassificationTests(unittest.TestCase):
                 changed = dict(self.after, **{'go.sum': text})
                 self.assertIsNone(self.classify(head=changed, candidate=changed))
 
+    def test_split_cli_requires_workspace_qualification(self):
+        for files in self.before, self.after:
+            files['cmd/sandbox-ctl/go.mod'] = 'module github.com/kuasar-sandbox/sandboxer/cmd/sandbox-ctl'
+        self.assertIsNone(self.classify())
+
     def test_head_or_merge_cannot_hide_mixed_changes(self):
         for path in ('go.mod', 'README.md', 'cmd/sandbox-ctl/main.go', '.github/workflows/ci.yml'):
             for side in ('head', 'candidate'):

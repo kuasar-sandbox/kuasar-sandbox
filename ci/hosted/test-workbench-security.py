@@ -450,6 +450,16 @@ class CacheKeyTests(TemporaryFiles):
                 lock.write_text('second exact helper dependency\n')
                 self.assertNotEqual(before, self.key(sources))
 
+    def test_build_module_keys_cover_both_consumers(self):
+        sources = self.root / 'sources'
+        for relative in ('sandboxer/cmd/sandbox-ctl', 'guest-runtime/sentry'):
+            module = sources / relative
+            module.mkdir(parents=True)
+            for name in ('go.mod', 'go.sum'):
+                before = self.key(sources)
+                (module / name).write_text('selected dependency')
+                self.assertNotEqual(before, self.key(sources))
+
     def test_separate_kernel_unit_recipe_changes_miss_the_actions_cache(self):
         sources = self.root / 'sources'
         for parent in (sources, sources / 'kernel-unit'):

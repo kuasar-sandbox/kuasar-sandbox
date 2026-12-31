@@ -389,6 +389,12 @@ def checks_for(plan, sources, group="all"):
         # them; the explicit vet target still covers the complete ordinary tree.
         checks.append(("guest-runtime-source-tests", ["bash", "-euc",
             'GOFLAGS="${GOFLAGS:+$GOFLAGS }-skip=^TestRace -vet=off -count=1" make test; make vet'], sources / guest))
+        # Root ./... does not enter the separate Sentry module. Its shipped
+        # command is built as an independent public module consumer.
+        checks.append(("guest-runtime-sentry", ["bash", "-euc",
+            'if [[ -f sentry/go.mod && $(uname -m) == x86_64 ]]; then '
+            'GOWORK=off CGO_ENABLED=0 go -C sentry build -trimpath -mod=readonly -o /dev/null '
+            'github.com/kuasar-sandbox/gvisor/runsc/cmd/sentry; fi'], sources / guest))
         # Old frozen revisions without marks keep their ordinary tests. They do
         # not justify instrumenting every package merely because PID 1 changed.
         checks.append(("guest-runtime-race-cases", ["python3", "-B",
