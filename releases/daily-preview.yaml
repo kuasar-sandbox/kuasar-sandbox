@@ -1,14 +1,14 @@
 version: release-v0.5.0
 delivery: node-infra-v2
 previous_version: release-v0.4.0
-preview_version: preview.20261231.2
-previous_preview_version: preview.20261231.1
+preview_version: preview.20270101
+previous_preview_version: preview.20261231.2
 components:
-  accelerator: v0.5.0-preview.20261231.2
+  accelerator: v0.5.0-preview.20270101
   connector: v0.3.1-preview.20261231.2
-  sandboxer: v0.5.0-preview.20261231.2
-  orchestrator: v0.5.0-preview.20261231.2
-  runtime: runtime-v0.3.2-preview.20261231.2
+  sandboxer: v0.5.0-preview.20270101
+  orchestrator: v0.5.0-preview.20270101
+  runtime: runtime-v0.3.2-preview.20270101
   vmlinux: vmlinux-v0.1.8-preview.20261231.1
 component_next_versions:
   accelerator: v0.5.0
@@ -19,23 +19,23 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.5.0-preview.20261231.2
+    # Kuasar Sandbox release-v0.5.0-preview.20270101
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.5.0-preview.20261231.1`.
+    Previous aggregate selection: `release-v0.5.0-preview.20261231.2`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.2/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/releases/daily-preview.yaml).
 
     ## Component versions
 
     | Release unit | Version |
     |---|---|
-    | `accelerator` | `v0.5.0-preview.20261231.2` |
+    | `accelerator` | `v0.5.0-preview.20270101` |
     | `connector` | `v0.3.1-preview.20261231.2` |
-    | `sandboxer` | `v0.5.0-preview.20261231.2` |
-    | `orchestrator` | `v0.5.0-preview.20261231.2` |
-    | `runtime` | `runtime-v0.3.2-preview.20261231.2` |
+    | `sandboxer` | `v0.5.0-preview.20270101` |
+    | `orchestrator` | `v0.5.0-preview.20270101` |
+    | `runtime` | `runtime-v0.3.2-preview.20270101` |
     | `vmlinux` | `vmlinux-v0.1.8-preview.20261231.1` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,48 +44,42 @@ notes:
 
     ### accelerator
 
-    Selected version: `v0.5.0-preview.20261229` → `v0.5.0-preview.20261231.2`.
+    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
 
-    - bundle: preserve canonical ZIP64 output across Go versions ([#277](https://github.com/kuasar-sandbox/accelerator/pull/277), [commit cfd89810113c](https://github.com/kuasar-sandbox/accelerator/commit/cfd89810113cf7511c56f3653cb2e76bc3850756)).
+    - deps: update klauspost/compress to v1.20.4 ([#278](https://github.com/kuasar-sandbox/accelerator/pull/278), [commit 67b4c1d6d2a1](https://github.com/kuasar-sandbox/accelerator/commit/67b4c1d6d2a1ce15702b41f71413ffb2514f51a2)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/d9b4dd6010da0684c540f2f9da61ac4f2714409b...cfd89810113cf7511c56f3653cb2e76bc3850756)
+    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/cfd89810113cf7511c56f3653cb2e76bc3850756...67b4c1d6d2a1ce15702b41f71413ffb2514f51a2)
 
     ### connector
 
-    Selected version: `v0.3.1-preview.20261228` → `v0.3.1-preview.20261231.2`.
-
-    - docs: clarify Preview dependency review rules ([#157](https://github.com/kuasar-sandbox/connector/pull/157), [commit 87e0924f2750](https://github.com/kuasar-sandbox/connector/commit/87e0924f2750e1c8a029b7fce6dad0642ff35a15)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/connector/compare/034f3425d8f5ce5675afc85f9bf99237bc39ce4f...87e0924f2750e1c8a029b7fce6dad0642ff35a15)
+    Selected version unchanged: `v0.3.1-preview.20261231.2`.
 
     ### sandboxer
 
-    Selected version: `v0.5.0-preview.20261231` → `v0.5.0-preview.20261231.2`.
+    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
 
-    - live: preserve HTTP/2 stream capacity and single-stream progress on Go 1.27 ([#627](https://github.com/kuasar-sandbox/sandboxer/pull/627), [commit 72606f92787b](https://github.com/kuasar-sandbox/sandboxer/commit/72606f92787bb890bf8b8418e7e542df2d8aec7b)).
-    - resource: report Clean pages evicted by coordinated cache reclaim ([#628](https://github.com/kuasar-sandbox/sandboxer/pull/628), [commit 477f4971b6d1](https://github.com/kuasar-sandbox/sandboxer/commit/477f4971b6d1b4abba68dd7a74c8f6e3ea767963)).
+    The version changed without additional repository commits.
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/00a50383f4885a4769864d1f029b71a2d4abff50...477f4971b6d1b4abba68dd7a74c8f6e3ea767963)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/477f4971b6d1b4abba68dd7a74c8f6e3ea767963...477f4971b6d1b4abba68dd7a74c8f6e3ea767963)
 
     ### orchestrator
 
-    Selected version: `v0.5.0-preview.20261231` → `v0.5.0-preview.20261231.2`.
+    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
 
-    - http2: preserve bootstrap retries and drain cleartext connections on Go 1.27 ([#693](https://github.com/kuasar-sandbox/orchestrator/pull/693), [commit 1a3debbb66a2](https://github.com/kuasar-sandbox/orchestrator/commit/1a3debbb66a2b3972f05fc7bfdbb020b6fe956ca)).
-    - node-ctl: expose per-instance cache reclaim counters ([#694](https://github.com/kuasar-sandbox/orchestrator/pull/694), [commit 07ec53a548db](https://github.com/kuasar-sandbox/orchestrator/commit/07ec53a548db0a626544431bca01edd5bfad252e)).
+    - proxyapp: recognize bare ReadMsgUnix EOF during candidate rollback ([#695](https://github.com/kuasar-sandbox/orchestrator/pull/695), [commit 97bcc7ca0f1d](https://github.com/kuasar-sandbox/orchestrator/commit/97bcc7ca0f1db1d1789ee0ea51ac8e7da61e1d4a)).
+    - deps: update klauspost/compress to v1.20.4 ([#696](https://github.com/kuasar-sandbox/orchestrator/pull/696), [commit e7cab9241001](https://github.com/kuasar-sandbox/orchestrator/commit/e7cab92410010d2b73bf5db5ffed9fa55ba7122e)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/f30fa146716dc67338d3fbdee0c8909456bb1817...07ec53a548db0a626544431bca01edd5bfad252e)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/07ec53a548db0a626544431bca01edd5bfad252e...e7cab92410010d2b73bf5db5ffed9fa55ba7122e)
 
     ### runtime
 
-    Selected version: `runtime-v0.3.2-preview.20261231.1` → `runtime-v0.3.2-preview.20261231.2`.
+    Selected version: `runtime-v0.3.2-preview.20261231.2` → `runtime-v0.3.2-preview.20270101`.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - sandbox-init: give dedicated pipes and PTYs to the session user ([#184](https://github.com/kuasar-sandbox/guest-runtime/pull/184), [commit c22ba34e8590](https://github.com/kuasar-sandbox/guest-runtime/commit/c22ba34e8590badce5d88bcb98897b61c5681370)).
-    - sandbox-init: raise the file limit only for native direct workloads ([#185](https://github.com/kuasar-sandbox/guest-runtime/pull/185), [commit fec7690a3d6c](https://github.com/kuasar-sandbox/guest-runtime/commit/fec7690a3d6cc2ae7e9a0d54205ee7c686569128)).
+    - deps: update klauspost/compress to v1.20.4 ([#186](https://github.com/kuasar-sandbox/guest-runtime/pull/186), [commit 069d8dfe7ccc](https://github.com/kuasar-sandbox/guest-runtime/commit/069d8dfe7cccc8ff9944b98937e4b754dc764c8f)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/adb129c18c51e67692a17a7cc3e783df86346523...fec7690a3d6cc2ae7e9a0d54205ee7c686569128)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/fec7690a3d6cc2ae7e9a0d54205ee7c686569128...069d8dfe7cccc8ff9944b98937e4b754dc764c8f)
 
     ### vmlinux
 
@@ -97,7 +91,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.2/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.2/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
