@@ -1207,6 +1207,63 @@
         "candidate_sha": "c55c74d8fa17d74b23c9a82e340686c6be6232d7"
       },
       "units": {
+        "accelerator": {
+          "tag": "v0.5.0-preview.20261231.2",
+          "sha": "cfd89810113cf7511c56f3653cb2e76bc3850756",
+          "release_id": 504963212,
+          "assets": [
+            {
+              "name": "accelerator-v0.5.0-preview.20261231.2-linux-aarch64.tar.gz",
+              "id": 976216410,
+              "size": 38808839,
+              "digest": "sha256:b2042721a78e587d28753eace9064dd465c2e62a64ee13e12348ca7aa0329805"
+            },
+            {
+              "name": "accelerator-v0.5.0-preview.20261231.2-linux-x86_64.tar.gz",
+              "id": 976216659,
+              "size": 42624717,
+              "digest": "sha256:c9066d8989387a6f444a45c3b904146dd10c53688398d67dcfbc4f3552438007"
+            }
+          ]
+        },
+        "connector": {
+          "tag": "v0.3.1-preview.20261231.2",
+          "sha": "87e0924f2750e1c8a029b7fce6dad0642ff35a15",
+          "release_id": 504960130,
+          "assets": [
+            {
+              "name": "connector-v0.3.1-preview.20261231.2-linux-aarch64.tar.gz",
+              "id": 976201434,
+              "size": 33230232,
+              "digest": "sha256:9f13f37bd7665e566612990550d033222632392b9cccf14dfb0428ad931efec3"
+            },
+            {
+              "name": "connector-v0.3.1-preview.20261231.2-linux-x86_64.tar.gz",
+              "id": 976202365,
+              "size": 38296201,
+              "digest": "sha256:955bac642b697897d753cceb905c504d3175002b991b8f5f58dbcaa4d8543ff6"
+            }
+          ]
+        },
+        "runtime": {
+          "tag": "runtime-v0.3.2-preview.20261231.2",
+          "sha": "fec7690a3d6cc2ae7e9a0d54205ee7c686569128",
+          "release_id": 504972714,
+          "assets": [
+            {
+              "name": "sandbox-runtime-aarch64-v0.3.2-preview.20261231.2.tar.gz",
+              "id": 976263062,
+              "size": 52705447,
+              "digest": "sha256:ad8187b912e025aa9254520562f293e9aa67c7b7374e2e73638684bf8dd38c0a"
+            },
+            {
+              "name": "sandbox-runtime-x86_64-v0.3.2-preview.20261231.2.tar.gz",
+              "id": 976264293,
+              "size": 57301917,
+              "digest": "sha256:4eae320794ce19115475cca9d2419a64a799a2bc0df64bdf59d39c476910f9c8"
+            }
+          ]
+        },
         "sandboxer": {
           "tag": "v0.5.0-preview.20261231.2",
           "sha": "477f4971b6d1b4abba68dd7a74c8f6e3ea767963",

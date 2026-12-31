@@ -220,7 +220,7 @@ class PolicyTests(unittest.TestCase):
             if '-preview.' in version:
                 doc = json.loads(subprocess.check_output(['go','work','edit','-json',bound['GOWORK']], env=bound))
                 self.assertEqual([r['DiskPath'] for r in doc['Use']], [str(self.app)])
-                self.assertFalse(doc['Replace'])
+                self.assertIn(doc.get('Replace'), (None, []))
             else:
                 self.assertEqual(bound['GOWORK'], 'off')
             result = subprocess.check_output(['go','list','-m','-json',module], cwd=self.app, env=bound)
