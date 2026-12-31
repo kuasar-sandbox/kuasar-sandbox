@@ -1,15 +1,15 @@
 version: release-v0.5.0
 delivery: node-infra-v2
 previous_version: release-v0.4.0
-preview_version: preview.20261231
-previous_preview_version: preview.20261229
+preview_version: preview.20261231.1
+previous_preview_version: preview.20261231
 components:
   accelerator: v0.5.0-preview.20261229
   connector: v0.3.1-preview.20261228
   sandboxer: v0.5.0-preview.20261231
   orchestrator: v0.5.0-preview.20261231
-  runtime: runtime-v0.3.2-preview.20261231
-  vmlinux: vmlinux-v0.1.7
+  runtime: runtime-v0.3.2-preview.20261231.1
+  vmlinux: vmlinux-v0.1.8-preview.20261231.1
 component_next_versions:
   accelerator: v0.5.0
   connector: v0.3.0
@@ -19,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.5.0-preview.20261231
+    # Kuasar Sandbox release-v0.5.0-preview.20261231.1
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.5.0-preview.20261229`.
+    Previous aggregate selection: `release-v0.5.0-preview.20261231`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.1/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -35,8 +35,8 @@ notes:
     | `connector` | `v0.3.1-preview.20261228` |
     | `sandboxer` | `v0.5.0-preview.20261231` |
     | `orchestrator` | `v0.5.0-preview.20261231` |
-    | `runtime` | `runtime-v0.3.2-preview.20261231` |
-    | `vmlinux` | `vmlinux-v0.1.7` |
+    | `runtime` | `runtime-v0.3.2-preview.20261231.1` |
+    | `vmlinux` | `vmlinux-v0.1.8-preview.20261231.1` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
 
@@ -52,33 +52,33 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.5.0-preview.20261229` → `v0.5.0-preview.20261231`.
-
-    - sandbox: support late-bound data disk slots on gVisor ([#626](https://github.com/kuasar-sandbox/sandboxer/pull/626), [commit 00a50383f488](https://github.com/kuasar-sandbox/sandboxer/commit/00a50383f4885a4769864d1f029b71a2d4abff50)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/5e8d0aa2e9f095d06d5aab4bb399bfaf88a422d6...00a50383f4885a4769864d1f029b71a2d4abff50)
+    Selected version unchanged: `v0.5.0-preview.20261231`.
 
     ### orchestrator
 
-    Selected version: `v0.5.0-preview.20261229` → `v0.5.0-preview.20261231`.
-
-    The version changed without additional repository commits.
-
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/f30fa146716dc67338d3fbdee0c8909456bb1817...f30fa146716dc67338d3fbdee0c8909456bb1817)
+    Selected version unchanged: `v0.5.0-preview.20261231`.
 
     ### runtime
 
-    Selected version: `runtime-v0.3.2-preview.20261229` → `runtime-v0.3.2-preview.20261231`.
+    Selected version: `runtime-v0.3.2-preview.20261231` → `runtime-v0.3.2-preview.20261231.1`.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - sandbox-init: register and account for lazy gVisor disk slots ([#178](https://github.com/kuasar-sandbox/guest-runtime/pull/178), [commit 93af93e2db8f](https://github.com/kuasar-sandbox/guest-runtime/commit/93af93e2db8f8aec4722887ba570d2d2716f9c60)).
+    - sandbox-init: provide standard FD links and share the guest shm tmpfs ([#181](https://github.com/kuasar-sandbox/guest-runtime/pull/181), [commit d8aa75b1c0ad](https://github.com/kuasar-sandbox/guest-runtime/commit/d8aa75b1c0ada9374013dbe487ebdccdb52e769a)).
+    - sandbox-init: check corrupt MUX framing independently of JSON diagnostics ([#183](https://github.com/kuasar-sandbox/guest-runtime/pull/183), [commit 410c3052349e](https://github.com/kuasar-sandbox/guest-runtime/commit/410c3052349e74a4609cf9efdd292f661d544703)).
+    - kernel: enable System V IPC for native Linux guests ([#182](https://github.com/kuasar-sandbox/guest-runtime/pull/182), [commit adb129c18c51](https://github.com/kuasar-sandbox/guest-runtime/commit/adb129c18c51e67692a17a7cc3e783df86346523)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/45568a4ef7f05422d9661dc06ae9b77bb2e0ebdd...93af93e2db8f8aec4722887ba570d2d2716f9c60)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/93af93e2db8f8aec4722887ba570d2d2716f9c60...adb129c18c51e67692a17a7cc3e783df86346523)
 
     ### vmlinux
 
-    Selected version unchanged: `vmlinux-v0.1.7`.
+    Selected version: `vmlinux-v0.1.7` → `vmlinux-v0.1.8-preview.20261231.1`.
+
+    Kernel release inputs: `native-deps/deps/vmlinux/*.config` and `native-deps/deps/linux-patches/`.
+
+    - kernel: enable System V IPC for native Linux guests ([#182](https://github.com/kuasar-sandbox/guest-runtime/pull/182), [commit adb129c18c51](https://github.com/kuasar-sandbox/guest-runtime/commit/adb129c18c51e67692a17a7cc3e783df86346523)).
+
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/50493373f72fcebc5425e4972375b6e56eefb50e...adb129c18c51e67692a17a7cc3e783df86346523)
 
     ## Download and use
 
@@ -86,7 +86,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.1/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20261231.1/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
