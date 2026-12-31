@@ -28,6 +28,7 @@ def module(name, path):
     return result
 
 
+installer = module('workbench_installer', ROOT / 'install-toolchains.py')
 collector = module('workbench_collector', ROOT / 'collect-inputs.py')
 launcher = module('workbench_launcher', ROOT / 'workbench')
 fixtures = module('offline_test_images', ROOT.parent / 'test/e2e/test_offline_inputs.py')
@@ -35,6 +36,21 @@ diagnostics = module('workbench_diagnostics', ROOT / 'collect-diagnostics.py')
 systems = module('workbench_system_tests', ROOT / 'test-system.py')
 native = module('workbench_native_build', ROOT / 'test-build.py')
 native_fixtures = module('workbench_native_fixtures', ROOT.parent / 'ci/integration/test_fixtures.py')
+
+
+class ToolchainTests(unittest.TestCase):
+    def test_go_archives_match_installed_version(self):
+        pins = json.loads((ROOT / 'toolchains.json').read_text())
+        version = pins['go_version']
+        for machine, arch in (('x86_64', 'amd64'), ('aarch64', 'arm64')):
+            record = pins['archives'][machine]['go']
+            self.assertEqual(record['url'], f'https://go.dev/dl/go{version}.linux-{arch}.tar.gz')
+            self.assertRegex(record['sha256'], r'^[0-9a-f]{64}$')
+        with patch.object(installer.subprocess, 'check_output', return_value=f'go{version}\n'):
+            installer.verify_go(version)
+        with patch.object(installer.subprocess, 'check_output', return_value='go0.0.1\n'):
+            with self.assertRaisesRegex(ValueError, 'expected Go'):
+                installer.verify_go(version)
 
 
 @unittest.skipUnless(shutil.which('go'), 'Go compiler required')
