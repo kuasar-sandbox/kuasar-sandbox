@@ -344,10 +344,21 @@ or node configuration changes. The inner `run.py stop` disables the K3s
 service. Outer `stop` retains state. Outer `cleanup` removes node data and local
 volumes. Clean up joined instances first, including stopped ones.
 
+For managed Worker tests, install the matching Piloter node bundle inside
+each test node. Check the device plugin after every restart. A Ready node
+can precede plugin registration. In recovery tests, order the plugin after
+`k3s.service` or `k3s-agent.service` and wait for a connection to
+`/var/lib/kubelet/device-plugins/kubelet.sock` before starting the plugin.
+Verify device availability, Worker qualification and service endpoints
+before resuming requests. Cluster readiness alone cannot confirm recovery.
+Drain test workloads before stopping a node unless testing a failure.
+
 ## Lifecycle and isolation
 
 `exec` without a command opens a shell. `stop` asks systemd to stop private
-services and waits up to 60 seconds; an unsuccessful graceful stop is an error.
+services. The grace period is 60 seconds, or 180 seconds with `--kubernetes`
+to allow nested workloads to flush data. A forced exit or OOM fails the stop
+and retains state for inspection.
 `start` on a stopped instance uses its recorded container, mounts and budgets
 and requires the original image and mode. Use a fresh name to change those
 settings. `cleanup` stops and removes only the recorded container, network and

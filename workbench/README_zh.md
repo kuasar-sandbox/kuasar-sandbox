@@ -282,10 +282,17 @@ kubelet 租约、Ready 状态、IP、资源预算和镜像。IP 或节点配置�
 实例内的 `run.py stop` 停止并禁用 K3s 服务。外层 `stop` 保留状态，`cleanup` 删除节点数据
 和本地卷。先清理加入网桥的实例，包括已停止的实例。
 
+测试受管 Worker 时，在各测试节点内安装匹配的 Piloter 节点安装包。每次重启后检查设备插件。
+节点可能先于设备插件注册进入 Ready 状态。恢复测试中，将插件排在 `k3s.service` 或
+`k3s-agent.service` 之后，等到 `/var/lib/kubelet/device-plugins/kubelet.sock` 可连接
+再启动插件。节点 Ready 只能说明集群侧状态，恢复请求前还要确认设备可分配、Worker
+通过资格验证且服务端点已发布。除故障试验外，停止节点前先排空测试负载。
+
 ## 生命周期与隔离
 
-不带命令的 `exec` 打开 shell。`stop` 请求 systemd 停止私有服务，最多等待 60 秒；
-未能正常停止视为错误。对已停止的实例执行 `start` 会使用记录的容器、挂载和资源
+不带命令的 `exec` 打开 shell。`stop` 请求 systemd 停止私有服务，默认等待 60 秒。
+启用 `--kubernetes` 时延长至 180 秒，供嵌套工作负载回写数据。被强制终止或因 OOM
+退出时停止操作报错，保留状态供检查。对已停止的实例执行 `start` 会使用记录的容器、挂载和资源
 预算，并要求原镜像和模式。更改这些设置请使用新名称。`cleanup` 仅停止并移除记录
 的容器、网络、守护进程数据和该实例的 Podman graphroot，保留 work、build、home、
 journal 和 output 目录。

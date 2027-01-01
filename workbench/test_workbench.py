@@ -985,6 +985,17 @@ class LauncherTests(unittest.TestCase):
                         launcher.stop_owned(self.state, self.data)
 
 
+    def test_kubernetes_extends_shutdown_without_accepting_a_forced_exit(self):
+        for enabled, grace in ((False, 60), (True, 180)):
+            data = dict(self.data, mode='system', kubernetes=enabled)
+            containers = [{'Id': 'owned', 'State': {'Running': True}},
+                          {'Id': 'owned', 'State': {'Running': False, 'ExitCode': 137}}]
+            with self.subTest(enabled=enabled), patch.object(launcher, 'owned_container', side_effect=containers), \
+                    patch.object(launcher, 'diagnostics'), patch.object(launcher, 'docker') as docker:
+                with self.assertRaisesRegex(ValueError, 'did not stop gracefully'):
+                    launcher.stop_owned(self.state, data)
+                docker.assert_called_once_with('stop', '--time', str(grace), 'owned', timeout=grace + 15)
+
     def test_system_halt_accepts_namespace_sigint_but_not_kill_or_oom(self):
         self.data['mode'] = 'system'
         for code, oom, accepted in ((0, False, True), (130, False, True), (137, False, False),

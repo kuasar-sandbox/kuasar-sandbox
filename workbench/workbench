@@ -301,7 +301,10 @@ def stop_owned(state, data):
             save(state, data)
             print('workbench: diagnostics failed: ' + str(error), file=sys.stderr)
             diagnostic_status = 1
-        docker('stop', '--time', '60', container['Id'], timeout=75)
+        # Nested kubelet workloads can still be flushing after the regular
+        # system timeout. A forced exit remains a diagnostic failure below.
+        grace = 180 if data.get('kubernetes') else 60
+        docker('stop', '--time', str(grace), container['Id'], timeout=grace + 15)
         container = owned_container(data)
         # With CAP_SYS_BOOT, systemd's orderly halt invokes reboot(HALT) in
         # the private PID namespace. Linux reports SIGINT to the parent (130).
