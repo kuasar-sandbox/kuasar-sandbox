@@ -35,6 +35,18 @@ def ensure_base(dockerfile):
         image_pull.pull_image(base)
 
 
+def export_image(source, destination):
+    # Docker save can inherit a permissive daemon umask. Normalize only the
+    # newly produced outer tar. Copy image blobs verbatim, including layer modes.
+    chunk = 1024 * 1024
+    with tarfile.open(fileobj=source, mode='r|', bufsize=chunk) as incoming, \
+            tarfile.open(fileobj=destination, mode='w', copybufsize=chunk) as outgoing:
+        for member in incoming:
+            if member.isfile() or member.isdir():
+                member.mode &= ~0o022
+            outgoing.addfile(member, incoming.extractfile(member) if member.isfile() else None)
+
+
 def stage_dependencies(local, destination):
     """Compress plain Docker saves and verify the staged payload against its source."""
     records = []
@@ -127,7 +139,7 @@ def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
         compression_started = time.monotonic()
         with temporary.open('xb') as stream, gzip.GzipFile(fileobj=stream, mode='wb', mtime=0, compresslevel=1) as compressed:
             with subprocess.Popen(['docker', 'image', 'save', canonical], stdout=subprocess.PIPE) as process:
-                shutil.copyfileobj(process.stdout, compressed)
+                export_image(process.stdout, compressed)
                 workspace.require(process.wait() == 0, 'Docker image export failed')
         compression_seconds = time.monotonic() - compression_started
         check_size(temporary)

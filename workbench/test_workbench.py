@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,26 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(record['image_id'], self.local['python'][1]['image_id'])
         self.assertEqual(path.stat().st_mode & 0o777, 0o444)
         return validated
+
+    def test_docker_save_masks_outer_write_bits_only(self):
+        original, record = self.local['python']
+        raw = self.root / 'daemon.tar'
+        with tarfile.open(original) as source, tarfile.open(raw, 'w') as writer:
+            for entry in source:
+                entry.mode = 0o666
+                writer.addfile(entry, source.extractfile(entry))
+        with self.assertRaisesRegex(ValueError, 'unsafe image archive permissions'):
+            builder.workspace.verify_image_archive(raw, record['platform'])
+        shipped = self.root / 'shipped.tar.gz'
+        with raw.open('rb') as source, gzip.open(shipped, 'wb') as writer:
+            builder.export_image(source, writer)
+        verified = builder.workspace.verify_image_archive(shipped, record['platform'])
+        self.assertEqual(verified['image_id'], record['image_id'])
+        with tarfile.open(original) as before, tarfile.open(shipped) as after:
+            self.assertEqual(before.getnames(), after.getnames())
+            for entry in after:
+                self.assertEqual(entry.mode, 0o644)
+                self.assertEqual(before.extractfile(entry.name).read(), after.extractfile(entry).read())
 
     def test_reproducible_compression_preserves_image_identity(self):
         first = self.stage(self.local, 'first')
