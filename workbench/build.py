@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -18,9 +19,20 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'test/e2e/lib'))
 sys.path.insert(0, str(ROOT / 'release'))
+sys.path.insert(0, str(ROOT / 'ci/integration'))
+import image_pull
 import workspace
 import selection
 from workbench_assets import check_size
+
+
+def ensure_base(dockerfile):
+    """Keep warm builds local. Retry only transport of the pinned base on cold hosts."""
+    base = next((line.split()[1] for line in dockerfile.read_text().splitlines() if line.startswith('FROM ')), '')
+    workspace.require(re.fullmatch(r'ubuntu:[0-9.]+@sha256:[a-f0-9]{64}', base),
+                      'expected a digest-pinned Ubuntu Workbench base')
+    if subprocess.run(['docker', 'image', 'inspect', base], capture_output=True, timeout=30).returncode:
+        image_pull.pull_image(base)
 
 
 def stage_dependencies(local, destination):
@@ -98,6 +110,7 @@ def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
         records = stage_dependencies(local, dependency_root)
         stage_kubernetes(arch, names, deps, context)
         context_files = workspace.files(context)
+        ensure_base(context / 'Dockerfile')
         tag = f'kuasar-workbench-stage:{suffix}-{arch}-{revision[:12]}'
         subprocess.run(['docker', 'build', '--pull=false', '--memory', str(memory_gib) + 'g',
                         '--cpu-period=100000', '--cpu-quota=' + str(cpus * 100000),

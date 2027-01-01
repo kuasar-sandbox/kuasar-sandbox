@@ -100,6 +100,21 @@ class StagingTests(unittest.TestCase):
 
 
 class ToolchainTests(unittest.TestCase):
+    def test_pinned_base_retries_only_cold_transport(self):
+        dockerfile = ROOT / 'Dockerfile'
+        with patch.object(builder.subprocess, 'run') as run, patch.object(builder.image_pull, 'pull_image') as pull:
+            run.return_value.returncode = 0
+            builder.ensure_base(dockerfile)
+            pull.assert_not_called()
+            run.return_value.returncode = 1
+            builder.ensure_base(dockerfile)
+            reference = run.call_args.args[0][-1]
+            self.assertRegex(reference, r'^ubuntu:24[.]04@sha256:[0-9a-f]{64}$')
+            pull.assert_called_once_with(reference)
+            with patch.object(Path, 'read_text', return_value='FROM ubuntu:24.04'), self.assertRaises(ValueError):
+                builder.ensure_base(dockerfile)
+            self.assertEqual(run.call_count, 2)
+
     def test_go_archives_match_installed_version(self):
         pins = json.loads((ROOT / 'toolchains.json').read_text())
         version = pins['go_version']
