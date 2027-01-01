@@ -1,14 +1,14 @@
 version: release-v0.5.0
 delivery: node-infra-v2
 previous_version: release-v0.4.0
-preview_version: preview.20270101
-previous_preview_version: preview.20261231.2
+preview_version: preview.20270102
+previous_preview_version: preview.20270101
 components:
   accelerator: v0.5.0-preview.20270101
   connector: v0.3.1-preview.20261231.2
-  sandboxer: v0.5.0-preview.20270101
-  orchestrator: v0.5.0-preview.20270101
-  runtime: runtime-v0.3.2-preview.20270101
+  sandboxer: v0.5.0-preview.20270102
+  orchestrator: v0.5.0-preview.20270102
+  runtime: runtime-v0.3.2-preview.20270102
   vmlinux: vmlinux-v0.1.8-preview.20261231.1
 component_next_versions:
   accelerator: v0.5.0
@@ -19,13 +19,13 @@ component_next_versions:
 notes:
   mode: auto
   body: |
-    # Kuasar Sandbox release-v0.5.0-preview.20270101
+    # Kuasar Sandbox release-v0.5.0-preview.20270102
 
     This aggregate is a Preview GitHub prerelease for development and evaluation. It does not replace the current Stable release.
 
-    Previous aggregate selection: `release-v0.5.0-preview.20261231.2`.
+    Previous aggregate selection: `release-v0.5.0-preview.20270101`.
 
-    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/releases/daily-preview.yaml).
+    Selection and editable release notes: [`releases/daily-preview.yaml`](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270102/releases/daily-preview.yaml).
 
     ## Component versions
 
@@ -33,9 +33,9 @@ notes:
     |---|---|
     | `accelerator` | `v0.5.0-preview.20270101` |
     | `connector` | `v0.3.1-preview.20261231.2` |
-    | `sandboxer` | `v0.5.0-preview.20270101` |
-    | `orchestrator` | `v0.5.0-preview.20270101` |
-    | `runtime` | `runtime-v0.3.2-preview.20270101` |
+    | `sandboxer` | `v0.5.0-preview.20270102` |
+    | `orchestrator` | `v0.5.0-preview.20270102` |
+    | `runtime` | `runtime-v0.3.2-preview.20270102` |
     | `vmlinux` | `vmlinux-v0.1.8-preview.20261231.1` |
 
     Six release units from five independently versioned repositories; `guest-runtime` supplies both `runtime` and `vmlinux`.
@@ -44,11 +44,7 @@ notes:
 
     ### accelerator
 
-    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
-
-    - deps: update klauspost/compress to v1.20.4 ([#278](https://github.com/kuasar-sandbox/accelerator/pull/278), [commit 67b4c1d6d2a1](https://github.com/kuasar-sandbox/accelerator/commit/67b4c1d6d2a1ce15702b41f71413ffb2514f51a2)).
-
-    [Full comparison](https://github.com/kuasar-sandbox/accelerator/compare/cfd89810113cf7511c56f3653cb2e76bc3850756...67b4c1d6d2a1ce15702b41f71413ffb2514f51a2)
+    Selected version unchanged: `v0.5.0-preview.20270101`.
 
     ### connector
 
@@ -56,30 +52,31 @@ notes:
 
     ### sandboxer
 
-    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
+    Selected version: `v0.5.0-preview.20270101` → `v0.5.0-preview.20270102`.
 
-    The version changed without additional repository commits.
+    - feat(gvisor): launch a paired Sentry from sandbox-ctl ([#629](https://github.com/kuasar-sandbox/sandboxer/pull/629), [commit 244a07a6b974](https://github.com/kuasar-sandbox/sandboxer/commit/244a07a6b9749b986b65b8eedde3893210d8095d)).
+    - deps: pin sandbox-ctl to the gVisor v0.1.0 module ([#630](https://github.com/kuasar-sandbox/sandboxer/pull/630), [commit a62ebedb472d](https://github.com/kuasar-sandbox/sandboxer/commit/a62ebedb472d6984e49d8cdac55e712e84e73a08)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/477f4971b6d1b4abba68dd7a74c8f6e3ea767963...477f4971b6d1b4abba68dd7a74c8f6e3ea767963)
+    [Full comparison](https://github.com/kuasar-sandbox/sandboxer/compare/477f4971b6d1b4abba68dd7a74c8f6e3ea767963...a62ebedb472d6984e49d8cdac55e712e84e73a08)
 
     ### orchestrator
 
-    Selected version: `v0.5.0-preview.20261231.2` → `v0.5.0-preview.20270101`.
+    Selected version: `v0.5.0-preview.20270101` → `v0.5.0-preview.20270102`.
 
-    - proxyapp: recognize bare ReadMsgUnix EOF during candidate rollback ([#695](https://github.com/kuasar-sandbox/orchestrator/pull/695), [commit 97bcc7ca0f1d](https://github.com/kuasar-sandbox/orchestrator/commit/97bcc7ca0f1db1d1789ee0ea51ac8e7da61e1d4a)).
-    - deps: update klauspost/compress to v1.20.4 ([#696](https://github.com/kuasar-sandbox/orchestrator/pull/696), [commit e7cab9241001](https://github.com/kuasar-sandbox/orchestrator/commit/e7cab92410010d2b73bf5db5ffed9fa55ba7122e)).
+    The version changed without additional repository commits.
 
-    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/07ec53a548db0a626544431bca01edd5bfad252e...e7cab92410010d2b73bf5db5ffed9fa55ba7122e)
+    [Full comparison](https://github.com/kuasar-sandbox/orchestrator/compare/e7cab92410010d2b73bf5db5ffed9fa55ba7122e...e7cab92410010d2b73bf5db5ffed9fa55ba7122e)
 
     ### runtime
 
-    Selected version: `runtime-v0.3.2-preview.20261231.2` → `runtime-v0.3.2-preview.20270101`.
+    Selected version: `runtime-v0.3.2-preview.20270101` → `runtime-v0.3.2-preview.20270102`.
 
     The following repository history also includes shared guest-runtime and kernel changes; it is not limited to runtime-specific source changes.
 
-    - deps: update klauspost/compress to v1.20.4 ([#186](https://github.com/kuasar-sandbox/guest-runtime/pull/186), [commit 069d8dfe7ccc](https://github.com/kuasar-sandbox/guest-runtime/commit/069d8dfe7cccc8ff9944b98937e4b754dc764c8f)).
+    - release: package the optional Linux/amd64 Sentry from a pinned Go module ([#189](https://github.com/kuasar-sandbox/guest-runtime/pull/189), [commit 5184eca1a9bc](https://github.com/kuasar-sandbox/guest-runtime/commit/5184eca1a9bc99fb4fcf12364788dc38fc1955a3)).
+    - deps(sentry): pin Kuasar gVisor v0.1.0 ([#190](https://github.com/kuasar-sandbox/guest-runtime/pull/190), [commit 904c224a58db](https://github.com/kuasar-sandbox/guest-runtime/commit/904c224a58db06d2c1592b17504f516daed41e2f)).
 
-    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/fec7690a3d6cc2ae7e9a0d54205ee7c686569128...069d8dfe7cccc8ff9944b98937e4b754dc764c8f)
+    [Full comparison](https://github.com/kuasar-sandbox/guest-runtime/compare/069d8dfe7cccc8ff9944b98937e4b754dc764c8f...904c224a58db06d2c1592b17504f516daed41e2f)
 
     ### vmlinux
 
@@ -91,7 +88,7 @@ notes:
     - Extract the six product archives and `platform-release` together. The platform archive contains guides, Demo, tests, helpers and locked wheels.
     - Workbench is a separate compressed Docker image archive: import it with `docker load -i`; do not extract it into products.
 
-    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270101/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
+    See [Quick Start](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270102/docs/quickstart.md) for host prerequisites and sandbox lifecycle examples, and [Deployment](https://github.com/kuasar-sandbox/kuasar-sandbox/blob/release-v0.5.0-preview.20270102/docs/deployment.md) for TLS, storage, network policy, credentials and recovery. Demo credentials and self-signed certificates are for evaluation only.
 
     ## Security
 
