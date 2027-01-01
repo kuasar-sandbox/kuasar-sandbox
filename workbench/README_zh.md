@@ -13,6 +13,11 @@ Workbench 为选定的 kuasar-sandbox 发布版提供原生 Linux 构建工具�
 发布版。选择测试请参阅[公共 E2E 指南](../test/README_zh.md)，完整示例请参阅
 [Demo 指南](../test/demo/DEMO_zh.md)。
 
+构建时，Workbench 将未压缩的 Docker 保存归档转为可复现的 gzip 文件。
+归档路径和 SHA-256 以 `/opt/workbench/deps/images.json` 为准。
+压缩后的文件有独立的校验值，镜像 ID 和平台保持不变。内部 Docker 和 Podman
+都可以直接导入。
+
 ## 主机与镜像
 
 使用原生 x86_64 或 aarch64 Linux、Docker Engine 和 Python 3.9+。启动器使用本机的
@@ -212,10 +217,82 @@ bridge，准备完成后重新连接。保留全部架构、DAX 和退出码断�
 suite 改成 `--all`。按所选负载增加 CPU/内存/磁盘余量；修改预算或挂载需要新实例。
 两个终端访问同一 Demo 时，都应通过同一个 `--root`/`--name` 的 `exec` 进入。
 
+## 在 x86_64 上测试 Piloter 和 Kubernetes
+
+使用配套的 Workbench 镜像和启动器。x86_64 镜像包含 Piloter 的 Go 模块依赖、
+envtest、K3s、筛选后的离线镜像、Gateway API CRD 和固定版本的 Traefik 镜像。
+aarch64 保留原有构建和系统工具。两种模式均默认关闭 Kubernetes。
+Piloter、Worker 镜像、节点安装包和测试凭据由测试任务单独提供。
+
+将 `PILOTER` 设为可写的源码目录，其 `go.mod`、`go.sum` 必须与
+`workbench/kubernetes/sources.json` 锁定的文件一致。沿用前文的 `STATE` 和 `IMAGE`。
+下面的离线构建会校验模块、构建命令行工具和节点安装包，使用 envtest 运行 Go 测试，并验证安装脚本。
+
+```sh
+wb() { name=$1; shift; python3 workbench/workbench --root "$STATE" --name "$name" "$@"; }
+K=/opt/workbench/kubernetes
+wb pilot start --image "$IMAGE" --mode build --network none --source "$PILOTER" --cpus 8 --memory-gib 8
+wb pilot exec -- sh "$K/piloter.sh"
+wb pilot cleanup
+```
+
+### 运行本地集群
+
+在专用 Linux 测试主机上使用 cgroup v2 和系统模式权限，确认磁盘空间和 inotify
+实例限额充足。先定义上面的 shell 函数。每个实例运行一个 K3s 节点，使用独立的
+containerd 和数据目录。每个实例从 CPU 和内存限额中至少预留 1 核、2 GiB 给 Pod
+以外的进程。添加 Worker 前检查节点可分配资源和宿主剩余空间。local-path 卷共享底层磁盘，申请容量不构成硬配额。
+
+默认要求 `vm.overcommit_memory=1` 和 `kernel.panic=10`。示例仅用于可接受宿主
+实际参数的临时测试，显式传入 `--private-sysctls`，将 kubelet 对这两项的写入
+重定向至实例内的私有文件，内核行为保持不变。启动器不会调整宿主限额。
+依赖这两项实际内核行为的测试请去掉该参数。
+
+单节点离线测试使用隔离网卡。冒烟测试验证集群 DNS、跨 Pod 写入和读取，以及 PVC 和 PV 删除。
+
+```sh
+wb solo start --image "$IMAGE" --kubernetes --network none --cpus 8 --memory-gib 14
+wb solo exec -- python3 "$K/run.py" server --name solo --private-sysctls
+wb solo exec -- bash "$K/smoke.sh"
+wb solo cleanup
+```
+
+双节点使用相同的状态根目录和镜像。agent 加入运行中 server 所属的 Docker 网桥，
+该网桥可能允许外连。确保网桥与 Pod 网段 `10.240.0.0/16`、Service 网段
+`10.241.0.0/16` 无重叠。通过管道传递 agent 令牌，妥善保管状态和诊断输出。
+
+```sh
+wb server start --image "$IMAGE" --kubernetes --network bridge --cpus 8 --memory-gib 15
+wb server exec -- python3 "$K/run.py" server --name server --interface eth0 --private-sysctls
+wb agent start --image "$IMAGE" --kubernetes --network bridge --join-network server --cpus 10 --memory-gib 22
+ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' kuasar-workbench-server)
+docker exec kuasar-workbench-server cat /var/lib/rancher/k3s/server/agent-token |
+  docker exec -i kuasar-workbench-agent sh -ec 'umask 077; cat > /run/agent-token'
+wb agent exec -- python3 "$K/run.py" agent --name agent --server "$ip" --token-file /run/agent-token --private-sysctls
+wb agent exec -- rm -f /run/agent-token
+wb server exec -- kubectl get nodes
+wb server exec -- bash "$K/smoke.sh" agent
+wb agent cleanup
+wb server cleanup
+```
+
+server 安装标准 Gateway API CRD。两节点均导入 Traefik 镜像，供选定的工作负载使用。
+重启时先启动网桥所有者，再在每个实例内执行 `python3 "$K/run.py" check`，核对本次启动后的
+kubelet 租约、Ready 状态、IP、资源预算和镜像。IP 或节点配置变化时重新创建测试环境。
+实例内的 `run.py stop` 停止并禁用 K3s 服务。外层 `stop` 保留状态，`cleanup` 删除节点数据
+和本地卷。先清理加入网桥的实例，包括已停止的实例。
+
+测试受管 Worker 时，在各测试节点内安装匹配的 Piloter 节点安装包。每次重启后检查设备插件。
+节点可能先于设备插件注册进入 Ready 状态。恢复测试中，将插件排在 `k3s.service` 或
+`k3s-agent.service` 之后，等到 `/var/lib/kubelet/device-plugins/kubelet.sock` 可连接
+再启动插件。节点 Ready 只能说明集群侧状态，恢复请求前还要确认设备可分配、Worker
+通过资格验证且服务端点已发布。除故障试验外，停止节点前先排空测试负载。
+
 ## 生命周期与隔离
 
-不带命令的 `exec` 打开 shell。`stop` 请求 systemd 停止私有服务，最多等待 60 秒；
-未能正常停止视为错误。对已停止的实例执行 `start` 会使用记录的容器、挂载和资源
+不带命令的 `exec` 打开 shell。`stop` 请求 systemd 停止私有服务，默认等待 60 秒。
+启用 `--kubernetes` 时延长至 180 秒，供嵌套工作负载回写数据。被强制终止或因 OOM
+退出时停止操作报错，保留状态供检查。对已停止的实例执行 `start` 会使用记录的容器、挂载和资源
 预算，并要求原镜像和模式。更改这些设置请使用新名称。`cleanup` 仅停止并移除记录
 的容器、网络、守护进程数据和该实例的 Podman graphroot，保留 work、build、home、
 journal 和 output 目录。

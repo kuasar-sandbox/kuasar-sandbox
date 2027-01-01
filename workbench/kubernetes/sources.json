@@ -1,0 +1,46 @@
+{
+  "platform": "linux/amd64",
+  "files": {
+    "k3s": {
+      "url": "https://github.com/k3s-io/k3s/releases/download/v1.34.3%2Bk3s1/k3s",
+      "sha256": "f95350e3997165974d1d1406f01aabaf869aed7ca790cc2d83a92a82f26a06c5"
+    },
+    "envtest.tgz": {
+      "url": "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.34.1/envtest-v1.34.1-linux-amd64.tar.gz",
+      "sha256": "c8500090806ed5ce4064eeeb2a5666476a5168c1f4ff0eadd54fe59b22c4baa7"
+    },
+    "route.yaml": {
+      "url": "https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml",
+      "sha256": "ac4c1e0ad475793728a3c599cdac602cc658a633787a2fa568339e98aae93674"
+    },
+    "standard-install.yaml": {
+      "url": "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml",
+      "sha256": "4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1"
+    },
+    "go.mod": {
+      "url": "https://raw.githubusercontent.com/kuasar-sandbox/piloter/2f6bb8c17a2bf7d1146d5026ac4ebb32c54cff1f/go.mod",
+      "sha256": "6c246fcf5464a12ff4ccccad4907ef17c8dd445975145549ca3605f83b5a177d"
+    },
+    "go.sum": {
+      "url": "https://raw.githubusercontent.com/kuasar-sandbox/piloter/2f6bb8c17a2bf7d1146d5026ac4ebb32c54cff1f/go.sum",
+      "sha256": "c554feb2657b10820ae58b3d5734e5ed3f90618c1c476922145f02d2c1e33cdc"
+    }
+  },
+  "airgap": {
+    "url": "https://github.com/k3s-io/k3s/releases/download/v1.34.3%2Bk3s1/k3s-airgap-images-amd64.tar",
+    "sha256": "692f1a0f57281602c00c9c085803e21ff36a232b0c1cbf6096ddec824a021ace",
+    "selected_tar_sha256": "ed358d54fa8a2f752024150ac05ae2e4af5ebf46af4e1e53bbfe395578269192",
+    "images": [
+      "rancher/local-path-provisioner:v0.0.32",
+      "rancher/mirrored-coredns-coredns:1.13.1",
+      "rancher/mirrored-library-busybox:1.37.0",
+      "rancher/mirrored-pause:3.6"
+    ]
+  },
+  "traefik": {
+    "reference": "docker.io/library/traefik:v3.8.3",
+    "index": "sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09",
+    "manifest": "sha256:dcd30d229a11fabc2294845349b5a5b12b9d7a7a7fba5fde72c799394e1de56d",
+    "archive_sha256": "0bbe22178189fc95a9e9662ca50a7c4f34c81269c2bfb983fbb37fa40b7f9a45"
+  }
+}

@@ -16,6 +16,11 @@ test image archives, while products, test helpers and Demo wheels come from the
 matching release. See the [public E2E guide](../test/README.md) for selection
 and the [Demo guide](../test/demo/DEMO.md) for the complete example.
 
+The build stores plain Docker-save inputs as reproducible gzip archives. Use
+the archive names and SHA-256 values in `/opt/workbench/deps/images.json`.
+The staged bytes have their own checksums. Image IDs and platforms stay the
+same. Both private engines can load these archives directly.
+
 ## Host and image
 
 Use native x86_64 or aarch64 Linux with Docker Engine and Python 3.9+. The launcher
@@ -265,10 +270,95 @@ The [CI contract](../docs/ci.md#product-e2e-and-workbench-delivery-contracts)
 defines the evidence requirements. New workflows no longer schedule Workbench
 A/B groups; historical grouped results keep their original readers.
 
+## Piloter and Kubernetes tests on x86_64
+
+Use a matching Workbench image and launcher. The x86_64 image includes the
+Piloter module inputs, envtest, K3s, selected airgap images, Gateway API CRDs
+and a pinned Traefik image. The aarch64 image keeps its usual build and system
+tools. Neither mode starts Kubernetes by default. Piloter, Worker images,
+the node bundle and test credentials remain separate test inputs.
+
+Set `PILOTER` to a writable checkout matching the `go.mod` and `go.sum`
+in `workbench/kubernetes/sources.json`. Use the `STATE` and `IMAGE` variables
+above. This offline build checks modules, builds the CLI and node bundle,
+runs the Go tests with envtest and exercises the setup script.
+
+```sh
+wb() { name=$1; shift; python3 workbench/workbench --root "$STATE" --name "$name" "$@"; }
+K=/opt/workbench/kubernetes
+wb pilot start --image "$IMAGE" --mode build --network none --source "$PILOTER" --cpus 8 --memory-gib 8
+wb pilot exec -- sh "$K/piloter.sh"
+wb pilot cleanup
+```
+
+### Run a local cluster
+
+Use a dedicated Linux test host with cgroup v2, sufficient disk, inotify
+instances and system-mode privileges. Run the shell function above first.
+Each instance holds one K3s node with a private containerd and data directory.
+The CPU and memory quotas reserve at least one CPU and 2 GiB per instance
+outside the pod budget. Check node allocatable and host free space before
+adding Workers. Local-path claims share the backing disk without size quotas.
+
+By default startup requires `vm.overcommit_memory=1` and `kernel.panic=10`.
+The examples opt into `--private-sysctls` for disposable tests that tolerate
+the host's actual values. This redirects kubelet writes to two private files
+inside the instance. Kernel behavior stays unchanged. The launcher never
+tunes host limits. Omit the flag for tests that depend on these settings.
+
+For one offline node use an isolated interface. The smoke test verifies
+cluster DNS, write and read across Pods, and PVC and PV deletion.
+
+```sh
+wb solo start --image "$IMAGE" --kubernetes --network none --cpus 8 --memory-gib 14
+wb solo exec -- python3 "$K/run.py" server --name solo --private-sysctls
+wb solo exec -- bash "$K/smoke.sh"
+wb solo cleanup
+```
+
+For two nodes use the same state root and image. The agent joins the running
+owner's Docker bridge, which can allow outbound access. Keep the bridge
+distinct from Pod and Service networks `10.240.0.0/16` and `10.241.0.0/16`.
+Transfer the agent token through a pipe. Keep state and diagnostic output private.
+
+```sh
+wb server start --image "$IMAGE" --kubernetes --network bridge --cpus 8 --memory-gib 15
+wb server exec -- python3 "$K/run.py" server --name server --interface eth0 --private-sysctls
+wb agent start --image "$IMAGE" --kubernetes --network bridge --join-network server --cpus 10 --memory-gib 22
+ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' kuasar-workbench-server)
+docker exec kuasar-workbench-server cat /var/lib/rancher/k3s/server/agent-token |
+  docker exec -i kuasar-workbench-agent sh -ec 'umask 077; cat > /run/agent-token'
+wb agent exec -- python3 "$K/run.py" agent --name agent --server "$ip" --token-file /run/agent-token --private-sysctls
+wb agent exec -- rm -f /run/agent-token
+wb server exec -- kubectl get nodes
+wb server exec -- bash "$K/smoke.sh" agent
+wb agent cleanup
+wb server cleanup
+```
+
+The server installs the standard Gateway API CRDs. Both nodes import Traefik
+for use by the selected workload. Use `python3 "$K/run.py" check` inside each
+instance after restart to check the new kubelet lease, Ready status, IP,
+resource budget and image. Start the owner first. Recreate the test if the IP
+or node configuration changes. The inner `run.py stop` disables the K3s
+service. Outer `stop` retains state. Outer `cleanup` removes node data and local
+volumes. Clean up joined instances first, including stopped ones.
+
+For managed Worker tests, install the matching Piloter node bundle inside
+each test node. Check the device plugin after every restart. A Ready node
+can precede plugin registration. In recovery tests, order the plugin after
+`k3s.service` or `k3s-agent.service` and wait for a connection to
+`/var/lib/kubelet/device-plugins/kubelet.sock` before starting the plugin.
+Verify device availability, Worker qualification and service endpoints
+before resuming requests. Cluster readiness alone cannot confirm recovery.
+Drain test workloads before stopping a node unless testing a failure.
+
 ## Lifecycle and isolation
 
 `exec` without a command opens a shell. `stop` asks systemd to stop private
-services and waits up to 60 seconds; an unsuccessful graceful stop is an error.
+services. The grace period is 60 seconds, or 180 seconds with `--kubernetes`
+to allow nested workloads to flush data. A forced exit or OOM fails the stop
+and retains state for inspection.
 `start` on a stopped instance uses its recorded container, mounts and budgets
 and requires the original image and mode. Use a fresh name to change those
 settings. `cleanup` stops and removes only the recorded container, network and

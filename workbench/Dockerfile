@@ -2,6 +2,7 @@
 # and both official toolchain archive identities are retained in the image.
 FROM ubuntu:24.04@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3 AS toolchain
 ARG DEBIAN_FRONTEND=noninteractive
+# Drop only the standalone microbenchmark and stress binaries in this layer.
 RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
     && chmod 0755 /usr/sbin/policy-rc.d \
     && apt-get update \
@@ -20,6 +21,8 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
        python3-ply python3-yaml redis-server rsync shellcheck skopeo socat sqlite3 strace sudo \
        systemd systemd-sysv tar tcpdump time udev unzip util-linux uuid-dev \
        xz-utils zip zlib1g-dev zstd \
+    && rm -f /usr/bin/containerd-stress /usr/bin/llvm-exegesis /usr/bin/llvm-exegesis-[0-9]* \
+             /usr/lib/llvm-*/bin/llvm-exegesis \
     && mkdir -p /usr/share/workbench \
     && dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > /usr/share/workbench/packages.tsv \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
@@ -43,6 +46,7 @@ COPY system-entrypoint.sh /usr/local/sbin/workbench-system
 COPY check-system.py /usr/local/lib/workbench/check-system.py
 COPY LICENSE /usr/share/workbench/LICENSE
 COPY deps/ /opt/workbench/deps/
+COPY kubernetes/ /opt/workbench/kubernetes/
 RUN chmod 0755 /usr/local/sbin/workbench-system \
     && mkdir -p /etc/systemd/system/docker.service.d /etc/systemd/system/containerd.service.d \
     && printf '[Service]\nLimitNOFILE=1048576\n' > /etc/systemd/system/docker.service.d/limits.conf \

@@ -2,23 +2,91 @@
 """Build and save one native workbench for the selected aggregate version."""
 import argparse
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'test/e2e/lib'))
 sys.path.insert(0, str(ROOT / 'release'))
+sys.path.insert(0, str(ROOT / 'ci/integration'))
+import image_pull
 import workspace
 import selection
 from workbench_assets import check_size
+
+
+def ensure_base(dockerfile):
+    """Keep warm builds local. Retry only transport of the pinned base on cold hosts."""
+    base = next((line.split()[1] for line in dockerfile.read_text().splitlines() if line.startswith('FROM ')), '')
+    workspace.require(re.fullmatch(r'ubuntu:[0-9.]+@sha256:[a-f0-9]{64}', base),
+                      'expected a digest-pinned Ubuntu Workbench base')
+    if subprocess.run(['docker', 'image', 'inspect', base], capture_output=True, timeout=30).returncode:
+        image_pull.pull_image(base)
+
+
+def export_image(source, destination):
+    # Docker save can inherit a permissive daemon umask. Normalize only the
+    # newly produced outer tar. Copy image blobs verbatim, including layer modes.
+    chunk = 1024 * 1024
+    with tarfile.open(fileobj=source, mode='r|', bufsize=chunk) as incoming, \
+            tarfile.open(fileobj=destination, mode='w', copybufsize=chunk) as outgoing:
+        for member in incoming:
+            if member.isfile() or member.isdir():
+                member.mode &= ~0o022
+            outgoing.addfile(member, incoming.extractfile(member) if member.isfile() else None)
+
+
+def stage_dependencies(local, destination):
+    """Compress plain Docker saves and verify the staged payload against its source."""
+    records = []
+    for label, (source, record) in local.items():
+        # local_image_inputs already verified this tar, including its compression.
+        try:
+            with tarfile.open(source, 'r:'):
+                plain = True
+        except tarfile.ReadError:
+            plain = False
+        archive = destination / (label + ('.tar.gz' if plain else '.tar'))
+        if plain:
+            with source.open('rb') as src, archive.open('xb') as raw, gzip.GzipFile(
+                    filename='', fileobj=raw, mode='wb', mtime=0, compresslevel=6) as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+            with gzip.open(archive, 'rb') as staged:
+                original = hashlib.file_digest(staged, 'sha256').hexdigest()
+        else:
+            # Keep already-compressed inputs in the original opaque .tar slot.
+            shutil.copyfile(source, archive)
+            original = workspace.digest(archive)
+        workspace.require(original == record['sha256'], 'dependency changed while staging')
+        archive.chmod(0o444)
+        records.append({**record, 'archive': archive.name, 'sha256': workspace.digest(archive) if plain else original})
+    index = destination / 'images.json'
+    index.write_text(json.dumps(records, sort_keys=True) + '\n')
+    index.chmod(0o444)
+    return records
+
+
+def stage_kubernetes(arch, names, deps, context):
+    # test-build.py qualifies the toolchain with empty cases and no external inputs.
+    # A populated x86_64 release must always validate the full Kubernetes payload.
+    target = context / 'kubernetes'
+    target.mkdir()
+    target.chmod(0o755)
+    source = deps / 'kubernetes'
+    if arch == 'x86_64' and (names or source.exists() or source.is_symlink()):
+        subprocess.run([sys.executable, '-B', str(ROOT / 'workbench/kubernetes/collect.py'),
+                        '--stage-from', str(source), '--output', str(target)], check=True)
 
 
 def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
@@ -50,16 +118,11 @@ def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
         shutil.copy2(ROOT / 'LICENSE', context / 'LICENSE')
         dependency_root = context / 'deps'
         dependency_root.mkdir()
-        records = []
-        for label, (source, record) in local.items():
-            destination = dependency_root / (label + '.tar')
-            subprocess.run(['cp', '--reflink=auto', '--', str(source), str(destination)], check=True)
-            workspace.require(workspace.digest(destination) == record['sha256'], 'dependency changed while staging')
-            destination.chmod(0o444)
-            records.append({**record, 'archive': destination.name})
-        (dependency_root / 'images.json').write_text(json.dumps(records, sort_keys=True) + '\n')
-        (dependency_root / 'images.json').chmod(0o444)
+        dependency_root.chmod(0o755)
+        records = stage_dependencies(local, dependency_root)
+        stage_kubernetes(arch, names, deps, context)
         context_files = workspace.files(context)
+        ensure_base(context / 'Dockerfile')
         tag = f'kuasar-workbench-stage:{suffix}-{arch}-{revision[:12]}'
         subprocess.run(['docker', 'build', '--pull=false', '--memory', str(memory_gib) + 'g',
                         '--cpu-period=100000', '--cpu-quota=' + str(cpus * 100000),
@@ -76,7 +139,7 @@ def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
         compression_started = time.monotonic()
         with temporary.open('xb') as stream, gzip.GzipFile(fileobj=stream, mode='wb', mtime=0, compresslevel=1) as compressed:
             with subprocess.Popen(['docker', 'image', 'save', canonical], stdout=subprocess.PIPE) as process:
-                shutil.copyfileobj(process.stdout, compressed)
+                export_image(process.stdout, compressed)
                 workspace.require(process.wait() == 0, 'Docker image export failed')
         compression_seconds = time.monotonic() - compression_started
         check_size(temporary)
