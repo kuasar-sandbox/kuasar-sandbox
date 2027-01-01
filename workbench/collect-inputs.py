@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -149,7 +150,17 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     workspace.require(len(args.arch) == len(set(args.arch)), 'duplicate collection architecture')
-    print(collect([case.name for case in runner.discover(args.cases)], args.arch, args.output.absolute()))
+    index = collect([case.name for case in runner.discover(args.cases)], args.arch, args.output.absolute())
+    if 'x86_64' in args.arch:
+        target = index.parent / 'kubernetes'
+        command = [sys.executable, '-B', str(ROOT / 'workbench/kubernetes/collect.py')]
+        if target.exists() or target.is_symlink():
+            # A resumed collection must pass the same checks as the native build.
+            with tempfile.TemporaryDirectory(dir=index.parent) as staging:
+                subprocess.run([*command, '--stage-from', str(target), '--output', staging], check=True)
+        else:
+            subprocess.run([*command, '--output', str(target)], check=True)
+    print(index)
 
 
 if __name__ == '__main__':

@@ -16,6 +16,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 LABEL = 'org.kuasar.workbench.instance'
+PEER = 'org.kuasar.workbench.network-owner'
 NAMESPACES = ('pid', 'uts', 'ipc', 'mnt', 'net', 'cgroup')
 
 
@@ -119,11 +120,33 @@ def bind(source, destination, readonly=False):
     return ['--mount', f'type=bind,src={source},dst={destination}' + (',readonly' if readonly else '')]
 
 
+def shared_bridge(state, name, image_id):
+    """Resolve a running server under the same root lock, never a caller-supplied network ID."""
+    require(re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', name) and name != state.name,
+            'invalid network owner name')
+    directory = state.parent / name
+    require(not directory.is_symlink() and directory.is_dir() and directory.stat().st_uid == os.getuid(),
+            'invalid network owner directory')
+    owner = record(directory)
+    require(owner.get('kubernetes') and owner['mode'] == 'system' and owner.get('network_id')
+            and owner['image_id'] == image_id, 'expected a Kubernetes bridge owner with the same image')
+    container = owned_container(owner)
+    require(container and container['State']['Running'], 'network owner must be running')
+    network = inspect('network', owner['network_id'])
+    require(network and network['Id'] == owner['network_id'] and network['Driver'] == 'bridge'
+            and network.get('Labels', {}).get(LABEL) == owner['id']
+            and container['Id'] in network.get('Containers', {}), 'foreign or detached owner network')
+    return {'join_network': name, 'peer_id': owner['id'], 'peer_network_id': network['Id']}
+
+
 def create_command(args, state, data):
     allowed = sorted(os.sched_getaffinity(0))
     require(1 <= args.cpus <= len(allowed) and args.memory_gib >= 1 and args.pids >= 128, 'invalid CPU/memory/pids budget')
     require(shutil.disk_usage(state).free >= 5 * 1024**3, 'at least 5 GiB free task storage is required; this is not a disk quota')
-    for name in ('work', 'output', 'build', 'home', 'docker', 'containerd', 'podman', 'journal'):
+    mounts = ['work', 'output', 'build', 'home', 'docker', 'containerd', 'podman', 'journal']
+    if data.get('kubernetes'):
+        mounts.append('kubernetes')
+    for name in mounts:
         require(not (state / name).is_symlink(), 'instance data directory cannot be a symlink')
         (state / name).mkdir(exist_ok=True)
     # Match /var/tmp's byte budget for existing Go test Unix socket paths.
@@ -132,7 +155,7 @@ def create_command(args, state, data):
                '--label', LABEL + '=' + data['id'], '--label', 'org.kuasar.workbench.uid=' + str(os.getuid()),
                '--cpus', str(args.cpus),
                '--memory', str(args.memory_gib) + 'g', '--memory-swap', str(args.memory_gib) + 'g',
-               '--pids-limit', str(args.pids), '--network', data.get('network_id') or 'none',
+               '--pids-limit', str(args.pids), '--network', data.get('network_id') or data.get('peer_network_id') or 'none',
                '--tmpfs', '/run', '--tmpfs', '/run/lock', '--tmpfs', '/tmp:exec',
                '--env', 'HOME=/work/home', '--env', 'CARGO_HOME=/work/home/.cargo',
                '--env', 'TMPDIR=/build/t',
@@ -169,6 +192,10 @@ def create_command(args, state, data):
         command += bind(state / 'docker', '/var/lib/docker') + bind(state / 'containerd', '/var/lib/containerd')
         command += bind(state / 'podman', '/var/lib/containers/storage')
         command += bind(state / 'journal', '/var/log/journal')
+        if data.get('kubernetes'):
+            command += bind(state / 'kubernetes', '/var/lib/workbench-k3s')
+            if data.get('peer_id'):
+                command += ['--label', PEER + '=' + data['peer_id']]
         command += [data['image_id'], 'system']
     return command
 
@@ -187,10 +214,21 @@ def diagnostics(state, data):
 
 def start(args):
     checked = host_check(args.image, args.mode)
+    if args.kubernetes:
+        require(args.mode == 'system' and checked['arch'] == 'x86_64',
+                '--kubernetes requires an x86_64 system instance')
+    require(not args.join_network or (args.kubernetes and args.network == 'bridge'),
+            '--join-network requires --kubernetes and bridge networking')
     with locked(args, create=True) as state:
         if (state / 'instance.json').exists():
             data = record(state)
             require(data['image_id'] == checked['image_id'] and data['mode'] == args.mode, 'restart requires the original image and mode')
+            require(not args.kubernetes or data.get('kubernetes'), 'cannot add Kubernetes to an existing instance')
+            require(not args.join_network or args.join_network == data.get('join_network'),
+                    'cannot change network owner on restart')
+            if data.get('join_network'):
+                peer = shared_bridge(state, data['join_network'], data['image_id'])
+                require(all(data.get(k) == v for k, v in peer.items()), 'network owner changed')
             container = owned_container(data)
             require(container is not None, 'recorded container is missing; inspect evidence and clean up before recreating')
             require(not container['State']['Running'], 'instance is already running')
@@ -200,9 +238,13 @@ def start(args):
             require(inspect('container', name) is None, 'foreign container name collision; choose another instance name')
             data = checked | {'id': uuid.uuid4().hex, 'owner_uid': os.getuid(), 'owner_gid': os.getgid(),
                               'directory': str(state), 'container_name': name, 'status': 'creating'}
+            if args.kubernetes:
+                data['kubernetes'] = True
+            if args.join_network:
+                data.update(shared_bridge(state, args.join_network, checked['image_id']))
             save(state, data)
             try:
-                if args.network == 'bridge':
+                if args.network == 'bridge' and not args.join_network:
                     data['network_id'] = docker('network', 'create', '--label', LABEL + '=' + data['id'],
                                                 'kuasar-workbench-' + data['id'])
                     save(state, data)
@@ -218,6 +260,8 @@ def start(args):
         try:
             docker('start', data['container_id'])
             if args.mode == 'system':
+                if data.get('kubernetes'):
+                    docker('exec', data['container_id'], 'test', '-x', '/opt/workbench/kubernetes/run.py')
                 deadline = time.monotonic() + args.timeout
                 while time.monotonic() < deadline:
                     container = owned_container(data)
@@ -289,6 +333,10 @@ def main():
     create.add_argument('--memory-gib', type=int, default=8)
     create.add_argument('--pids', type=int, default=4096)
     create.add_argument('--network', choices=('none', 'bridge'), default='bridge')
+    create.add_argument('--kubernetes', action='store_true',
+                        help='allocate private K3s state for an x86_64 system instance')
+    create.add_argument('--join-network', metavar='OWNER',
+                        help='use a running Kubernetes instance bridge under the same root')
     create.add_argument('--timeout', type=int, default=60)
     execute = sub.add_parser('exec')
     execute.add_argument('arguments', nargs=argparse.REMAINDER)
@@ -317,6 +365,9 @@ def main():
         return subprocess.call(['docker', 'exec', *flags, identity, *command])
     with locked(args) as state:
         data = record(state)
+        if args.command == 'cleanup' and data.get('kubernetes') and data.get('network_id'):
+            require(not docker('ps', '-aq', '--filter', 'label=' + PEER + '=' + data['id']),
+                    'clean up joined instances before their network owner')
         diagnostic_status = stop_owned(state, data)
         if args.command == 'cleanup':
             container = owned_container(data)
@@ -329,6 +380,8 @@ def main():
                     require(not network.get('Containers'), 'network still has attached containers; refusing cleanup')
                     docker('network', 'rm', network['Id'])
             directories = ['docker', 'containerd', 'podman']
+            if data.get('kubernetes'):
+                directories.append('kubernetes')
             if args.delete_output:
                 directories += ['output', 'work', 'build', 'home', 'journal']
             for name in directories:

@@ -2,6 +2,7 @@
 """Build and save one native workbench for the selected aggregate version."""
 import argparse
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -10,6 +11,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -19,6 +21,48 @@ sys.path.insert(0, str(ROOT / 'release'))
 import workspace
 import selection
 from workbench_assets import check_size
+
+
+def stage_dependencies(local, destination):
+    """Compress plain Docker saves and verify the staged payload against its source."""
+    records = []
+    for label, (source, record) in local.items():
+        # local_image_inputs already verified this tar, including its compression.
+        try:
+            with tarfile.open(source, 'r:'):
+                plain = True
+        except tarfile.ReadError:
+            plain = False
+        archive = destination / (label + ('.tar.gz' if plain else '.tar'))
+        if plain:
+            with source.open('rb') as src, archive.open('xb') as raw, gzip.GzipFile(
+                    filename='', fileobj=raw, mode='wb', mtime=0, compresslevel=6) as dst:
+                shutil.copyfileobj(src, dst, 1024 * 1024)
+            with gzip.open(archive, 'rb') as staged:
+                original = hashlib.file_digest(staged, 'sha256').hexdigest()
+        else:
+            # Keep already-compressed inputs in the original opaque .tar slot.
+            shutil.copyfile(source, archive)
+            original = workspace.digest(archive)
+        workspace.require(original == record['sha256'], 'dependency changed while staging')
+        archive.chmod(0o444)
+        records.append({**record, 'archive': archive.name, 'sha256': workspace.digest(archive) if plain else original})
+    index = destination / 'images.json'
+    index.write_text(json.dumps(records, sort_keys=True) + '\n')
+    index.chmod(0o444)
+    return records
+
+
+def stage_kubernetes(arch, names, deps, context):
+    # test-build.py qualifies the toolchain with empty cases and no external inputs.
+    # A populated x86_64 release must always validate the full Kubernetes payload.
+    target = context / 'kubernetes'
+    target.mkdir()
+    target.chmod(0o755)
+    source = deps / 'kubernetes'
+    if arch == 'x86_64' and (names or source.exists() or source.is_symlink()):
+        subprocess.run([sys.executable, '-B', str(ROOT / 'workbench/kubernetes/collect.py'),
+                        '--stage-from', str(source), '--output', str(target)], check=True)
 
 
 def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
@@ -50,15 +94,9 @@ def build(version, arch, cases, deps, output, cpus=2, memory_gib=6):
         shutil.copy2(ROOT / 'LICENSE', context / 'LICENSE')
         dependency_root = context / 'deps'
         dependency_root.mkdir()
-        records = []
-        for label, (source, record) in local.items():
-            destination = dependency_root / (label + '.tar')
-            subprocess.run(['cp', '--reflink=auto', '--', str(source), str(destination)], check=True)
-            workspace.require(workspace.digest(destination) == record['sha256'], 'dependency changed while staging')
-            destination.chmod(0o444)
-            records.append({**record, 'archive': destination.name})
-        (dependency_root / 'images.json').write_text(json.dumps(records, sort_keys=True) + '\n')
-        (dependency_root / 'images.json').chmod(0o444)
+        dependency_root.chmod(0o755)
+        records = stage_dependencies(local, dependency_root)
+        stage_kubernetes(arch, names, deps, context)
         context_files = workspace.files(context)
         tag = f'kuasar-workbench-stage:{suffix}-{arch}-{revision[:12]}'
         subprocess.run(['docker', 'build', '--pull=false', '--memory', str(memory_gib) + 'g',

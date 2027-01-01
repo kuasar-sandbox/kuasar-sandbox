@@ -2,6 +2,7 @@
 import argparse
 from contextlib import nullcontext, redirect_stdout
 import errno
+import gzip
 import io
 import importlib.machinery
 import importlib.util
@@ -28,6 +29,7 @@ def module(name, path):
     return result
 
 
+builder = module('workbench_builder', ROOT / 'build.py')
 installer = module('workbench_installer', ROOT / 'install-toolchains.py')
 collector = module('workbench_collector', ROOT / 'collect-inputs.py')
 launcher = module('workbench_launcher', ROOT / 'workbench')
@@ -36,6 +38,65 @@ diagnostics = module('workbench_diagnostics', ROOT / 'collect-diagnostics.py')
 systems = module('workbench_system_tests', ROOT / 'test-system.py')
 native = module('workbench_native_build', ROOT / 'test-build.py')
 native_fixtures = module('workbench_native_fixtures', ROOT.parent / 'ci/integration/test_fixtures.py')
+
+
+class StagingTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        record = fixtures.image_fixture(self.root, index=True)
+        (self.root / 'images.json').write_text(json.dumps([record]))
+        self.requests = {'python': {k: record[k] for k in ('reference', 'platform')}}
+        self.local = builder.workspace.local_image_inputs(self.requests, self.root, True)
+
+    def test_kubernetes_selection_distinguishes_toolchain_from_release(self):
+        with patch.object(builder.subprocess, 'run') as stage:
+            for arch, cases in [('x86_64', []), ('aarch64', ['case'])]:
+                context = self.root / arch
+                context.mkdir()
+                builder.stage_kubernetes(arch, cases, self.root, context)
+                self.assertFalse(list((context / 'kubernetes').iterdir()))
+            stage.assert_not_called()
+            # Missing release inputs must go to the verifier and fail there.
+            stage.side_effect = subprocess.CalledProcessError(1, 'collect')
+            with self.assertRaises(subprocess.CalledProcessError):
+                builder.stage_kubernetes('x86_64', ['case'], self.root / 'absent', self.root)
+            stage.assert_called_once()
+
+    def stage(self, inputs, name):
+        destination = self.root / name
+        destination.mkdir()
+        records = builder.stage_dependencies(inputs, destination)
+        self.assertEqual(json.loads((destination / 'images.json').read_text()), records)
+        self.assertEqual((destination / 'images.json').stat().st_mode & 0o777, 0o444)
+        validated = builder.workspace.local_image_inputs(self.requests, destination, True)
+        path, record = validated['python']
+        self.assertEqual(record, records[0])
+        self.assertEqual(record['image_id'], self.local['python'][1]['image_id'])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o444)
+        return validated
+
+    def test_reproducible_compression_preserves_image_identity(self):
+        first = self.stage(self.local, 'first')
+        path, record = first['python']
+        self.assertEqual(path.name, 'python.tar.gz')
+        self.assertNotEqual(record['sha256'], self.local['python'][1]['sha256'])
+        self.assertEqual(gzip.decompress(path.read_bytes()), self.local['python'][0].read_bytes())
+        self.assertEqual(self.stage(self.local, 'second')['python'][1], record)
+        self.assertEqual(self.stage(first, 'again')['python'][0].read_bytes(), path.read_bytes())
+
+    def test_changed_source_does_not_publish_index(self):
+        for i, inputs in enumerate((self.local, self.stage(self.local, 'initial'))):
+            path = inputs['python'][0]
+            path.chmod(0o600)
+            with path.open('ab') as stream:
+                stream.write(b'changed')
+            destination = self.root / str(i)
+            destination.mkdir()
+            with self.assertRaisesRegex(ValueError, 'dependency changed'):
+                builder.stage_dependencies(inputs, destination)
+            self.assertFalse((destination / 'images.json').exists())
 
 
 class ToolchainTests(unittest.TestCase):
@@ -563,6 +624,45 @@ class LauncherTests(unittest.TestCase):
         self.assertIn(f'type=bind,src={self.state}/podman,dst=/var/lib/containers/storage', command)
         self.assertEqual((self.state / 'machine-id').read_text().strip(), self.data['id'])
 
+    def test_kubernetes_mount_and_network_are_opt_in(self):
+        self.assertNotIn('workbench-k3s', ' '.join(self.command()))
+        self.data.update(kubernetes=True, peer_id='a' * 32, peer_network_id='b' * 64)
+        command = self.command()
+        self.assertIn(f'type=bind,src={self.state}/kubernetes,dst=/var/lib/workbench-k3s', command)
+        self.assertIn(launcher.PEER + '=' + self.data['peer_id'], command)
+        self.assertEqual(command[command.index('--network') + 1], self.data['peer_network_id'])
+
+    def test_shared_network_requires_active_matching_owner(self):
+        owner = self.root / 'control'
+        owner.mkdir()
+        data = dict(self.data, directory=str(owner), kubernetes=True, mode='system', network_id='n')
+        launcher.save(owner, data)
+        network = {'Id': 'n', 'Driver': 'bridge', 'Labels': {launcher.LABEL: data['id']}, 'Containers': {'c': {}}}
+        control = {'State': {'Running': True}, 'Id': 'c'}
+        with patch.object(launcher, 'owned_container', return_value=control), patch.object(
+                launcher, 'inspect', return_value=network):
+            join = lambda name: launcher.shared_bridge(self.state, name, data['image_id'])
+            self.assertEqual(join('control')['peer_network_id'], 'n')
+            with self.assertRaises(ValueError):
+                join('../control')
+            with self.assertRaises(ValueError):
+                launcher.shared_bridge(self.state, 'control', 'other')
+            network['Labels'].clear()
+            with self.assertRaisesRegex(ValueError, 'foreign'):
+                join('control')
+            control['State']['Running'] = False
+            with self.assertRaisesRegex(ValueError, 'running'):
+                join('control')
+
+    def test_network_owner_cleanup_refuses_even_stopped_peers_before_stop(self):
+        self.data.update(kubernetes=True, network_id='n')
+        launcher.save(self.state, self.data)
+        with patch.object(sys, 'argv', ['workbench', '--root', str(self.root), '--name', 'state', 'cleanup']), \
+                patch.object(launcher, 'docker', return_value='stopped-id'), patch.object(launcher, 'stop_owned') as stop:
+            with self.assertRaisesRegex(ValueError, 'joined instances'):
+                launcher.main()
+            stop.assert_not_called()
+
     def test_nested_services_use_the_outer_task_budget(self):
         recipe = (ROOT / 'Dockerfile').read_text()
         self.assertIn('DefaultTasksMax=infinity', recipe)
@@ -905,6 +1005,13 @@ class NativeSelectionTests(unittest.TestCase):
 
 
 
+
+
+def load_tests(loader, tests, pattern):
+    for name in ('collect', 'run', 'modules'):
+        suite = module('kubernetes_test_' + name, ROOT / 'kubernetes' / ('test_' + name + '.py'))
+        tests.addTests(loader.loadTestsFromModule(suite))
+    return tests
 
 
 if __name__ == '__main__':
